@@ -19,6 +19,9 @@ var view: PianoRollView
 var _channel_label: Label
 var _swatch: ColorRect
 var _snap: OptionButton
+var _tool_draw: Button
+var _tool_select: Button
+var _edit_buttons := {} # 名前 -> Button
 var _hscroll: HScrollBar
 var _vscroll: VScrollBar
 var _syncing := false
@@ -50,8 +53,34 @@ func _ready() -> void:
 	_snap.item_selected.connect(func(_i: int) -> void: _apply_snap())
 	bar.add_child(_snap)
 
+	bar.add_child(VSeparator.new())
+	var tools := ButtonGroup.new()
+	_tool_draw = _make_button("✏ 描く", "描く (P): 空いた所をクリックしてノートを置く。ノートはドラッグで移動、右端で長さ")
+	_tool_select = _make_button("⬚ 選択", "選択 (B): 空いた所をドラッグして範囲選択（Shift で追加）。選んだノートはまとめてドラッグで移動")
+	for b in [_tool_draw, _tool_select]:
+		b.toggle_mode = true
+		b.button_group = tools
+		b.add_theme_color_override("font_pressed_color", AppTheme.ACCENT)
+		b.add_theme_color_override("font_hover_pressed_color", AppTheme.ACCENT)
+		bar.add_child(b)
+	_tool_draw.pressed.connect(func() -> void: view.set_tool(PianoRollView.Tool.DRAW))
+	_tool_select.pressed.connect(func() -> void: view.set_tool(PianoRollView.Tool.SELECT))
+
+	bar.add_child(VSeparator.new())
+	for spec in [
+		["cut", "切り取り", "選択中のノートを切り取る (Ctrl+X)"],
+		["copy", "コピー", "選択中のノートをコピー (Ctrl+C)"],
+		["paste", "貼り付け", "コピーしたノートを貼り付ける (Ctrl+V)。\nボタンでは続きの位置に、Ctrl+V ではマウスの位置に貼る。\n別のパターン・チャンネルにも貼れる"],
+		["duplicate", "複製", "選択中のノートをすぐ後ろに複製 (Ctrl+D)"],
+		["delete", "削除", "選択中のノートを削除 (Delete)"],
+		["all", "全選択", "このチャンネルのノートをすべて選ぶ (Ctrl+A)"],
+	]:
+		var b := _make_button(spec[1], spec[2])
+		_edit_buttons[spec[0]] = b
+		bar.add_child(b)
+
 	var hint := Label.new()
-	hint.text = "左: 置く/移動（右端で長さ）  右: 削除  Shift+ドラッグ: 複製  Alt+クリック: 和音を試聴  Ctrl+ドラッグ: 範囲選択  ↑↓: 移調  Ctrl+ホイール: ズーム"
+	hint.text = "右: 削除  Shift+ドラッグ: 複製  Ctrl+ドラッグ: 範囲選択  ↑↓: 移調  ←→: ずらす  Alt+クリック: 和音を試聴  Ctrl+ホイール: ズーム"
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.add_theme_color_override("font_color", Color(AppTheme.TEXT_DIM, 0.7))
 	hint.clip_text = true
@@ -71,6 +100,14 @@ func _ready() -> void:
 	_hscroll = HScrollBar.new()
 	add_child(_hscroll)
 
+	_edit_buttons.cut.pressed.connect(view.cut_selection)
+	_edit_buttons.copy.pressed.connect(view.copy_selection)
+	_edit_buttons.paste.pressed.connect(func() -> void: view.paste())
+	_edit_buttons.duplicate.pressed.connect(view.duplicate_selection)
+	_edit_buttons.delete.pressed.connect(view.delete_selection)
+	_edit_buttons.all.pressed.connect(view.select_all)
+	view.tool_changed.connect(func(_t: int) -> void: _refresh_tools())
+	view.selection_changed.connect(_refresh_tools)
 	view.view_changed.connect(_sync_scrollbars)
 	_hscroll.value_changed.connect(func(v: float) -> void:
 		if not _syncing:
@@ -86,6 +123,24 @@ func _ready() -> void:
 			_refresh_header())
 	_apply_snap()
 	_refresh_header()
+	_refresh_tools()
+
+
+func _refresh_tools() -> void:
+	_tool_draw.set_pressed_no_signal(view.tool == PianoRollView.Tool.DRAW)
+	_tool_select.set_pressed_no_signal(view.tool == PianoRollView.Tool.SELECT)
+	var has_sel := not view.selection.is_empty()
+	for k in ["cut", "copy", "duplicate", "delete"]:
+		_edit_buttons[k].disabled = not has_sel
+	_edit_buttons.paste.disabled = PianoRollView.clipboard.is_empty()
+
+
+func _make_button(p_text: String, p_tooltip: String) -> Button:
+	var b := Button.new()
+	b.text = p_text
+	b.tooltip_text = p_tooltip
+	b.focus_mode = Control.FOCUS_NONE # ピアノロールのキー操作（Delete など）を奪わない
+	return b
 
 
 func _apply_snap() -> void:

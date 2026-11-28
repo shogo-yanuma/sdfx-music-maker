@@ -45,6 +45,7 @@ struct NoteEvent {
 	float pan = 0.0f; // -1(左)..1(右)
 	int32_t channel = 0;
 	int32_t track = 0; // 出力先のミキサートラック（0 = マスター）
+	bool held = false; // 鍵盤の演奏: NOTE_OFF が来るまで鳴らし続ける（length は無視）
 };
 
 // オートメーション 1 本（ある値を曲の時間に沿って動かす）。点は tick 昇順で、値は 0..1（map で実際の値にする）
@@ -92,6 +93,7 @@ enum class CommandType {
 	SEEK,
 	PREVIEW,
 	ALL_NOTES_OFF,
+	NOTE_OFF, // 鍵盤を離した（note.channel と note.key の held な声を離す）
 };
 
 // ミキサートラックごとのエフェクトの並び（構造が変わったときだけ差し替える）
@@ -126,6 +128,16 @@ public:
 
 	void set_ppq(int p_ppq) { ppq.store(p_ppq > 0 ? p_ppq : 96); }
 	int get_ppq() const { return ppq.load(); }
+
+	// メトロノーム: 再生中の拍ごとにクリックを鳴らす（ミキサーを通さず出力に直接足す。書き出しには入らない）。
+	// 再生位置が負（カウントイン）の間は、オフでも鳴らす
+	void set_metronome(bool p_on) { metronome_on.store(p_on); }
+	bool get_metronome() const { return metronome_on.load(); }
+	void set_meter(int p_beats_per_bar, int p_ticks_per_beat) {
+		beats_per_bar.store(p_beats_per_bar > 0 ? p_beats_per_bar : 4);
+		ticks_per_beat.store(p_ticks_per_beat > 0 ? p_ticks_per_beat : 96);
+	}
+	void set_metronome_volume(float p_v) { metronome_volume.store(p_v); }
 
 	void set_sample(int32_t p_id, SamplePtr p_sample); // nullptr で削除
 	void set_synth(int32_t p_id, SynthPtr p_synth); // nullptr で削除（同じ id のサンプルも消える）
@@ -170,6 +182,7 @@ private:
 		int32_t channel = 0;
 		int32_t track = 0;
 		int slot = -1; // オートメーションのスロット（無ければ -1）
+		int held_key = -1; // 鍵盤で押さえている音（NOTE_OFF で離す）。-1 は通常のノート
 		float chan_gain = 1.0f; // このブロックのチャンネル音量（シンセ用）
 		// シンセ用: このブロックで発音するノート（trigger で予約し、描画のときに note_on する）
 		bool pending_note_on = false;
@@ -221,6 +234,9 @@ private:
 	int64_t frame_of(double p_tick) const { return anchor_frame + (int64_t)std::llround((p_tick - anchor_tick) / anchor_tpf); }
 	void reanchor(int64_t p_frame, double p_tick, double p_tpf);
 	void trigger_events(const Sequence &p_seq, int64_t p_seg_begin, int64_t p_seg_end, int64_t p_block_begin);
+	// [p_seg_begin, p_seg_end) にある拍の頭を click_starts に予約する（tick は今の anchor で数える）
+	void schedule_clicks(int64_t p_seg_begin, int64_t p_seg_end, int64_t p_block_begin);
+	void render_clicks(float *p_out, int p_frames);
 
 	// 共有データ（ポインタ差し替えのみ mutex で保護）
 	// retired_* はオーディオスレッドで解放しないよう、差し替え前の旧データを預けておく場所
@@ -259,6 +275,19 @@ private:
 	std::atomic<bool> playing{ false };
 	std::atomic<double> position_tick{ 0.0 };
 	std::atomic<int> active_voice_count{ 0 };
+	std::atomic<bool> metronome_on{ false };
+	std::atomic<int> beats_per_bar{ 4 };
+	std::atomic<int> ticks_per_beat{ 96 };
+	std::atomic<float> metronome_volume{ 0.5f };
+	// オーディオスレッドのみ: このブロックで鳴らし始めるクリック（ブロック内の位置と、小節の頭かどうか）
+	static constexpr int MAX_CLICKS = 8;
+	int click_starts[MAX_CLICKS] = {};
+	bool click_accent[MAX_CLICKS] = {};
+	int click_count = 0;
+	int click_remaining = 0; // 鳴っているクリックの残りフレーム
+	int click_len = 0;
+	double click_phase = 0.0;
+	double click_freq = 1000.0;
 
 	// メインスレッド側の作業用コピー
 	std::shared_ptr<const SampleTable> main_samples;

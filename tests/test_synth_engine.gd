@@ -21,6 +21,7 @@ func _initialize() -> void:
 	_test_mono_glide()
 	_test_live_param_and_replace()
 	_test_preview_ends()
+	_test_live_notes()
 	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
 	quit(1 if _failed > 0 else 0)
 
@@ -179,3 +180,27 @@ func _test_preview_ends() -> void:
 	e.preview_note(ID, 69, 1.0, 0)
 	e.render_offline(RATE / 2, RATE)
 	_check(e.get_active_voice_count() == 0, "0.3 秒＋リリースで止まる")
+
+
+func _test_live_notes() -> void:
+	print("[live] 鍵盤の演奏: 離すまで鳴り続ける")
+	var e := _engine()
+	e.live_note_on(ID, 69, 1.0, 0)
+	e.live_note_on(ID, 72, 1.0, 0)
+	var f := e.render_offline(RATE * 2, RATE)
+	_check(e.get_active_voice_count() == 2 and _rms(f, RATE + RATE / 2, RATE * 2) > 0.1, "2 秒たっても鳴っている（2 音）")
+	e.live_note_off(ID, 69)
+	e.render_offline(RATE / 4, RATE)
+	_check(e.get_active_voice_count() == 1, "離した音だけ止まる")
+	e.live_note_off(ID, 72)
+	f = e.render_offline(RATE / 4, RATE)
+	_check(e.get_active_voice_count() == 0 and _rms(f, RATE / 8, RATE / 4) < 0.001, "もう 1 音も離すと止まる")
+	# 別の音を離しても鳴り続ける
+	e.live_note_on(ID, 60, 1.0, 0)
+	e.live_note_off(ID, 61)
+	e.live_note_off(ID + 1, 60)
+	e.render_offline(RATE, RATE)
+	_check(e.get_active_voice_count() == 1, "違う音・違うチャンネルの note_off では止まらない")
+	e.all_notes_off()
+	e.render_offline(RATE / 4, RATE)
+	_check(e.get_active_voice_count() == 0, "all_notes_off で止まる")

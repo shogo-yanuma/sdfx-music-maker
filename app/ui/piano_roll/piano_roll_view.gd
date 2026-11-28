@@ -7,7 +7,8 @@ extends Control
 ## ├────┼ ベロシティ ───────────────────┤
 ##
 ## 操作（FL Studio に合わせている）
-##   左クリック（空き）   : ノートを置く（そのままドラッグで移動）
+##   ツール「描く」: 左クリック（空き）でノートを置く（そのままドラッグで移動）
+##   ツール「選択」: 左ドラッグ（空き）で範囲選択（Shift で追加）。ノートは置かない
 ##   左ドラッグ（ノート） : 移動。右端をつかむと長さ変更。Shift+ドラッグで複製
 ##   右クリック/ドラッグ  : 削除
 ##   Ctrl+ドラッグ        : 範囲選択（Ctrl+クリックで選択の追加・解除）
@@ -15,13 +16,18 @@ extends Control
 ##   Alt+ホイール         : ノートのベロシティ
 ##   中ボタンドラッグ     : スクロール
 ##   Delete / Ctrl+A / Esc / ↑↓（Shift で 1 オクターブ）: 削除 / 全選択 / 選択解除 / 移調
+##   ←→（Shift で 1 小節）: 選択中のノートを左右にずらす
+##   Ctrl+X / C / V / D   : 切り取り / コピー / 貼り付け（マウスの位置、外なら続き）/ すぐ後ろに複製
 ##   鍵盤クリック         : 試聴
 ##   Alt+クリック/ドラッグ: その位置で鳴っているノート（和音）を試聴
 ##   ベロシティ欄のドラッグ: ベロシティを描く
 
 signal view_changed ## スクロール・ズーム・内容の大きさが変わった（スクロールバーの更新用）
+signal tool_changed(tool: Tool)
+signal selection_changed ## 選択・クリップボードが変わった（ツールバーのボタンの有効／無効用）
 
 enum Drag { NONE, MOVE, RESIZE, SELECT_BOX, ERASE, VELOCITY, KEYS, PAN, CHORD }
+enum Tool { DRAW, SELECT } ## 描く: 空いた所のクリックでノートを置く / 選択: 空いた所のドラッグで範囲選択
 
 const KEY_W := 64.0
 const RULER_H := 22.0
@@ -36,7 +42,14 @@ var scroll_x := 0.0
 var scroll_y := 0.0
 var snap_ticks := 24 # 0 ならスナップしない
 
-var selection: Array[NoteData] = []
+var selection: Array[NoteData] = []:
+	set(v):
+		selection = v
+		selection_changed.emit()
+var tool := Tool.DRAW
+## コピーしたノート（チャンネルによらない。{tick（先頭からの相対）, length, key, velocity}）。パターン・チャンネルをまたいで貼れる
+static var clipboard: Array = []
+var _paste_tick := 0 # ボタンで貼り付けるときの位置（前回貼ったものの直後に続ける）
 var last_length := 24
 var last_velocity := 0.8
 
@@ -54,6 +67,7 @@ var _chord_tick := -1.0 # Alt+クリックで試聴している位置
 var _chord_notes: Array[NoteData] = []
 var _last_channel_id := -1
 var _font: Font
+var _live_keys := {} # 鍵盤（MIDI / PC キーボード）で押さえている音
 
 
 func _ready() -> void:
@@ -61,6 +75,12 @@ func _ready() -> void:
 	focus_mode = Control.FOCUS_CLICK
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_font = get_theme_default_font()
+	LiveInput.live_note.connect(func(k: int, on: bool) -> void:
+		if on:
+			_live_keys[k] = true
+		else:
+			_live_keys.erase(k)
+		queue_redraw())
 	ProjectMgr.project_changed.connect(func(_k: StringName) -> void: _on_content_changed())
 	ProjectMgr.project_replaced.connect(_on_target_changed)
 	ProjectMgr.current_pattern_changed.connect(_on_target_changed)
@@ -92,7 +112,7 @@ func notes() -> Array[NoteData]:
 
 
 func _on_target_changed() -> void:
-	selection.clear()
+	selection = _list()
 	var ch := channel()
 	if ch and ch.id != _last_channel_id:
 		_last_channel_id = ch.id
@@ -332,7 +352,7 @@ func _draw_keyboard(p_g: Rect2) -> void:
 		var black := NoteUtil.is_black(k)
 		var white_col := Color(0.86, 0.87, 0.9)
 		var col := Color(0.12, 0.12, 0.14) if black else white_col
-		if k == _preview_key:
+		if k == _preview_key or _live_keys.has(k):
 			col = AppTheme.ACCENT
 		if black:
 			# 黒鍵の行は、右側に白鍵の続きを見せて鍵盤らしくする
@@ -446,11 +466,20 @@ func _on_grid_left_press(mb: InputEventMouseButton) -> void:
 				selection.erase(hit)
 			else:
 				selection.append(hit)
+			selection_changed.emit()
 			queue_redraw()
 		else:
 			_drag = Drag.SELECT_BOX
 			_box_end = mb.position
 			_box_base = selection.duplicate() if mb.shift_pressed else _list()
+		return
+
+	if tool == Tool.SELECT and hit == null:
+		_drag = Drag.SELECT_BOX
+		_box_end = mb.position
+		_box_base = selection.duplicate() if mb.shift_pressed else _list()
+		selection = _box_base.duplicate()
+		queue_redraw()
 		return
 
 	_creating.clear()
@@ -499,7 +528,12 @@ func _on_mouse_motion(mm: InputEventMouseMotion) -> void:
 	match _drag:
 		Drag.NONE:
 			var hit := note_at(mm.position) if mm.position.x >= KEY_W and mm.position.y > RULER_H and mm.position.y < size.y - VEL_H else null
-			mouse_default_cursor_shape = Control.CURSOR_HSIZE if hit and mm.position.x >= note_rect(hit).end.x - RESIZE_GRIP else Control.CURSOR_ARROW
+			if hit and mm.position.x >= note_rect(hit).end.x - RESIZE_GRIP:
+				mouse_default_cursor_shape = Control.CURSOR_HSIZE
+			elif hit:
+				mouse_default_cursor_shape = Control.CURSOR_MOVE if tool == Tool.SELECT else Control.CURSOR_ARROW
+			else:
+				mouse_default_cursor_shape = Control.CURSOR_CROSS if tool == Tool.SELECT else Control.CURSOR_ARROW
 		Drag.MOVE:
 			_drag_move(mm.position)
 		Drag.RESIZE:
@@ -570,6 +604,7 @@ func _erase_at(p_pos: Vector2) -> void:
 	ProjectMgr.apply_notes_live(pattern(), none, rm)
 	_erased.append(hit)
 	selection.erase(hit)
+	selection_changed.emit()
 
 
 func _begin_velocity() -> void:
@@ -626,16 +661,32 @@ func _on_key(key: InputEventKey) -> void:
 	match key.keycode:
 		KEY_DELETE, KEY_BACKSPACE:
 			if not selection.is_empty():
-				ProjectMgr.edit_notes("ノートの削除", pattern(), _list(), selection.duplicate())
-				selection.clear()
+				delete_selection()
+				accept_event()
+		KEY_X, KEY_C, KEY_V, KEY_D:
+			if key.ctrl_pressed:
+				match key.keycode:
+					KEY_X: cut_selection()
+					KEY_C: copy_selection()
+					KEY_V: paste(_mouse_tick())
+					KEY_D: duplicate_selection()
+				accept_event()
+		KEY_LEFT, KEY_RIGHT:
+			if not selection.is_empty():
+				var unit := ProjectMgr.project.ticks_per_bar() if key.shift_pressed else maxi(1, snap_ticks)
+				move_selection(unit * (1 if key.keycode == KEY_RIGHT else -1))
+				accept_event()
+		KEY_B, KEY_P:
+			if not key.ctrl_pressed and not key.shift_pressed and not LiveInput.pc_keyboard:
+				set_tool(Tool.DRAW if key.keycode == KEY_P else Tool.SELECT)
 				accept_event()
 		KEY_A:
 			if key.ctrl_pressed:
-				selection = notes()
+				select_all()
 				queue_redraw()
 				accept_event()
 		KEY_ESCAPE:
-			selection.clear()
+			selection = _list()
 			queue_redraw()
 			accept_event()
 		KEY_UP, KEY_DOWN:
@@ -679,6 +730,123 @@ func transpose_selection(p_semitones: int) -> void:
 	ProjectMgr.commit_note_states("移調", selection.duplicate(), old, selection.map(ProjectMgr.note_state))
 	ProjectMgr.notify_notes_changed()
 	_preview(selection[0].key)
+
+
+# ------------------------------------------------------------
+# ツール・選択・クリップボード
+# ------------------------------------------------------------
+
+func set_tool(p_tool: Tool) -> void:
+	if tool == p_tool:
+		return
+	tool = p_tool
+	tool_changed.emit(p_tool)
+
+
+func select_all() -> void:
+	selection = notes()
+	queue_redraw()
+
+
+func delete_selection() -> void:
+	if selection.is_empty():
+		return
+	ProjectMgr.edit_notes("ノートの削除（%d）" % selection.size(), pattern(), _list(), selection.duplicate())
+	selection = _list()
+
+
+func copy_selection() -> void:
+	if selection.is_empty():
+		return
+	var first := selection[0].tick
+	var last_end := 0
+	for n in selection:
+		first = mini(first, n.tick)
+	var arr := []
+	for n in selection:
+		arr.append({"tick": n.tick - first, "length": n.length, "key": n.key, "velocity": n.velocity})
+		last_end = maxi(last_end, n.end_tick())
+	arr.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.tick < b.tick)
+	clipboard = arr
+	_paste_tick = first + _block_length(last_end - first)
+	selection_changed.emit()
+
+
+func cut_selection() -> void:
+	if selection.is_empty():
+		return
+	copy_selection()
+	_paste_tick -= _block_length(_clipboard_span()) # 切り取ったら、元の位置に貼れるようにする
+	ProjectMgr.edit_notes("ノートの切り取り（%d）" % selection.size(), pattern(), _list(), selection.duplicate())
+	selection = _list()
+
+
+## 選択中のチャンネルの今のパターンに貼る。p_tick < 0 なら前回の続き（コピーした直後なら、元のすぐ後ろ）
+func paste(p_tick := -1) -> void:
+	var ch := channel()
+	var pat := pattern()
+	if clipboard.is_empty() or ch == null or pat == null:
+		return
+	var at := p_tick if p_tick >= 0 else _paste_tick
+	var added: Array[NoteData] = []
+	for c in clipboard:
+		added.append(NoteData.create(ch.id, at + c.tick, c.length, c.key, c.velocity))
+	ProjectMgr.edit_notes("ノートの貼り付け（%d）" % added.size(), pat, added, _list())
+	selection = added
+	_paste_tick = at + _block_length(_clipboard_span())
+	queue_redraw()
+
+
+## 選択中のノートをすぐ後ろに複製する（コピーと貼り付けを 1 回で。クリップボードは変えない）
+func duplicate_selection() -> void:
+	if selection.is_empty():
+		return
+	var first := selection[0].tick
+	var last_end := 0
+	for n in selection:
+		first = mini(first, n.tick)
+		last_end = maxi(last_end, n.end_tick())
+	var offset := _block_length(last_end - first)
+	var added: Array[NoteData] = []
+	for n in selection:
+		added.append(NoteData.create(n.channel_id, n.tick + offset, n.length, n.key, n.velocity))
+	ProjectMgr.edit_notes("ノートの複製（%d）" % added.size(), pattern(), added, _list())
+	selection = added
+	queue_redraw()
+
+
+## 選択中のノートを左右にずらす（0 より前には出さない）
+func move_selection(p_ticks: int) -> void:
+	for n in selection:
+		p_ticks = maxi(p_ticks, -n.tick)
+	if p_ticks == 0:
+		return
+	var old := selection.map(ProjectMgr.note_state)
+	for n in selection:
+		n.tick += p_ticks
+	ProjectMgr.commit_note_states("ノートの移動", selection.duplicate(), old, selection.map(ProjectMgr.note_state))
+	ProjectMgr.notify_notes_changed()
+
+
+func _clipboard_span() -> int:
+	var e := 0
+	for c in clipboard:
+		e = maxi(e, c.tick + c.length)
+	return e
+
+
+## 並べるときの長さ（スナップの単位に切り上げ。スナップなしならそのまま）
+func _block_length(p_span: int) -> int:
+	var unit := maxi(1, snap_ticks)
+	return maxi(unit, ceili(float(p_span) / unit) * unit)
+
+
+## マウスがノートの欄の上にあれば、その位置（スナップ済み）。無ければ -1
+func _mouse_tick() -> int:
+	var m := get_local_mouse_position()
+	if not grid_rect().has_point(m):
+		return -1
+	return maxi(0, snap(x_to_tick(m.x)))
 
 
 ## 型付きの NoteData 配列を作る（空、または 1 要素）

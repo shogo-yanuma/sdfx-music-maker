@@ -28,6 +28,30 @@ func value_at(p_tick: float) -> float:
 	return points[points.size() - 1].y
 
 
+## 長さ p_clip_len のクリップでの点の並び（クリップ先頭からの tick, 値）。
+## クリップがオートメーションの長さ p_loop_len より長ければ、曲線を繰り返す（境目では同じ tick に 2 点置いて値を跳ばす）
+func clip_points(p_clip_len: int, p_loop_len: int) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	if points.is_empty() or p_clip_len <= 0:
+		return out
+	var loop_len := maxi(1, p_loop_len)
+	var offset := 0
+	while offset < p_clip_len:
+		var rep_len := mini(loop_len, p_clip_len - offset)
+		out.append(Vector2(offset, value_at(0)))
+		for p in points:
+			if p.x > 0 and p.x < rep_len:
+				out.append(Vector2(offset + p.x, p.y))
+		out.append(Vector2(offset + rep_len, value_at(rep_len)))
+		offset += loop_len
+	return out
+
+
+## 1 回分の長さ（tick）。長さが未設定なら 1 小節
+func loop_length(p_ticks_per_bar: int) -> int:
+	return length_ticks if length_ticks > 0 else p_ticks_per_bar
+
+
 ## tick で並べ直したもの
 static func sorted_points(p_points: PackedVector2Array) -> PackedVector2Array:
 	var arr := Array(p_points)

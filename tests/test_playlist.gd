@@ -126,7 +126,26 @@ func _test_resize() -> void:
 	_btn(MOUSE_BUTTON_LEFT, false, Vector2(right + bar * 2 * view.zoom_x, y))
 	_check(c.length_ticks == bar * 3, "3 小節に (%d)" % c.length_ticks)
 	var ev := SequenceCompiler.compile_song(pm.project)
-	_check(ev.all(func(e: Dictionary) -> bool: return e.tick < bar * 7), "パターンより長くしても、繰り返さず無音")
+	var pat: PatternData = pm.project.find_pattern(c.pattern_id)
+	var per_loop := pat.notes.filter(func(n: NoteData) -> bool: return n.tick < bar).size()
+	var in_bar := func(events: Array, k: int) -> Array:
+		return events.filter(func(e: Dictionary) -> bool: return e.tick >= bar * (4 + k) and e.tick < bar * (5 + k)).map(func(e: Dictionary) -> String: return "%d:%d" % [e.tick - bar * k, e.key])
+	var short_ev: Array = []
+	c.length_ticks = 0
+	short_ev = SequenceCompiler.compile_song(pm.project)
+	c.length_ticks = bar * 3
+	_check(ev.size() - short_ev.size() == per_loop * 2, "3 小節に伸ばすとパターンが 3 回鳴る (+%d, 1 回 %d 音)" % [ev.size() - short_ev.size(), per_loop])
+	var first: Array = in_bar.call(ev, 0)
+	first.sort()
+	var third: Array = in_bar.call(ev, 2)
+	third.sort()
+	_check(first == third, "3 小節目は 1 小節目と同じ（同じトラックの他のクリップが無い範囲）")
+	# 1.5 小節: 2 回目は前半だけ
+	c.length_ticks = bar * 3 / 2
+	var half := SequenceCompiler.compile_song(pm.project)
+	var first_half := pat.notes.filter(func(n: NoteData) -> bool: return n.tick < bar / 2).size()
+	_check(half.size() - short_ev.size() == first_half, "1.5 小節なら 2 回目は前半だけ (+%d)" % (half.size() - short_ev.size()))
+	c.length_ticks = bar * 3
 	um.undo()
 	_check(c.length_ticks == 0, "Undo で追従に戻る")
 

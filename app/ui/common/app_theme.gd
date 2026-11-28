@@ -11,6 +11,7 @@ const TEXT := Color(0.86, 0.88, 0.92)
 const TEXT_DIM := Color(0.6, 0.63, 0.7)
 const ACCENT := Color(1.0, 0.58, 0.16) # FL Studio 風のオレンジ
 const PLAY := Color(0.4, 0.85, 0.45)
+const RECORD := Color(1.0, 0.3, 0.3)
 const LED_ON := Color(0.45, 0.95, 0.4)
 const LED_OFF := Color(0.25, 0.3, 0.27)
 

@@ -47,6 +47,7 @@ func _run() -> void:
 	_test_erase()
 	_test_duplicate()
 	_test_box_select_delete()
+	_test_select_tool_clipboard()
 	_test_transpose()
 	_test_velocity_lane()
 	_test_chord_audition()
@@ -190,6 +191,105 @@ func _test_box_select_delete() -> void:
 	_check(view.selection.size() == _notes().size(), "Ctrl+A で全選択")
 	_key(KEY_ESCAPE)
 	_check(view.selection.is_empty(), "Esc で選択解除")
+
+
+func _test_select_tool_clipboard() -> void:
+	print("[select] 選択ツールの範囲選択・まとめて移動・切り取り・コピー・貼り付け・複製")
+	var pat: PatternData = pm.current_pattern()
+	var ch: ChannelData = view.channel()
+	var made: Array[NoteData] = []
+	for i in 4:
+		made.append(NoteData.create(ch.id, i * 24, 24, 96 + i))
+	pm.edit_notes("準備", pat, made, [] as Array[NoteData])
+	view.set_scroll(0, (127 - 102) * view.row_h - 20)
+	var count := _notes().size()
+
+	# ツールバーの「選択」に切り替え
+	var roll = main.find_children("*", "PianoRoll", true, false)[0]
+	roll._tool_select.pressed.emit()
+	_check(view.tool == view.Tool.SELECT and roll._tool_select.button_pressed, "ツールバーで選択ツールに")
+	_check(roll._edit_buttons.copy.disabled, "選択が無いとコピーは押せない")
+
+	# 空いた所から 4 つを囲む（ノートは増えない）
+	var b := _pos(24 * 4 - 4, 95)
+	_btn(MOUSE_BUTTON_LEFT, true, Vector2(view.tick_to_x(0) + 1, view.key_to_y(100) - 3))
+	_move(b)
+	_btn(MOUSE_BUTTON_LEFT, false, b)
+	_check(_notes().size() == count, "選択ツールではノートを置かない")
+	_check(view.selection.size() == 4 and made.all(func(n: NoteData) -> bool: return view.selection.has(n)), "ドラッグで囲んだ 4 つを選ぶ (%d)" % view.selection.size())
+	_check(not roll._edit_buttons.copy.disabled, "選ぶとコピーが押せる")
+
+	# まとめてドラッグで移動（1 回の Undo）
+	_btn(MOUSE_BUTTON_LEFT, true, _pos(26, 97))
+	_move(_pos(26 + 96, 99))
+	_btn(MOUSE_BUTTON_LEFT, false, _pos(26 + 96, 99))
+	_check(made[0].tick == 96 and made[0].key == 98 and made[3].tick == 168 and made[3].key == 101, "まとめて移動 (tick %d key %d)" % [made[0].tick, made[0].key])
+	um.undo()
+	_check(made[0].tick == 0 and made[3].key == 99, "移動の Undo")
+
+	# ←→ でずらす
+	view.selection = made.duplicate()
+	_key(KEY_RIGHT)
+	_check(made[0].tick == 24, "→ でスナップ 1 つ分右へ")
+	_key(KEY_LEFT, true)
+	_check(made[0].tick == 0, "Shift+← は 0 より前に出ない")
+
+	# コピー → ボタンで貼り付け（すぐ後ろ、続けると更に後ろ）
+	view.selection = made.duplicate()
+	_key(KEY_C, false, true)
+	_check(view.clipboard.size() == 4 and not roll._edit_buttons.paste.disabled, "Ctrl+C でコピー")
+	roll._edit_buttons.paste.pressed.emit()
+	_check(_notes().size() == count + 4, "貼り付けで 4 つ増える")
+	var pasted: Array = view.selection.duplicate()
+	_check(pasted.size() == 4 and pasted.all(func(n: NoteData) -> bool: return n.tick >= 96 and n.tick < 192), "元のすぐ後ろ（96〜）に貼られ、貼ったものが選ばれる")
+	roll._edit_buttons.paste.pressed.emit()
+	_check(view.selection.all(func(n: NoteData) -> bool: return n.tick >= 192), "もう一度で更に後ろ（192〜）")
+	um.undo()
+	um.undo()
+	_check(_notes().size() == count, "貼り付けの Undo")
+
+	# マウスの位置へ Ctrl+V（ヘッドレスではマウス位置を作れないので paste(tick) で）
+	view.paste(384)
+	_check(view.selection.size() == 4 and view.selection[0].tick == 384 and view.selection[0].key == 96, "指定位置に貼る")
+	um.undo()
+
+	# 別のチャンネルに貼る
+	var other: ChannelData = pm.project.channels[0]
+	pm.select_channel(other.id)
+	view.paste(0)
+	_check(view.selection.all(func(n: NoteData) -> bool: return n.channel_id == other.id), "別のチャンネルにも貼れる")
+	um.undo()
+	pm.select_channel(ch.id)
+
+	# 切り取り → 同じ位置に貼り戻せる
+	view.selection = made.duplicate()
+	roll._edit_buttons.cut.pressed.emit()
+	_check(_notes().size() == count - 4 and view.selection.is_empty(), "切り取りで消える")
+	view.paste()
+	_check(_notes().size() == count and view.selection[0].tick == 0, "切り取った直後の貼り付けは元の位置")
+	um.undo()
+	um.undo()
+	_check(_notes().size() == count and made.all(func(n: NoteData) -> bool: return pat.notes.has(n)), "切り取りの Undo で元のノートが戻る")
+
+	# 複製（Ctrl+D）
+	view.selection = made.duplicate()
+	_key(KEY_D, false, true)
+	_check(_notes().size() == count + 4 and view.selection[0].tick == 96, "Ctrl+D ですぐ後ろに複製")
+	um.undo()
+
+	# 選択ツールでも、Shift+クリックで選択に追加
+	view.selection = [made[0]] as Array[NoteData]
+	_btn(MOUSE_BUTTON_LEFT, true, Vector2(view.tick_to_x(200), view.key_to_y(106)), true)
+	_move(Vector2(view.tick_to_x(220), view.key_to_y(105)))
+	_btn(MOUSE_BUTTON_LEFT, false, Vector2(view.tick_to_x(220), view.key_to_y(105)))
+	_check(view.selection.size() == 1 and view.selection[0] == made[0], "Shift+ドラッグの範囲選択は今の選択に足す")
+
+	roll._edit_buttons.delete.pressed.emit()
+	_check(_notes().size() == count - 1, "削除ボタン")
+	um.undo()
+	roll._tool_draw.pressed.emit()
+	_check(view.tool == view.Tool.DRAW, "描くツールに戻す")
+	pm.edit_notes("後片付け", pat, [] as Array[NoteData], made)
 
 
 func _test_transpose() -> void:

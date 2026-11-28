@@ -219,11 +219,22 @@ void EngineCore::apply_commands() {
 				}
 				break;
 			case CommandType::SEEK:
-				reanchor(frame_pos, std::max(0.0, cmd.tick), tpf);
+				// 負の位置はカウントイン（その間はシーケンスに何も無く、メトロノームだけ鳴る）
+				reanchor(frame_pos, cmd.tick, tpf);
 				position_tick.store(anchor_tick);
 				break;
 			case CommandType::PREVIEW:
 				trigger(cmd.note, 0, tpf);
+				break;
+			case CommandType::NOTE_OFF:
+				for (Voice &v : voices) {
+					if (v.active && v.held_key == cmd.note.key && v.channel == cmd.note.channel) {
+						// held_key はシンセとワンショットでないサンプルにだけ付く。ゲートを 0 にしてリリースへ
+						v.held_key = -1;
+						v.gate_remaining = 0;
+						v.gate_from = 0;
+					}
+				}
 				break;
 			case CommandType::ALL_NOTES_OFF:
 				for (Voice &v : voices) {
@@ -281,7 +292,7 @@ void EngineCore::trigger(const NoteEvent &p_note, int p_offset, double p_ticks_p
 	v.gain_l = vel * std::min(1.0f, 1.0f - pan);
 	v.gain_r = vel * std::min(1.0f, 1.0f + pan);
 	v.start_offset = p_offset;
-	if (smp->one_shot || p_note.length <= 0) {
+	if (smp->one_shot || p_note.length <= 0 || p_note.held) {
 		v.gate_remaining = -1;
 	} else {
 		v.gate_remaining = std::max<int64_t>(1, (int64_t)std::llround(p_note.length / p_ticks_per_frame));
@@ -292,6 +303,7 @@ void EngineCore::trigger(const NoteEvent &p_note, int p_offset, double p_ticks_p
 	v.serial = ++voice_serial;
 	v.channel = p_note.channel;
 	v.track = std::clamp(p_note.track, 0, MAX_TRACKS - 1);
+	v.held_key = (p_note.held && !smp->one_shot) ? p_note.key : -1;
 }
 
 EngineCore::Voice *EngineCore::alloc_voice() {
@@ -311,7 +323,8 @@ void EngineCore::trigger_synth(const NoteEvent &p_note, const SynthPtr &p_synth,
 	const double rate = mix_rate.load();
 	const bool mono = p_synth->get(SP_MONO) >= 0.5f;
 	// ゲート長。長さ 0（試聴など）は 0.3 秒
-	const int64_t gate = p_note.length > 0
+	const int64_t gate = p_note.held ? -1
+			: p_note.length > 0
 			? std::max<int64_t>(1, (int64_t)std::llround(p_note.length / p_ticks_per_frame))
 			: (int64_t)(0.3 * rate);
 	const float vel = std::clamp(p_note.velocity, 0.0f, 4.0f);
@@ -367,6 +380,7 @@ void EngineCore::trigger_synth(const NoteEvent &p_note, const SynthPtr &p_synth,
 	synth_seed = synth_seed * 1664525u + 1013904223u;
 	v.seed = synth_seed;
 	v.slot = find_slot(p_note.channel);
+	v.held_key = p_note.held ? p_note.key : -1;
 }
 
 void EngineCore::render_synth_voice(Voice &v, int p_frames) {
@@ -568,15 +582,18 @@ void EngineCore::render_chunk(float *p_out, int p_frames) {
 		}
 		const int64_t block_begin = frame_pos;
 		const int64_t block_end = frame_pos + p_frames;
+		click_count = 0;
 		while (frame_pos < block_end) {
 			const double now_tick = tick_at(frame_pos);
 			const bool looping = seq.loop_enabled && seq.loop_end > seq.loop_start && now_tick < (double)seq.loop_end;
 			const int64_t loop_end_frame = looping ? std::max(frame_pos + 1, frame_of((double)seq.loop_end)) : INT64_MAX;
 			if (loop_end_frame <= block_end) {
+				schedule_clicks(frame_pos, loop_end_frame, block_begin);
 				trigger_events(seq, frame_pos, loop_end_frame, block_begin);
 				frame_pos = loop_end_frame;
 				reanchor(frame_pos, (double)seq.loop_start, tpf);
 			} else {
+				schedule_clicks(frame_pos, block_end, block_begin);
 				trigger_events(seq, frame_pos, block_end, block_begin);
 				frame_pos = block_end;
 			}
@@ -586,6 +603,56 @@ void EngineCore::render_chunk(float *p_out, int p_frames) {
 
 	render_voices(p_frames);
 	mix_tracks(p_out, p_frames);
+	render_clicks(p_out, p_frames);
+}
+
+void EngineCore::schedule_clicks(int64_t p_seg_begin, int64_t p_seg_end, int64_t p_block_begin) {
+	const bool on = metronome_on.load();
+	const double tpb = (double)ticks_per_beat.load();
+	const int bpb = beats_per_bar.load();
+	const double t0 = tick_at(p_seg_begin);
+	const double t1 = tick_at(p_seg_end);
+	for (double b = std::ceil(t0 / tpb - 1e-9) * tpb; b < t1 - 1e-9; b += tpb) {
+		if (!on && b >= 0.0) {
+			break; // オフのときはカウントイン（負の位置）だけ
+		}
+		if (click_count >= MAX_CLICKS) {
+			break;
+		}
+		const int64_t f = std::clamp<int64_t>(frame_of(b), p_seg_begin, p_seg_end - 1);
+		const int64_t beat_index = (int64_t)std::llround(b / tpb);
+		click_starts[click_count] = (int)(f - p_block_begin);
+		click_accent[click_count] = ((beat_index % bpb) + bpb) % bpb == 0;
+		++click_count;
+	}
+}
+
+void EngineCore::render_clicks(float *p_out, int p_frames) {
+	if (click_count == 0 && click_remaining <= 0) {
+		return;
+	}
+	const double rate = mix_rate.load();
+	const float vol = metronome_volume.load();
+	int next = 0;
+	for (int i = 0; i < p_frames; ++i) {
+		while (next < click_count && click_starts[next] <= i) {
+			// 小節の頭は高い音
+			click_freq = click_accent[next] ? 1760.0 : 1100.0;
+			click_len = (int)(0.035 * rate);
+			click_remaining = click_len;
+			click_phase = 0.0;
+			++next;
+		}
+		if (click_remaining > 0) {
+			const float env = (float)click_remaining / (float)click_len;
+			const float s = vol * env * env * (float)std::sin(click_phase);
+			click_phase += 2.0 * 3.14159265358979 * click_freq / rate;
+			--click_remaining;
+			p_out[i * 2] += s;
+			p_out[i * 2 + 1] += s;
+		}
+	}
+	click_count = 0;
 }
 
 void EngineCore::mix_tracks(float *p_out, int p_frames) {

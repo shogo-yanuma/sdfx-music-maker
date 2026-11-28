@@ -35,7 +35,7 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_engine_realtime` | AudioServer → AudioEffectRecord 経由の録音 |
 | `test_project` | モデルの往復・相対パス・シーケンス展開・Undo/Redo・保存と読み込み |
 | `test_edit_ops` | チャンネル・パターン・ベロシティ・ソロの編集操作と Undo |
-| `test_piano_roll` | ピアノロールの配置・移動・長さ・削除・複製・範囲選択・移調・ベロシティ・ズーム |
+| `test_piano_roll` | ピアノロールの配置・移動・長さ・削除・複製・範囲選択・選択ツール・切り取り/コピー/貼り付け・移調・ベロシティ・ズーム |
 | `test_playlist` | プレイリストの配置・移動・長さ・複製・削除・範囲選択・開始位置・ループ範囲・トラックのミュート・名前・並べ替え・追加／挿入／削除・SONG 再生 |
 | `test_mixer_engine` | エンジン単体のミキサー（振り分け・音量・パン・メーター）と各エフェクト・サイドチェイン |
 | `test_mixer` | ミキサー画面の操作・Undo・再生中のメーター・保存と読み込み |
@@ -44,6 +44,8 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_export` | 曲の描画・OGG/WAV・KSH の書式・曲フォルダ・既存の譜面を残すこと・書き出し画面（書き出し先は tests/out） |
 | `test_automation_engine` | エンジン単体のオートメーション（音量・パン・エフェクト・シンセ・チャンネルの音量とピッチ） |
 | `test_automation` | オートメーションの作成・曲線の編集と Undo・プレイリスト・再生・保存・書き出し |
+| `test_live_input` | 鍵盤の演奏（PC キーボード・MIDI）・録音と Undo・カウントイン・メトロノーム・トランスポートの ● と入力メニュー |
+| `test_midi_import` | MIDI の解析（フォーマット 0/1・ランニングステータス）・パターンへの分割と使い回し・取り込みと Undo・ダイアログ |
 | `test_ui_main` | メイン画面を組み立て、ステップのドラッグ・ノブ・ドロップ・ソロ・ベロシティ → Undo |
 
 - テストは最後に `RESULT: PASS` / `FAIL` を出す。出力物は `tests/out/`（git 管理外）。

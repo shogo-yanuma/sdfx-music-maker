@@ -267,13 +267,24 @@ func _draw_clip(p_clip: ClipData, p_r: Rect2, p_project: SongProject) -> void:
 		var span := maxf(1.0, hi - lo)
 		var limit := p_clip.effective_length(p_project)
 		var pat_len := pat.length_ticks(p_project)
-		for n in pat.notes:
-			if n.tick >= limit or n.tick >= pat_len:
-				continue
-			var x := p_r.position.x + n.tick * zoom_x
-			var w := maxf(1.5, mini(n.length, limit - n.tick) * zoom_x)
-			var y := body.position.y + (1.0 - (n.key - lo) / span) * (body.size.y - 2)
-			draw_rect(Rect2(x, y, w, 2), Color(col.lightened(0.3), alpha))
+		# パターンより長いクリップは繰り返して鳴るので、繰り返し分も描く（2 回目以降は少し薄く、境目に線）
+		var offset := 0
+		while offset < limit and p_r.position.x + offset * zoom_x < size.x:
+			if offset > 0:
+				var bx := p_r.position.x + offset * zoom_x
+				draw_line(Vector2(bx, body.position.y), Vector2(bx, body.end.y), Color(col.lightened(0.3), 0.5 * alpha), 1.0)
+			var a := alpha * (1.0 if offset == 0 else 0.6)
+			for n in pat.notes:
+				var t := offset + n.tick
+				if n.tick >= pat_len or t >= limit:
+					continue
+				var x := p_r.position.x + t * zoom_x
+				if x > size.x:
+					continue
+				var w := maxf(1.5, mini(n.length, limit - t) * zoom_x)
+				var y := body.position.y + (1.0 - (n.key - lo) / span) * (body.size.y - 2)
+				draw_rect(Rect2(x, y, w, 2), Color(col.lightened(0.3), a))
+			offset += pat_len
 
 	var sel := selection.has(p_clip)
 	draw_rect(p_r, Color.WHITE if sel else Color(0, 0, 0, 0.6), false, 1.5 if sel else 1.0)
@@ -293,15 +304,17 @@ func _draw_automation_clip(p_clip: ClipData, p_r: Rect2, p_project: SongProject)
 	if a and not a.points.is_empty():
 		var body := Rect2(p_r.position.x, p_r.position.y + CLIP_HEADER_H + 2, p_r.size.x, p_r.size.y - CLIP_HEADER_H - 4)
 		var length := p_clip.effective_length(p_project)
+		var loop_len := a.loop_length(p_project.ticks_per_bar())
 		var line := PackedVector2Array()
-		var to_pt := func(t: float, v: float) -> Vector2:
-			return Vector2(p_r.position.x + t * zoom_x, body.position.y + (1.0 - v) * body.size.y)
-		line.append(to_pt.call(0.0, a.value_at(0)))
-		for p in a.points:
-			if p.x > 0 and p.x < length:
-				line.append(to_pt.call(p.x, p.y))
-		line.append(to_pt.call(length, a.value_at(length)))
+		for p in a.clip_points(length, loop_len):
+			line.append(Vector2(p_r.position.x + p.x * zoom_x, body.position.y + (1.0 - p.y) * body.size.y))
 		draw_polyline(line, Color(col.lightened(0.2), alpha), 1.5, true)
+		# 繰り返しの境目
+		var t := loop_len
+		while t < length and p_r.position.x + t * zoom_x < size.x:
+			var bx := p_r.position.x + t * zoom_x
+			draw_line(Vector2(bx, body.position.y), Vector2(bx, body.end.y), Color(col.lightened(0.2), 0.35 * alpha), 1.0)
+			t += loop_len
 	var sel := selection.has(p_clip)
 	draw_rect(p_r, Color.WHITE if sel else Color(0, 0, 0, 0.6), false, 1.5 if sel else 1.0)
 

@@ -18,6 +18,7 @@ static func compile_pattern(p_project: SongProject, p_pattern: PatternData) -> A
 
 
 ## プレイリストのクリップをすべて展開する（ソング再生モード）。
+## クリップをパターンより長く伸ばしたときは、パターンを繰り返して埋める（1 小節のパターンを 2 小節にすると 2 回鳴る）。
 ## チャンネルの音量をオートメーションで動かすチャンネルは、エンジン側で音量を掛けるので velocity に含めない
 static func compile_song(p_project: SongProject) -> Array:
 	var events := []
@@ -30,14 +31,19 @@ static func compile_song(p_project: SongProject) -> Array:
 		if pat == null or p_project.is_track_muted(clip.track):
 			continue
 		var clip_len := clip.effective_length(p_project)
-		for n in pat.notes:
-			if n.tick < clip_len:
-				_append(events, channels, n, clip.start_tick, auto_volume.has(n.channel_id))
+		var pat_len := pat.length_ticks(p_project)
+		var offset := 0
+		while offset < clip_len:
+			for n in pat.notes:
+				if n.tick < pat_len and offset + n.tick < clip_len:
+					_append(events, channels, n, clip.start_tick + offset, auto_volume.has(n.channel_id))
+			offset += pat_len
 	return events
 
 
 ## オートメーションのクリップを、対象ごとに 1 本のレーン（エンジンの set_automation 用）にまとめる。
-## クリップの間は前のクリップの最後の値を保ち、次のクリップの頭で切り替わる
+## クリップの間は前のクリップの最後の値を保ち、次のクリップの頭で切り替わる。
+## オートメーションより長く伸ばしたクリップは、曲線を繰り返す（ワブルなどの周期的な動き）
 static func compile_automation(p_project: SongProject) -> Array:
 	var by_key := {} # key -> [ [start, AutomationData, clip_len], ... ]
 	var targets := {}
@@ -64,12 +70,10 @@ static func compile_automation(p_project: SongProject) -> Array:
 			var length: int = seg[2]
 			if last_value >= 0.0:
 				pts.append_array([start, last_value]) # ここまでは前の値を保つ
-			pts.append_array([start, a.value_at(0)])
-			for p in a.points:
-				if p.x > 0 and p.x < length:
-					pts.append_array([start + p.x, p.y])
-			last_value = a.value_at(length)
-			pts.append_array([start + length, last_value])
+			var cp := a.clip_points(length, a.loop_length(p_project.ticks_per_bar()))
+			for p in cp:
+				pts.append_array([start + p.x, p.y])
+			last_value = cp[cp.size() - 1].y
 		var lane := AutomationTarget.engine_lane(p_project, targets[k])
 		lane["points"] = pts
 		lanes.append(lane)

@@ -873,6 +873,84 @@ func add_synth_channel(p_name: String, p_preset := SynthCatalog.DEFAULT_PRESET, 
 	return ch
 
 
+## MidiImporter.build() で組み立てたものを 1 回の Undo で追加する。p_bpm > 0 なら曲のテンポも変える
+func import_midi(p_plan: Dictionary, p_bpm := 0.0) -> void:
+	var channels: Array[ChannelData] = p_plan.channels
+	var patterns: Array[PatternData] = p_plan.patterns
+	if patterns.is_empty():
+		return
+	# 新しいチャンネルを空いているインサートへ（足りなければマスター）
+	var assign := {} # ChannelData -> トラック番号
+	var used := {}
+	for ch in channels:
+		for i in range(1, SongProject.MIXER_TRACKS):
+			if not used.has(i) and project.channels_on_track(i).is_empty() and project.mixer_track(i).is_default(i):
+				assign[ch] = i
+				used[i] = true
+				break
+	var old_tracks := {} # トラック番号 -> [name, color]
+	for i in used:
+		old_tracks[i] = [project.mixer_track(i).name, project.mixer_track(i).color]
+	# プレイリスト: クリップが 1 つも無いトラックに並べる
+	var clips: Array[ClipData] = []
+	var pl_track := project.track_count
+	if not p_plan.clips.is_empty():
+		var occupied := {}
+		for c in project.clips:
+			occupied[c.track] = true
+		pl_track = 0
+		while occupied.has(pl_track):
+			pl_track += 1
+		for entry in p_plan.clips:
+			var c := ClipData.create(pl_track, entry[0], entry[1].id)
+			clips.append(c)
+	var old_track_count := project.track_count
+	var old_track_name: String = project.track_names.get(pl_track, "")
+	var old_bpm := project.bpm
+	var new_bpm := p_bpm if p_bpm > 0.0 else old_bpm
+	var prev_pattern := current_pattern_id
+	var prev_channel := selected_channel_id
+	UndoMgr.perform("MIDI の読み込み (%s)" % p_plan.name,
+		func() -> void:
+			for ch in channels:
+				if assign.has(ch):
+					var t := project.mixer_track(assign[ch])
+					ch.mixer_track = assign[ch]
+					t.name = ch.name
+					t.color = ch.color
+				project.channels.append(ch)
+			project.patterns.append_array(patterns)
+			project.clips.append_array(clips)
+			if not clips.is_empty():
+				project.track_count = maxi(project.track_count, pl_track + 1)
+				if old_track_name == "":
+					project.track_names[pl_track] = p_plan.name
+			project.bpm = new_bpm
+			for k in [KIND_CHANNELS, KIND_MIXER, KIND_PATTERNS, KIND_CLIPS, KIND_SONG, KIND_TEMPO]:
+				project_changed.emit(k)
+			select_pattern(patterns[0].id)
+			if not channels.is_empty():
+				select_channel(channels[0].id),
+		func() -> void:
+			for ch in channels:
+				project.channels.erase(ch)
+			for i in old_tracks:
+				project.mixer_track(i).name = old_tracks[i][0]
+				project.mixer_track(i).color = old_tracks[i][1]
+			for p in patterns:
+				project.patterns.erase(p)
+			for c in clips:
+				project.clips.erase(c)
+			project.track_count = old_track_count
+			if old_track_name == "":
+				project.track_names.erase(pl_track)
+			project.bpm = old_bpm
+			for k in [KIND_CHANNELS, KIND_MIXER, KIND_PATTERNS, KIND_CLIPS, KIND_SONG, KIND_TEMPO]:
+				project_changed.emit(k)
+			select_pattern(prev_pattern)
+			select_channel(prev_channel))
+
+
 ## Undo を登録せずにシンセのパラメータを反映する（つまみのドラッグ中）。最後に set_synth_param(..., p_old) で確定する
 func preview_synth_param(p_channel: ChannelData, p_param: String, p_value: float) -> void:
 	# 辞書は Undo の履歴からも参照されているので、その場で書き換えずに複製して差し替える

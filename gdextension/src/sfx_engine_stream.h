@@ -49,6 +49,10 @@ public:
 	void set_tempo(double p_bpm);
 	double get_tempo() const;
 	void set_ppq(int p_ppq);
+	void set_metronome(bool p_on);
+	bool get_metronome() const;
+	void set_meter(int p_beats_per_bar, int p_ticks_per_beat);
+	void set_metronome_volume(float p_volume);
 	int get_ppq() const;
 	void set_sequence(const Array &p_events);
 	void set_loop(int64_t p_start_tick, int64_t p_end_tick, bool p_enabled);
@@ -65,6 +69,9 @@ public:
 	// 試聴・その他
 	void preview_note(int p_sample_id, int p_key, float p_velocity, int64_t p_length_ticks, int p_track);
 	void all_notes_off();
+	// 鍵盤の演奏（MIDI キーボード・PC キーボード）。note_off まで鳴らし続ける
+	void live_note_on(int p_sample_id, int p_key, float p_velocity, int p_track);
+	void live_note_off(int p_sample_id, int p_key);
 	int get_active_voice_count() const;
 
 	// ミキサー

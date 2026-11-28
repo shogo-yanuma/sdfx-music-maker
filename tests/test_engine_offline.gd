@@ -14,6 +14,8 @@ func _initialize() -> void:
 	_test_timing_and_loop()
 	_test_pitch()
 	_test_release()
+	_test_live_sample()
+	_test_metronome()
 	_test_tempo_change_rate()
 	_render_demo()
 	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
@@ -84,6 +86,77 @@ func _test_release() -> void:
 	var len_r := _sounding_length(out)
 	_check(absi(len_r - (11025 + 4410)) <= 4, "長さ %d (期待 約 %d)" % [len_r, 11025 + 4410])
 
+
+
+func _test_live_sample() -> void:
+	print("[live] サンプルの鍵盤演奏: one_shot=false は離した時点から、one_shot は最後まで")
+	var e := _new_engine()
+	e.load_sample(20, "res://samples/kit_basic/pluck_c4.wav", 60, false, 0.1)
+	e.live_note_on(20, 60, 1.0, 0)
+	e.render_offline(RATE / 4, RATE)
+	e.live_note_off(20, 60)
+	var out := e.render_offline(RATE, RATE)
+	var len_r := _sounding_length(out)
+	_check(len_r > 4000 and len_r < 4410 + 300, "離してからリリース 100ms で消える (%d)" % len_r)
+	e.load_sample(21, "res://samples/kit_basic/kick.wav", 60, true)
+	e.live_note_on(21, 60, 1.0, 0)
+	e.live_note_off(21, 60)
+	e.render_offline(256, RATE)
+	_check(e.get_active_voice_count() == 1, "one_shot はすぐ離しても鳴り続ける")
+
+
+## 区間の基本周波数（正方向のゼロ交差から）
+func _freq(f: PackedVector2Array, from: int, to: int) -> float:
+	var c := []
+	for i in range(from + 1, mini(to, f.size())):
+		if f[i - 1].x <= 0.0 and f[i].x > 0.0:
+			c.append(i)
+	return 0.0 if c.size() < 2 else float(c.size() - 1) * RATE / float(c[-1] - c[0])
+
+
+func _test_metronome() -> void:
+	print("[metronome] メトロノームとカウントイン")
+	var e := SfxEngineStream.new()
+	e.set_tempo(BPM)
+	e.set_ppq(PPQ)
+	e.set_meter(4, PPQ)
+	e.set_sequence([])
+	e.transport_play()
+	var silent := e.render_offline(RATE, RATE)
+	_check(TestUtil.detect_onsets(silent).is_empty(), "オフなら鳴らない")
+
+	e = SfxEngineStream.new()
+	e.set_tempo(BPM)
+	e.set_ppq(PPQ)
+	e.set_meter(4, PPQ)
+	e.set_metronome(true)
+	e.set_sequence([])
+	e.transport_play()
+	var out := e.render_offline(RATE * 2 + 100, RATE)
+	var on := TestUtil.detect_onsets(out)
+	var ok := on.size() == 5
+	for i in on.size():
+		ok = ok and absi(on[i] - i * FRAMES_PER_BEAT) <= 2
+	_check(ok, "拍ごとに鳴る %s" % [on])
+	_check(_freq(out, 0, 1000) > 1600.0 and _freq(out, FRAMES_PER_BEAT, FRAMES_PER_BEAT + 1000) < 1300.0, "小節の頭は高い音 (%.0f / %.0f Hz)" % [_freq(out, 0, 1000), _freq(out, FRAMES_PER_BEAT, FRAMES_PER_BEAT + 1000)])
+
+	# カウントイン: 1 小節前から再生。メトロノームがオフでも、負の位置の間だけ鳴る
+	e = SfxEngineStream.new()
+	e.set_tempo(BPM)
+	e.set_ppq(PPQ)
+	e.set_meter(4, PPQ)
+	TestUtil.load_kit(e)
+	e.set_sequence([{"tick": 0, "sample": 1}])
+	e.set_loop(0, PPQ * 4, true)
+	e.transport_seek(-PPQ * 4)
+	e.transport_play()
+	out = e.render_offline(FRAMES_PER_BEAT * 6, RATE)
+	on = TestUtil.detect_onsets(out)
+	ok = on.size() == 5
+	for i in mini(on.size(), 5):
+		ok = ok and absi(on[i] - i * FRAMES_PER_BEAT) <= 2
+	_check(ok, "4 回のクリックのあと、1 小節後に曲が始まる %s" % [on])
+	_check(absf(e.get_position_tick() - PPQ * 2) < 1.0, "位置は 0 から数えて進む (%.1f)" % e.get_position_tick())
 
 func _test_tempo_change_rate() -> void:
 	print("[tempo] 150BPM で拍の間隔が変わるか")

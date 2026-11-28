@@ -156,6 +156,37 @@ func _test_lanes(a: AutomationData) -> void:
 	_check(SequenceCompiler.compile_automation(pm.project).is_empty(), "トラックをミュートすると効かない")
 	um.undo()
 
+	print("[loop] オートメーションより長いクリップは曲線を繰り返す")
+	var len_a := a.loop_length(384)
+	var cp := a.clip_points(len_a * 2 + len_a / 2, len_a)
+	var eval_at := func(points: PackedVector2Array, t: float) -> float:
+		# エンジンの AutoLane::eval と同じ（同じ tick の 2 点は後の値）
+		if t <= points[0].x:
+			return points[0].y
+		for k in range(1, points.size()):
+			if t < points[k].x:
+				var p0 := points[k - 1]
+				var p1 := points[k]
+				return p0.y if p1.x <= p0.x else lerpf(p0.y, p1.y, (t - p0.x) / (p1.x - p0.x))
+		return points[points.size() - 1].y
+	var same := true
+	for t in [0.0, 100.0, 384.0, 900.0, len_a - 1.0]:
+		same = same and is_equal_approx(eval_at.call(cp, t + len_a), a.value_at(t))
+	_check(same, "2 回目は 1 回目と同じ曲線")
+	_check(is_equal_approx(eval_at.call(cp, len_a * 2.0), a.value_at(0)), "境目で頭の値に戻る")
+	_check(is_equal_approx(eval_at.call(cp, len_a * 2 + 100.0), a.value_at(100)), "途中で切れた 3 回目も同じ")
+	_check(is_equal_approx(cp[cp.size() - 1].x, len_a * 2 + len_a / 2), "クリップの終わりで止まる")
+	# クリップを伸ばすとレーンも繰り返す
+	var clip: ClipData = pm.project.clips.filter(func(x: ClipData) -> bool: return x.automation_id == a.id)[0]
+	var old_len := clip.length_ticks
+	clip.length_ticks = len_a * 3
+	var lane_pts: PackedFloat64Array = SequenceCompiler.compile_automation(pm.project)[0].points
+	var as_vec := PackedVector2Array()
+	for k in range(0, lane_pts.size(), 2):
+		as_vec.append(Vector2(lane_pts[k] - clip.start_tick, lane_pts[k + 1]))
+	_check(is_equal_approx(eval_at.call(as_vec, len_a * 2 + 200.0), a.value_at(200)), "伸ばしたクリップのレーンも 3 回目まで繰り返す")
+	clip.length_ticks = old_len
+
 
 func _test_playlist_clip(a: AutomationData) -> void:
 	print("[playlist] クリップの操作")

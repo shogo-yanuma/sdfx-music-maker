@@ -12,7 +12,7 @@ const APP_NAME := "SDFX Music Maker"
 const FILE_FILTER := "*.sfxproj ; SDFX Music Maker プロジェクト"
 
 enum MenuId {
-	NEW, OPEN, SAVE, SAVE_AS, EXPORT_SDFX, EXPORT_AUDIO, QUIT,
+	NEW, OPEN, SAVE, SAVE_AS, EXPORT_SDFX, EXPORT_AUDIO, IMPORT_MIDI, QUIT,
 	CLEAR_RECENT,
 	UNDO, REDO,
 	VIEW_PLAYLIST, VIEW_CHANNEL_RACK, VIEW_PIANO_ROLL, VIEW_MIXER, VIEW_SYNTH, VIEW_AUTOMATION, VIEW_BROWSER,
@@ -38,6 +38,7 @@ var _error_dialog: AcceptDialog
 var _after_confirm: Callable # 未保存確認のあとに実行する処理
 var _file_dialog_mode := MenuId.OPEN
 var export_dialog: ExportDialog
+var midi_dialog: MidiImportDialog
 
 
 func _ready() -> void:
@@ -147,6 +148,7 @@ func _build_menu_bar() -> Control:
 	_add_item(_file_menu, "保存", MenuId.SAVE, KEY_S, true)
 	_add_item(_file_menu, "名前を付けて保存...", MenuId.SAVE_AS, KEY_S, true, true)
 	_file_menu.add_separator()
+	_add_item(_file_menu, "MIDI ファイルを読み込む...", MenuId.IMPORT_MIDI, KEY_I, true)
 	_add_item(_file_menu, "SDFX に書き出し...", MenuId.EXPORT_SDFX, KEY_E, true)
 	_add_item(_file_menu, "音声ファイルに書き出し（OGG / WAV）...", MenuId.EXPORT_AUDIO, KEY_E, true, true)
 	_file_menu.add_separator()
@@ -202,6 +204,13 @@ func _add_tab(p_content: Control, p_title: String) -> void:
 func _build_dialogs() -> void:
 	export_dialog = ExportDialog.new()
 	add_child(export_dialog)
+	midi_dialog = MidiImportDialog.new()
+	midi_dialog.failed.connect(_show_error)
+	midi_dialog.imported.connect(func(plan: Dictionary) -> void:
+		set_status("MIDI を読み込みました: チャンネル %d・パターン %d・ノート %d" % [plan.channels.size(), plan.patterns.size(), plan.notes])
+		_playlist.visible = true
+		_show_tab(TAB_PIANO_ROLL))
+	add_child(midi_dialog)
 	_file_dialog = FileDialog.new()
 	_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	_file_dialog.use_native_dialog = true
@@ -239,6 +248,8 @@ func _on_menu(p_id: int) -> void:
 			save()
 		MenuId.SAVE_AS:
 			_show_file_dialog(MenuId.SAVE_AS)
+		MenuId.IMPORT_MIDI:
+			midi_dialog.pick_file()
 		MenuId.EXPORT_SDFX:
 			if not export_dialog.busy:
 				export_dialog.open()
@@ -437,6 +448,10 @@ func _on_files_dropped(p_files: PackedStringArray) -> void:
 				if not err.is_empty():
 					_show_error(err))
 			return
+	for f in p_files:
+		if MidiImportDialog.is_midi_file(f):
+			midi_dialog.open_path(f)
+			return
 	var added := 0
 	for f in p_files:
 		if SampleBrowser.is_sample_file(f):
@@ -446,7 +461,7 @@ func _on_files_dropped(p_files: PackedStringArray) -> void:
 		_show_tab(TAB_CHANNEL_RACK)
 		set_status("%d 個のサンプルをチャンネルに追加しました" % added)
 	else:
-		set_status("対応していないファイルです（WAV と .sfxproj に対応）")
+		set_status("対応していないファイルです（WAV・.mid・.sfxproj に対応）")
 
 
 func _notification(what: int) -> void:

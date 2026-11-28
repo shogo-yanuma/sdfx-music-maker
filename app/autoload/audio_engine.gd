@@ -7,6 +7,7 @@ enum PlayMode { PATTERN, SONG } ## FL Studio の PAT / SONG
 signal transport_changed(playing: bool)
 signal play_mode_changed(mode: PlayMode)
 signal song_start_changed(tick: int)
+signal metronome_changed(on: bool)
 
 const PREVIEW_SAMPLE_ID := 1_000_000 ## ブラウザでの試聴用
 
@@ -22,6 +23,8 @@ var _loop_start := 0
 var _loop_end := 0
 var _preview_path := ""
 var _automation_active := false
+var metronome := false ## 再生中に拍ごとにクリックを鳴らす（書き出しには入らない）
+var _count_in_ticks := 0 ## 今回の再生のカウントインの長さ（tick）。0 ならカウントインなし
 var _fx_signatures := {} # トラック番号 -> エフェクトの並び（id と種類）。構造が変わったときだけエンジンへ送る
 
 
@@ -32,6 +35,9 @@ func _ready() -> void:
 	_player.name = "EnginePlayer"
 	add_child(_player)
 	_player.play()
+	metronome = bool(AppSettings.get_value("transport", "metronome", false))
+	stream.set_metronome(metronome)
+	stream.set_metronome_volume(0.5)
 
 	ProjectMgr.project_replaced.connect(_on_project_replaced)
 	ProjectMgr.project_changed.connect(_on_project_changed)
@@ -54,7 +60,9 @@ func is_playing() -> bool:
 func play() -> void:
 	if _playing:
 		return
-	stream.transport_seek(_start_tick())
+	# 録音のカウントイン: 1 小節前から再生する（負の位置の間はエンジンがクリックだけ鳴らす）
+	_count_in_ticks = ProjectMgr.project.ticks_per_bar() if LiveInput.wants_count_in() else 0
+	stream.transport_seek(_start_tick() - _count_in_ticks)
 	stream.transport_play()
 	_play_started_msec = Time.get_ticks_msec()
 	_playing = true
@@ -70,6 +78,30 @@ func stop() -> void:
 	_restore_automated_values()
 	_playing = false
 	transport_changed.emit(false)
+
+
+func set_metronome(p_on: bool) -> void:
+	if metronome == p_on:
+		return
+	metronome = p_on
+	stream.set_metronome(p_on)
+	AppSettings.set_value("transport", "metronome", p_on)
+	metronome_changed.emit(p_on)
+
+
+## カウントインの残りの拍数（聞こえている位置で。カウントイン中でなければ 0）
+func count_in_beats_left() -> int:
+	if not _playing or _count_in_ticks <= 0:
+		return 0
+	var t := _raw_display_tick() - _start_tick()
+	if t >= 0.0 or t < -_count_in_ticks - 1:
+		return 0
+	return ceili(-t / ProjectMgr.project.ticks_per_beat())
+
+
+func _raw_display_tick() -> float:
+	var p := ProjectMgr.project
+	return stream.get_position_tick() - AudioServer.get_output_latency() * p.bpm * p.ppq / 60.0
 
 
 func toggle_play() -> void:
@@ -99,6 +131,11 @@ func get_display_tick() -> float:
 	# ループの先頭に戻った直後は、レイテンシ分だけループの終わり側を指す
 	# （再生を始めた直後はまだ一周していないので、戻さずに 0 側へ丸める）
 	var since_start := (Time.get_ticks_msec() - _play_started_msec) / 1000.0
+	if _count_in_ticks > 0:
+		# カウントイン中（とその直後）は開始位置に留め、ループの終わり側へ回さない
+		var count_in_sec := _count_in_ticks / ticks_per_sec
+		if since_start < count_in_sec + AudioServer.get_output_latency() + 0.05:
+			return maxf(float(_start_tick()), t)
 	if t < _loop_start and _loop_end > _loop_start and since_start > AudioServer.get_output_latency() + 0.05:
 		t += _loop_end - _loop_start
 	return maxf(0.0, t)
@@ -135,6 +172,7 @@ func _on_project_replaced() -> void:
 	_loaded.clear()
 	stream.set_ppq(ProjectMgr.project.ppq)
 	stream.set_tempo(ProjectMgr.project.bpm)
+	_sync_meter()
 	_fx_signatures.clear()
 	_sync_samples()
 	_sync_mixer()
@@ -145,6 +183,7 @@ func _on_project_changed(p_kind: StringName) -> void:
 	match p_kind:
 		ProjectMgr.KIND_TEMPO:
 			stream.set_tempo(ProjectMgr.project.bpm)
+			_sync_meter()
 		ProjectMgr.KIND_CHANNELS:
 			_sync_samples()
 			_rebuild_sequence()
@@ -155,6 +194,10 @@ func _on_project_changed(p_kind: StringName) -> void:
 			_rebuild_automation()
 		_:
 			_rebuild_sequence()
+
+
+func _sync_meter() -> void:
+	stream.set_meter(ProjectMgr.project.beats_per_bar, ProjectMgr.project.ticks_per_beat())
 
 
 func _sync_samples() -> void:

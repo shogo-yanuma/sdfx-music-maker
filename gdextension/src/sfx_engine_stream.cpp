@@ -30,6 +30,10 @@ void SfxEngineStream::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_tempo", "bpm"), &SfxEngineStream::set_tempo);
 	ClassDB::bind_method(D_METHOD("get_tempo"), &SfxEngineStream::get_tempo);
 	ClassDB::bind_method(D_METHOD("set_ppq", "ppq"), &SfxEngineStream::set_ppq);
+	ClassDB::bind_method(D_METHOD("set_metronome", "on"), &SfxEngineStream::set_metronome);
+	ClassDB::bind_method(D_METHOD("get_metronome"), &SfxEngineStream::get_metronome);
+	ClassDB::bind_method(D_METHOD("set_meter", "beats_per_bar", "ticks_per_beat"), &SfxEngineStream::set_meter);
+	ClassDB::bind_method(D_METHOD("set_metronome_volume", "volume"), &SfxEngineStream::set_metronome_volume);
 	ClassDB::bind_method(D_METHOD("get_ppq"), &SfxEngineStream::get_ppq);
 	ClassDB::bind_method(D_METHOD("set_sequence", "events"), &SfxEngineStream::set_sequence);
 	ClassDB::bind_method(D_METHOD("set_loop", "start_tick", "end_tick", "enabled"), &SfxEngineStream::set_loop);
@@ -41,6 +45,8 @@ void SfxEngineStream::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_transport_playing"), &SfxEngineStream::is_transport_playing);
 	ClassDB::bind_method(D_METHOD("get_position_tick"), &SfxEngineStream::get_position_tick);
 
+	ClassDB::bind_method(D_METHOD("live_note_on", "sample_id", "key", "velocity", "track"), &SfxEngineStream::live_note_on, DEFVAL(1.0), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("live_note_off", "sample_id", "key"), &SfxEngineStream::live_note_off);
 	ClassDB::bind_method(D_METHOD("preview_note", "sample_id", "key", "velocity", "length_ticks", "track"), &SfxEngineStream::preview_note, DEFVAL(60), DEFVAL(1.0), DEFVAL(0), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("all_notes_off"), &SfxEngineStream::all_notes_off);
 	ClassDB::bind_method(D_METHOD("get_active_voice_count"), &SfxEngineStream::get_active_voice_count);
@@ -164,6 +170,22 @@ double SfxEngineStream::get_tempo() const {
 
 void SfxEngineStream::set_ppq(int p_ppq) {
 	core->set_ppq(p_ppq);
+}
+
+void SfxEngineStream::set_metronome(bool p_on) {
+	core->set_metronome(p_on);
+}
+
+bool SfxEngineStream::get_metronome() const {
+	return core->get_metronome();
+}
+
+void SfxEngineStream::set_meter(int p_beats_per_bar, int p_ticks_per_beat) {
+	core->set_meter(p_beats_per_bar, p_ticks_per_beat);
+}
+
+void SfxEngineStream::set_metronome_volume(float p_volume) {
+	core->set_metronome_volume(p_volume);
 }
 
 int SfxEngineStream::get_ppq() const {
@@ -298,6 +320,26 @@ void SfxEngineStream::preview_note(int p_sample_id, int p_key, float p_velocity,
 	c.note.velocity = p_velocity;
 	c.note.length = p_length_ticks;
 	c.note.track = p_track;
+	core->push_command(c);
+}
+
+void SfxEngineStream::live_note_on(int p_sample_id, int p_key, float p_velocity, int p_track) {
+	sfx::Command c;
+	c.type = sfx::CommandType::PREVIEW;
+	c.note.sample_id = p_sample_id;
+	c.note.channel = p_sample_id;
+	c.note.key = p_key;
+	c.note.velocity = p_velocity;
+	c.note.track = p_track;
+	c.note.held = true;
+	core->push_command(c);
+}
+
+void SfxEngineStream::live_note_off(int p_sample_id, int p_key) {
+	sfx::Command c;
+	c.type = sfx::CommandType::NOTE_OFF;
+	c.note.channel = p_sample_id;
+	c.note.key = p_key;
 	core->push_command(c);
 }
 

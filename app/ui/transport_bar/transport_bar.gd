@@ -1,8 +1,13 @@
 class_name TransportBar
 extends PanelContainer
-## 画面上部のバー。再生/停止、PAT/SONG、再生位置、BPM、パターン選択。
+## 画面上部のバー。再生/停止、録音、PAT/SONG、再生位置、BPM、パターン選択、鍵盤の入力。
+
+enum InputMenu { PC_KEYBOARD, OCTAVE_UP, OCTAVE_DOWN, QUANTIZE, COUNT_IN, RESCAN, DEVICE_BASE = 100 }
 
 var _play_button: Button
+var _rec_button: Button
+var _metronome: Button
+var input_menu: MenuButton
 var _mode_pat: Button
 var _mode_song: Button
 var _position: Label
@@ -22,6 +27,12 @@ func _ready() -> void:
 	_play_button.pressed.connect(AudioEngine.toggle_play)
 	row.add_child(_play_button)
 
+	_rec_button = _make_button("●", "録音: オンにして PAT で再生すると、鍵盤（MIDI キーボード / PC キーボード）で弾いた音を\n選択中のチャンネルの今のパターンに書き込みます。停止すると 1 回の「元に戻す」にまとまります")
+	_rec_button.toggle_mode = true
+	_rec_button.custom_minimum_size = Vector2(36, 32)
+	_rec_button.toggled.connect(LiveInput.set_recording)
+	row.add_child(_rec_button)
+
 	# PAT / SONG 切り替え
 	var group := ButtonGroup.new()
 	_mode_pat = _make_button("PAT", "パターンだけをループ再生")
@@ -33,6 +44,17 @@ func _ready() -> void:
 		b.add_theme_color_override("font_pressed_color", AppTheme.ACCENT)
 		b.add_theme_color_override("font_hover_pressed_color", AppTheme.ACCENT)
 		row.add_child(b)
+	_metronome = _make_button("♩", "メトロノーム: 再生中に拍ごとにクリックを鳴らす（書き出しには入りません）\n録音のときは、オフでも始まる前に 1 小節カウントします（「入力 ▼」で切り替え）")
+	_metronome.toggle_mode = true
+	_metronome.custom_minimum_size = Vector2(36, 32)
+	_metronome.add_theme_font_size_override("font_size", 18)
+	_metronome.add_theme_color_override("font_pressed_color", AppTheme.ACCENT)
+	_metronome.add_theme_color_override("font_hover_pressed_color", AppTheme.ACCENT)
+	_metronome.toggled.connect(AudioEngine.set_metronome)
+	row.add_child(_metronome)
+	AudioEngine.metronome_changed.connect(func(on: bool) -> void: _metronome.set_pressed_no_signal(on))
+	_metronome.set_pressed_no_signal(AudioEngine.metronome)
+
 	_mode_pat.pressed.connect(AudioEngine.set_play_mode.bind(AudioEngine.PlayMode.PATTERN))
 	_mode_song.pressed.connect(AudioEngine.set_play_mode.bind(AudioEngine.PlayMode.SONG))
 
@@ -67,6 +89,18 @@ func _ready() -> void:
 	add_pattern.pressed.connect(ProjectMgr.add_pattern)
 	row.add_child(add_pattern)
 
+	row.add_child(VSeparator.new())
+	input_menu = MenuButton.new()
+	input_menu.flat = false
+	input_menu.focus_mode = Control.FOCUS_NONE
+	input_menu.tooltip_text = "鍵盤の入力（MIDI キーボード・PC キーボード）の設定"
+	input_menu.get_popup().id_pressed.connect(_on_input_menu)
+	input_menu.get_popup().hide_on_checkable_item_selection = false
+	input_menu.about_to_popup.connect(_rebuild_input_menu)
+	row.add_child(input_menu)
+
+	LiveInput.recording_changed.connect(func(_on: bool) -> void: _refresh_transport())
+	LiveInput.settings_changed.connect(_refresh_input)
 	AudioEngine.transport_changed.connect(func(_p: bool) -> void: _refresh_transport())
 	AudioEngine.play_mode_changed.connect(func(_m: int) -> void: _refresh_transport())
 	ProjectMgr.project_replaced.connect(_refresh_all)
@@ -76,13 +110,20 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	_position.text = ProjectMgr.project.format_position(AudioEngine.get_display_tick())
+	var left := AudioEngine.count_in_beats_left()
+	if left > 0:
+		_position.text = "カウント %d" % left
+		_position.add_theme_color_override("font_color", AppTheme.RECORD)
+	else:
+		_position.text = ProjectMgr.project.format_position(AudioEngine.get_display_tick())
+		_position.add_theme_color_override("font_color", AppTheme.ACCENT)
 
 
 func _refresh_all() -> void:
 	_refresh_transport()
 	_refresh_tempo()
 	_refresh_patterns()
+	_refresh_input()
 
 
 func _refresh_transport() -> void:
@@ -91,6 +132,62 @@ func _refresh_transport() -> void:
 	_play_button.add_theme_color_override("font_color", AppTheme.PLAY if not playing else AppTheme.ACCENT)
 	_mode_pat.set_pressed_no_signal(AudioEngine.play_mode == AudioEngine.PlayMode.PATTERN)
 	_mode_song.set_pressed_no_signal(AudioEngine.play_mode == AudioEngine.PlayMode.SONG)
+	_rec_button.set_pressed_no_signal(LiveInput.recording)
+	_rec_button.add_theme_color_override("font_color", AppTheme.RECORD if LiveInput.recording else AppTheme.TEXT_DIM)
+	_rec_button.add_theme_color_override("font_pressed_color", AppTheme.RECORD)
+	_rec_button.add_theme_color_override("font_hover_pressed_color", AppTheme.RECORD)
+
+
+## 「入力 ▼」の表示（つながっている MIDI キーボードと PC キーボードの状態）
+func _refresh_input() -> void:
+	var parts := []
+	if not LiveInput.midi_devices.is_empty():
+		parts.append("MIDI")
+	if LiveInput.pc_keyboard:
+		parts.append("⌨ " + LiveInput.pc_keyboard_range())
+	input_menu.text = "入力: %s ▼" % (" + ".join(parts) if not parts.is_empty() else "なし")
+
+
+func _rebuild_input_menu() -> void:
+	var pm := input_menu.get_popup()
+	pm.clear()
+	pm.add_check_item("PC のキーボードで演奏する", InputMenu.PC_KEYBOARD)
+	pm.set_item_checked(-1, LiveInput.pc_keyboard)
+	pm.set_item_tooltip(-1, "下の段 Z S X D C V … と上の段 Q 2 W 3 E R … がピアノの鍵盤になります（オンの間は文字キーのショートカットより優先）")
+	pm.add_item("オクターブを上げる（今: %s）" % LiveInput.pc_keyboard_range(), InputMenu.OCTAVE_UP)
+	pm.set_item_disabled(-1, LiveInput.octave >= LiveInput.MAX_OCTAVE)
+	pm.add_item("オクターブを下げる", InputMenu.OCTAVE_DOWN)
+	pm.set_item_disabled(-1, LiveInput.octave <= LiveInput.MIN_OCTAVE)
+	pm.add_separator()
+	pm.add_check_item("録音したノートを 16 分音符に合わせる", InputMenu.QUANTIZE)
+	pm.set_item_checked(-1, LiveInput.quantize)
+	pm.add_check_item("録音の前に 1 小節カウントする", InputMenu.COUNT_IN)
+	pm.set_item_checked(-1, LiveInput.count_in)
+	pm.add_separator("MIDI キーボード")
+	if LiveInput.midi_devices.is_empty():
+		pm.add_item("（見つかりません。つないでから「再検出」）", InputMenu.DEVICE_BASE)
+		pm.set_item_disabled(-1, true)
+	for i in LiveInput.midi_devices.size():
+		pm.add_item("✓ " + LiveInput.midi_devices[i], InputMenu.DEVICE_BASE + 1 + i)
+		pm.set_item_disabled(-1, true)
+	pm.add_item("MIDI キーボードを再検出", InputMenu.RESCAN)
+
+
+func _on_input_menu(p_id: int) -> void:
+	match p_id:
+		InputMenu.PC_KEYBOARD:
+			LiveInput.set_pc_keyboard(not LiveInput.pc_keyboard)
+		InputMenu.OCTAVE_UP:
+			LiveInput.set_octave(LiveInput.octave + 1)
+		InputMenu.OCTAVE_DOWN:
+			LiveInput.set_octave(LiveInput.octave - 1)
+		InputMenu.QUANTIZE:
+			LiveInput.set_quantize(not LiveInput.quantize)
+		InputMenu.COUNT_IN:
+			LiveInput.set_count_in(not LiveInput.count_in)
+		InputMenu.RESCAN:
+			LiveInput.rescan_midi()
+	_rebuild_input_menu()
 
 
 func _refresh_tempo() -> void:
