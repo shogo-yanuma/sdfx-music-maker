@@ -16,6 +16,8 @@ SDFX2 本体（`../sdfx2/sdfx-2-client`）とは別アプリ。曲の書き出�
 - Godot: `C:\Users\yanuma\tools\Godot_v4.7-stable_win64\`
 - C++: MSVC（VS 2022 / Build Tools 2026）＋ CMake。**SCons は入れていない**（godot-cpp は CMake でビルド）
 - godot-cpp: submodule。4.7 用ブランチが無いため master を固定し、`GODOTCPP_API_VERSION=4.7` で同梱 API を使う
+- libogg / libvorbis: submodule（`gdextension/thirdparty/`、リリースタグに固定）。libvorbis は CMake を使わずソースを直接ビルド
+- 開発用 DLL（`build_engine.sh` の debug）は RelWithDebInfo で最適化している（Debug だとシンセの再生・書き出しが重い）
 
 ## ビルドと検証
 
@@ -39,6 +41,7 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_mixer` | ミキサー画面の操作・Undo・再生中のメーター・保存と読み込み |
 | `test_synth_engine` | エンジン単体のシンセ（音程・リリース・フィルター・ユニゾン・LFO 同期・モノとグライド） |
 | `test_synth` | シンセのチャンネルの追加・つまみと Undo・プリセット・再生・保存 |
+| `test_export` | 曲の描画・OGG/WAV・KSH の書式・曲フォルダ・既存の譜面を残すこと・書き出し画面（書き出し先は tests/out） |
 | `test_ui_main` | メイン画面を組み立て、ステップのドラッグ・ノブ・ドロップ・ソロ・ベロシティ → Undo |
 
 - テストは最後に `RESULT: PASS` / `FAIL` を出す。出力物は `tests/out/`（git 管理外）。
@@ -67,6 +70,7 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 - `UndoRedo.MERGE_ENDS` は「同じ名前の直前の操作」とまとめる。対象が違う操作がまとまらないよう、
   名前に対象（チャンネル名など）を含める。
 - 色は `AppTheme` の定数を使う。
+- テストや書き出し確認で**本物の SDFX2 のユーザー曲フォルダ（%APPDATA%/Godot/app_userdata/SoundFreaX2/user_songs）に書かない**。tests/out を使う。
 - 音量・エフェクトは**エンジン内のミキサー**で処理する（書き出しと同じ音にするため）。Godot の AudioBus には何も挿さない。
   エフェクトのつまみはドラッグ中 `preview_effect_param()`、離したら `set_effect_param(..., p_old)`。
 - シンセの音色（`ChannelData.synth`）や Undo に渡す辞書・配列は**その場で書き換えない**。複製して差し替える

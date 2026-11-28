@@ -79,6 +79,13 @@ public:
 	// 実時間を待たずに描画する（書き出し・テスト用）。
 	// リアルタイム再生中のストリームに対しては呼ばないこと。
 	PackedVector2Array render_offline(int p_frames, double p_mix_rate);
+
+	// OGG Vorbis にエンコードする（書き出し用。エンジンの状態は使わない）。失敗したら空
+	PackedByteArray encode_ogg(const PackedVector2Array &p_frames, int p_mix_rate, float p_quality) const;
+	// 16bit ステレオの WAV ファイルの中身（ディザなし・-1..1 で切る）
+	PackedByteArray encode_wav16(const PackedVector2Array &p_frames, int p_mix_rate) const;
+	// 区間 [from, to) のピーク（書き出しで曲の終わりの無音を見つけるため）
+	float peak(const PackedVector2Array &p_frames, int64_t p_from, int64_t p_to) const;
 };
 
 class SfxEngineStreamPlayback : public AudioStreamPlayback {

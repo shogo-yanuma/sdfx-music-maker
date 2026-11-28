@@ -21,6 +21,7 @@ var muted_tracks: Array[int] = []
 var loop_start := 0 ## ソングのループ範囲（tick）。loop_end <= loop_start ならループ範囲なし（曲全体）
 var loop_end := 0
 var mixer_tracks: Array[MixerTrackData] = [] ## 常に MIXER_TRACKS 本
+var export_info := {} ## SDFX への書き出し設定（曲名・アーティスト・難易度・書き出し先など。SdfxExporter）
 
 
 func _init() -> void:
@@ -144,6 +145,7 @@ func to_dict(p_project_dir := "") -> Dictionary:
 		"muted_tracks": muted_tracks,
 		"song_loop": [loop_start, loop_end],
 		"mixer": mx,
+		"export": export_info,
 	}
 
 
@@ -169,6 +171,9 @@ static func from_dict(d: Dictionary, p_project_dir := "") -> SongProject:
 	if sl.size() == 2:
 		p.loop_start = int(sl[0])
 		p.loop_end = int(sl[1])
+	var ex = d.get("export", {})
+	if typeof(ex) == TYPE_DICTIONARY:
+		p.export_info = ex
 	if d.has("mixer"):
 		for md in d.mixer:
 			var i := int(md.get("index", -1))

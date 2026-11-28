@@ -31,6 +31,9 @@ app/
 │   ├── model/    SongProject / ChannelData / PatternData / NoteData / ClipData / MixerTrackData / EffectData
 │   ├── effect_catalog.gd     エフェクトの種類とパラメータ定義（エンジンから取得）・値の表示
 │   ├── synth_catalog.gd      シンセのパラメータ定義（エンジンから取得）とプリセット
+│   ├── song_renderer.gd      曲全体のオフライン描画（書き出し用）
+│   ├── sdfx_exporter.gd      SDFX2 の曲フォルダ作成（OGG / WAV / ジャケット / KSH）
+│   ├── ksh_writer.gd         KSH（譜面）の書き出し
 │   ├── sequence_compiler.gd  プロジェクト → エンジン用イベント列
 │   └── path_util.gd          保存時の相対パス変換
 ├── scenes/main/  メイン画面（レイアウト・メニュー・ファイル操作）
@@ -39,10 +42,12 @@ bin/              GDExtension の .gdextension と、ビルドした DLL（DLL �
 gdextension/
 ├── CMakeLists.txt
 ├── godot-cpp/    submodule（Godot 4.7 の API 定義を同梱した master を固定）
+├── thirdparty/   submodule: libogg / libvorbis（曲の書き出しで OGG を作る）
 └── src/
     ├── engine_core.*        Godot 非依存のエンジン本体（シーケンサー・ボイス・ミキサー）
     ├── effects.*            ミキサーのエフェクト（Godot 非依存）
     ├── synth.*              減算シンセ（Godot 非依存）
+    ├── ogg_writer.*         OGG Vorbis エンコーダ（libvorbis）
     ├── sfx_engine_stream.*  AudioStream として Godot に公開するラッパー
     └── wav_loader.*         WAV デコーダ
 samples/          同梱音源。各フォルダの samples.cfg に原音の鍵盤・ワンショット・リリースを書く
@@ -58,6 +63,8 @@ docs/             計画と設計メモ
 | 再生 / 停止 | Space |
 | 新規 / 開く / 保存 / 名前を付けて保存 | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S |
 | 最近使ったプロジェクト（5 件） | ファイル → 最近使ったプロジェクト |
+| SDFX に書き出し | Ctrl+E（ファイル → SDFX に書き出し） |
+| 音声ファイルに書き出し（OGG / WAV） | Ctrl+Shift+E（保存するファイル名の拡張子で形式が決まる） |
 | 元に戻す / やり直し | Ctrl+Z / Ctrl+Y（Ctrl+Shift+Z） |
 | プレイリスト / チャンネルラック / ピアノロール / ブラウザ / ミキサー / シンセ | F5 / F6 / F7 / F8 / F9 / F10 |
 | ステップ入力 / 削除 | 左クリック・ドラッグ / 右クリック・ドラッグ |
@@ -92,6 +99,15 @@ docs/             計画と設計メモ
 | 名前・色・チャンネルの割り当て | 名前をダブルクリック / 右クリックメニュー |
 | エフェクト | トラックを選ぶと右に表示。「+ エフェクトを追加」、☑ で有効/無効、▲▼ で順番、× で外す |
 | チャンネルの送り先 | チャンネルラックのトラック番号をクリックして一覧から選ぶ（M = マスター）。近道: ホイール・上下ドラッグ、Ctrl+L で空いているトラックへ |
+
+### SDFX に書き出し（Ctrl+E）
+
+曲全体（プレイリストの最後のクリップまで＋残響）を描画し、SDFX2 の曲フォルダを作る。
+- 書き出し先の既定は SDFX2 のユーザー曲フォルダ（`%APPDATA%/Godot/app_userdata/SoundFreaX2/user_songs`）。
+- `<書き出し先>/<曲名>/` に `曲名.ogg`（＋任意で `.wav`）、ジャケット画像、`曲名_ch.ksh`（難易度の記号）。
+- **譜面（.ksh）が既にあれば上書きしない**。曲を直して書き出し直しても、作りかけの譜面は残る（OGG だけ差し替わる）。
+- 曲名・アーティスト・難易度・書き出し先などはプロジェクトに保存され、次回も同じ設定で開く。
+- ミキサーのミュート・ソロ・エフェクトはそのまま反映される（再生と同じエンジンで描画する）。
 
 ### シンセ（F10。シンセのチャンネルを選ぶと編集できる）
 
@@ -166,3 +182,5 @@ engine.get_synth_catalog()                                                  # �
 |---|---|---|
 | `samples/kit_basic/*` | `tools/gen_kit_basic.py` で合成（自作） | CC0 |
 | `samples/vcsl/*` | [VCSL](https://github.com/sgossner/VCSL)（一覧は `samples/vcsl/README.md`） | CC0 |
+| `gdextension/thirdparty/ogg` | [libogg](https://github.com/xiph/ogg) v1.3.5（submodule） | BSD 3-Clause（配布時は `COPYING` を同梱） |
+| `gdextension/thirdparty/vorbis` | [libvorbis](https://github.com/xiph/vorbis) v1.3.7（submodule） | BSD 3-Clause（配布時は `COPYING` を同梱） |

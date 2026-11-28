@@ -1,4 +1,5 @@
 #include "sfx_engine_stream.h"
+#include "ogg_writer.h"
 #include "wav_loader.h"
 
 #include <godot_cpp/classes/audio_frame.hpp>
@@ -9,6 +10,8 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <vector>
 
 namespace godot {
@@ -50,6 +53,9 @@ void SfxEngineStream::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_effect_enabled", "effect_id", "enabled"), &SfxEngineStream::set_effect_enabled);
 	ClassDB::bind_method(D_METHOD("get_track_peak", "track"), &SfxEngineStream::get_track_peak);
 
+	ClassDB::bind_method(D_METHOD("encode_ogg", "frames", "mix_rate", "quality"), &SfxEngineStream::encode_ogg, DEFVAL(44100), DEFVAL(0.6));
+	ClassDB::bind_method(D_METHOD("encode_wav16", "frames", "mix_rate"), &SfxEngineStream::encode_wav16, DEFVAL(44100));
+	ClassDB::bind_method(D_METHOD("peak", "frames", "from", "to"), &SfxEngineStream::peak);
 	ClassDB::bind_method(D_METHOD("render_offline", "frames", "mix_rate"), &SfxEngineStream::render_offline, DEFVAL(44100.0));
 
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "tempo"), "set_tempo", "get_tempo");
@@ -321,6 +327,60 @@ Vector2 SfxEngineStream::get_track_peak(int p_track) {
 	float l = 0.0f, r = 0.0f;
 	core->take_track_peak(p_track, l, r);
 	return Vector2(l, r);
+}
+
+PackedByteArray SfxEngineStream::encode_ogg(const PackedVector2Array &p_frames, int p_mix_rate, float p_quality) const {
+	PackedByteArray out;
+	static_assert(sizeof(Vector2) == sizeof(float) * 2, "Vector2 must be two floats (single precision build)");
+	std::vector<uint8_t> bytes;
+	std::string err;
+	if (!sfx::encode_ogg_vorbis(reinterpret_cast<const float *>(p_frames.ptr()), p_frames.size(), p_mix_rate, p_quality, bytes, err)) {
+		UtilityFunctions::push_error("SfxEngineStream.encode_ogg: ", String(err.c_str()));
+		return out;
+	}
+	out.resize((int64_t)bytes.size());
+	std::copy(bytes.begin(), bytes.end(), out.ptrw());
+	return out;
+}
+
+PackedByteArray SfxEngineStream::encode_wav16(const PackedVector2Array &p_frames, int p_mix_rate) const {
+	const int64_t n = p_frames.size();
+	const uint32_t data_bytes = (uint32_t)(n * 4);
+	PackedByteArray out;
+	out.resize(44 + (int64_t)data_bytes);
+	uint8_t *w = out.ptrw();
+	auto u32 = [&](int at, uint32_t v) { for (int i = 0; i < 4; ++i) w[at + i] = (uint8_t)(v >> (8 * i)); };
+	auto u16 = [&](int at, uint16_t v) { w[at] = (uint8_t)v; w[at + 1] = (uint8_t)(v >> 8); };
+	std::memcpy(w, "RIFF", 4);
+	u32(4, 36 + data_bytes);
+	std::memcpy(w + 8, "WAVEfmt ", 8);
+	u32(16, 16);
+	u16(20, 1); // PCM
+	u16(22, 2); // ステレオ
+	u32(24, (uint32_t)p_mix_rate);
+	u32(28, (uint32_t)p_mix_rate * 4);
+	u16(32, 4);
+	u16(34, 16);
+	std::memcpy(w + 36, "data", 4);
+	u32(40, data_bytes);
+	const Vector2 *r = p_frames.ptr();
+	for (int64_t i = 0; i < n; ++i) {
+		const int16_t l = (int16_t)std::lround(std::clamp(r[i].x, -1.0f, 1.0f) * 32767.0f);
+		const int16_t rr = (int16_t)std::lround(std::clamp(r[i].y, -1.0f, 1.0f) * 32767.0f);
+		u16(44 + (int)(i * 4), (uint16_t)l);
+		u16(44 + (int)(i * 4) + 2, (uint16_t)rr);
+	}
+	return out;
+}
+
+float SfxEngineStream::peak(const PackedVector2Array &p_frames, int64_t p_from, int64_t p_to) const {
+	const int64_t to = std::min<int64_t>(p_to, p_frames.size());
+	const Vector2 *r = p_frames.ptr();
+	float pk = 0.0f;
+	for (int64_t i = std::max<int64_t>(0, p_from); i < to; ++i) {
+		pk = std::max(pk, std::max(std::fabs(r[i].x), std::fabs(r[i].y)));
+	}
+	return pk;
 }
 
 PackedVector2Array SfxEngineStream::render_offline(int p_frames, double p_mix_rate) {

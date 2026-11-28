@@ -1,3 +1,9 @@
 [submodule "gdextension/godot-cpp"]
 	path = gdextension/godot-cpp
 	url = https://github.com/godotengine/godot-cpp
+[submodule "gdextension/thirdparty/ogg"]
+	path = gdextension/thirdparty/ogg
+	url = https://github.com/xiph/ogg.git
+[submodule "gdextension/thirdparty/vorbis"]
+	path = gdextension/thirdparty/vorbis
+	url = https://github.com/xiph/vorbis.git

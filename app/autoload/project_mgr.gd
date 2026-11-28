@@ -784,3 +784,18 @@ func set_synth_param(p_channel: ChannelData, p_param: String, p_value: float, p_
 
 func apply_synth_preset(p_channel: ChannelData, p_preset: String) -> void:
 	update_channel(p_channel, {"synth": SynthCatalog.preset_params(p_preset)}, "プリセット「%s」" % p_preset)
+
+
+# ------------------------------------------------------------
+# 書き出し設定
+# ------------------------------------------------------------
+
+## SDFX への書き出し設定をプロジェクトに保存する（Undo できる。保存すると次回も同じ設定で開く）
+func set_export_info(p_info: Dictionary) -> void:
+	var old := project.export_info.duplicate()
+	var new := p_info.duplicate()
+	if old == new:
+		return
+	var apply := func(p_value: Dictionary) -> void:
+		project.export_info = p_value.duplicate()
+	UndoMgr.perform("書き出し設定", apply.bind(new), apply.bind(old))

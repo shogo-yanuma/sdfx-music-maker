@@ -12,7 +12,7 @@ const APP_NAME := "SDFX Music Maker"
 const FILE_FILTER := "*.sfxproj ; SDFX Music Maker プロジェクト"
 
 enum MenuId {
-	NEW, OPEN, SAVE, SAVE_AS, QUIT,
+	NEW, OPEN, SAVE, SAVE_AS, EXPORT_SDFX, EXPORT_AUDIO, QUIT,
 	CLEAR_RECENT,
 	UNDO, REDO,
 	VIEW_PLAYLIST, VIEW_CHANNEL_RACK, VIEW_PIANO_ROLL, VIEW_MIXER, VIEW_SYNTH, VIEW_BROWSER,
@@ -36,6 +36,7 @@ var _confirm: ConfirmationDialog
 var _error_dialog: AcceptDialog
 var _after_confirm: Callable # 未保存確認のあとに実行する処理
 var _file_dialog_mode := MenuId.OPEN
+var export_dialog: ExportDialog
 
 
 func _ready() -> void:
@@ -139,6 +140,9 @@ func _build_menu_bar() -> Control:
 	_add_item(_file_menu, "保存", MenuId.SAVE, KEY_S, true)
 	_add_item(_file_menu, "名前を付けて保存...", MenuId.SAVE_AS, KEY_S, true, true)
 	_file_menu.add_separator()
+	_add_item(_file_menu, "SDFX に書き出し...", MenuId.EXPORT_SDFX, KEY_E, true)
+	_add_item(_file_menu, "音声ファイルに書き出し（OGG / WAV）...", MenuId.EXPORT_AUDIO, KEY_E, true, true)
+	_file_menu.add_separator()
 	_add_item(_file_menu, "終了", MenuId.QUIT, KEY_Q, true)
 
 	_edit_menu = _add_menu(bar, "編集")
@@ -188,6 +192,8 @@ func _add_tab(p_content: Control, p_title: String) -> void:
 
 
 func _build_dialogs() -> void:
+	export_dialog = ExportDialog.new()
+	add_child(export_dialog)
 	_file_dialog = FileDialog.new()
 	_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	_file_dialog.use_native_dialog = true
@@ -225,6 +231,12 @@ func _on_menu(p_id: int) -> void:
 			save()
 		MenuId.SAVE_AS:
 			_show_file_dialog(MenuId.SAVE_AS)
+		MenuId.EXPORT_SDFX:
+			if not export_dialog.busy:
+				export_dialog.open()
+		MenuId.EXPORT_AUDIO:
+			if not export_dialog.busy:
+				export_dialog.open_audio_export()
 		MenuId.QUIT:
 			_confirm_discard(get_tree().quit)
 		MenuId.UNDO:
