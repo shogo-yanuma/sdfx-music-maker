@@ -100,7 +100,10 @@ func _build_layout() -> void:
 		_show_tab(TAB_PIANO_ROLL))
 	_add_tab(rack, "チャンネルラック")
 	_add_tab(PianoRoll.new(), "ピアノロール")
-	_add_tab(_placeholder("ミキサー", "音量・パン・エフェクトを調整する画面です（フェーズ5で実装）。"), "ミキサー")
+	rack.mixer_requested.connect(func(track: int) -> void:
+		ProjectMgr.select_mixer_track(track)
+		_show_tab(TAB_MIXER))
+	_add_tab(Mixer.new(), "ミキサー")
 
 	var status_bar := PanelContainer.new()
 	status_bar.add_theme_stylebox_override("panel", AppTheme.flat(AppTheme.PANEL_DARK, 0, Vector4(10, 3, 10, 3)))
@@ -176,22 +179,6 @@ func _add_tab(p_content: Control, p_title: String) -> void:
 	var p := _wrap_panel(p_content)
 	p.name = p_title
 	_bottom_tabs.add_child(p)
-
-
-func _placeholder(p_title: String, p_text: String) -> Control:
-	var v := VBoxContainer.new()
-	var t := Label.new()
-	t.text = p_title
-	t.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
-	v.add_child(t)
-	var body := Label.new()
-	body.text = p_text
-	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	body.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	body.add_theme_color_override("font_color", Color(AppTheme.TEXT_DIM, 0.6))
-	v.add_child(body)
-	return v
 
 
 func _build_dialogs() -> void:

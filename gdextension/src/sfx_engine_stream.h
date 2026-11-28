@@ -8,6 +8,8 @@
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 
 #include <memory>
+#include <unordered_map>
+#include <vector>
 
 namespace godot {
 
@@ -17,6 +19,9 @@ class SfxEngineStream : public AudioStream {
 	GDCLASS(SfxEngineStream, AudioStream)
 
 	std::shared_ptr<sfx::EngineCore> core;
+	// エフェクトは GDScript 側の id で管理する（同じ id・種類なら作り直さず、状態を保つ）
+	std::unordered_map<int64_t, sfx::EffectPtr> effects_by_id;
+	std::vector<int64_t> track_effect_ids[sfx::EngineCore::MAX_TRACKS];
 
 protected:
 	static void _bind_methods();
@@ -49,9 +54,20 @@ public:
 	double get_position_tick() const;
 
 	// 試聴・その他
-	void preview_note(int p_sample_id, int p_key, float p_velocity, int64_t p_length_ticks);
+	void preview_note(int p_sample_id, int p_key, float p_velocity, int64_t p_length_ticks, int p_track);
 	void all_notes_off();
 	int get_active_voice_count() const;
+
+	// ミキサー
+	int get_mixer_track_count() const { return sfx::EngineCore::MAX_TRACKS; }
+	int get_max_effects() const { return sfx::EngineCore::MAX_EFFECTS; }
+	Array get_effect_catalog() const;
+	void set_track_params(int p_track, float p_gain, float p_pan, bool p_muted);
+	// effects: Array[Dictionary] { id, type, enabled, params: { name: value } }
+	void set_track_effects(int p_track, const Array &p_effects);
+	void set_effect_param(int64_t p_effect_id, const String &p_name, float p_value);
+	void set_effect_enabled(int64_t p_effect_id, bool p_enabled);
+	Vector2 get_track_peak(int p_track);
 
 	// 実時間を待たずに描画する（書き出し・テスト用）。
 	// リアルタイム再生中のストリームに対しては呼ばないこと。

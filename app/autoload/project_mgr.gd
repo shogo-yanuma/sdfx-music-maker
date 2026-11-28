@@ -9,6 +9,9 @@ signal project_changed(kind: StringName) ## KIND_* のどれが変わったか
 signal dirty_changed(dirty: bool)
 signal current_pattern_changed
 signal selected_channel_changed
+signal selected_mixer_track_changed
+## エフェクトのつまみをドラッグ中（Undo 未登録）に値が変わった。AudioEngine がすぐエンジンへ送る
+signal effect_param_previewed(effect: EffectData, param: String, value: float)
 
 const KIND_TEMPO := &"tempo"
 const KIND_CHANNELS := &"channels"
@@ -16,11 +19,14 @@ const KIND_NOTES := &"notes"
 const KIND_PATTERNS := &"patterns"
 const KIND_CLIPS := &"clips"
 const KIND_SONG := &"song" ## ループ範囲・トラックのミュートなど、ソング全体の設定
+const KIND_MIXER := &"mixer" ## ミキサートラックの音量・パン・ミュート・エフェクト
+const MAX_EFFECTS := 8 ## 1 トラックに挿せるエフェクトの数（エンジンの MAX_EFFECTS と同じ）
 
 var project: SongProject
 var file_path := ""
 var current_pattern_id := 0
 var selected_channel_id := 0
+var selected_mixer_track := 0 ## ミキサーで選択中のトラック（右側にエフェクトを表示する）
 
 var _saved_version := 0
 var _was_dirty := false
@@ -78,11 +84,13 @@ func _replace(p_project: SongProject, p_path: String) -> void:
 	file_path = p_path
 	current_pattern_id = project.patterns[0].id if project.patterns.size() > 0 else 0
 	selected_channel_id = project.channels[0].id if project.channels.size() > 0 else 0
+	selected_mixer_track = 0
 	UndoMgr.clear()
 	_saved_version = UndoMgr.get_version()
 	project_replaced.emit()
 	current_pattern_changed.emit()
 	selected_channel_changed.emit()
+	selected_mixer_track_changed.emit()
 	_update_dirty()
 
 
@@ -525,3 +533,182 @@ func _apply_track_muted(p_track: int, p_muted: bool) -> void:
 	elif not p_muted:
 		project.muted_tracks.erase(p_track)
 	project_changed.emit(KIND_SONG)
+
+
+# ------------------------------------------------------------
+# ミキサー
+# ------------------------------------------------------------
+
+func select_mixer_track(p_index: int) -> void:
+	p_index = clampi(p_index, 0, SongProject.MIXER_TRACKS - 1)
+	if p_index == selected_mixer_track:
+		return
+	selected_mixer_track = p_index
+	selected_mixer_track_changed.emit()
+
+
+## ミキサートラックのプロパティ（volume, pan, muted, solo, name, color）をまとめて変更する（Undo 1 回分）。
+## フェーダーのドラッグのように preview_mixer_values() で反映済みの場合は、変更前の値を p_old に渡す。
+func update_mixer_track(p_index: int, p_values: Dictionary, p_name := "ミキサーの変更", p_old := {}) -> void:
+	var t := project.mixer_track(p_index)
+	var already := not p_old.is_empty()
+	var old := p_old.duplicate()
+	if not already:
+		for k in p_values:
+			old[k] = t.get(k)
+	if old == p_values:
+		return
+	UndoMgr.perform("%s (%s)" % [p_name, t.display_name(p_index)],
+		_apply_mixer_values.bind(p_index, p_values),
+		_apply_mixer_values.bind(p_index, old),
+		UndoRedo.MERGE_DISABLE, not already)
+
+
+## Undo を登録せずに反映する（ドラッグ中のプレビュー用）。最後に update_mixer_track(..., p_old) で確定すること
+func preview_mixer_values(p_index: int, p_values: Dictionary) -> void:
+	_apply_mixer_values(p_index, p_values)
+
+
+func _apply_mixer_values(p_index: int, p_values: Dictionary) -> void:
+	var t := project.mixer_track(p_index)
+	for k in p_values:
+		t.set(k, p_values[k])
+	project_changed.emit(KIND_MIXER)
+
+
+func set_mixer_muted(p_index: int, p_muted: bool) -> void:
+	update_mixer_track(p_index, {"muted": p_muted}, "ミュート" if p_muted else "ミュート解除")
+
+
+func set_mixer_solo(p_index: int, p_solo: bool) -> void:
+	update_mixer_track(p_index, {"solo": p_solo}, "ソロ" if p_solo else "ソロ解除")
+
+
+func rename_mixer_track(p_index: int, p_name: String) -> void:
+	var n := p_name.strip_edges()
+	if n.is_empty():
+		n = MixerTrackData.default_name(p_index)
+	update_mixer_track(p_index, {"name": n}, "トラック名の変更")
+
+
+## エフェクトを挿す。p_slot < 0 なら末尾。満杯なら null
+func add_effect(p_track: int, p_type: String, p_slot := -1) -> EffectData:
+	var t := project.mixer_track(p_track)
+	if t.effects.size() >= MAX_EFFECTS or not EffectCatalog.has_type(p_type):
+		return null
+	var e := EffectData.create(project.new_id(), p_type)
+	var slot := p_slot if p_slot >= 0 and p_slot <= t.effects.size() else t.effects.size()
+	UndoMgr.perform("エフェクトの追加 (%s: %s)" % [t.display_name(p_track), EffectCatalog.label(p_type)],
+		func() -> void:
+			t.effects.insert(slot, e)
+			project_changed.emit(KIND_MIXER),
+		func() -> void:
+			t.effects.erase(e)
+			project_changed.emit(KIND_MIXER))
+	return e
+
+
+func remove_effect(p_track: int, p_effect: EffectData) -> void:
+	var t := project.mixer_track(p_track)
+	var slot := t.effects.find(p_effect)
+	if slot < 0:
+		return
+	UndoMgr.perform("エフェクトの削除 (%s: %s)" % [t.display_name(p_track), EffectCatalog.label(p_effect.type)],
+		func() -> void:
+			t.effects.erase(p_effect)
+			project_changed.emit(KIND_MIXER),
+		func() -> void:
+			t.effects.insert(slot, p_effect)
+			project_changed.emit(KIND_MIXER))
+
+
+func move_effect(p_track: int, p_effect: EffectData, p_delta: int) -> void:
+	var t := project.mixer_track(p_track)
+	var from := t.effects.find(p_effect)
+	var to := from + p_delta
+	if from < 0 or to < 0 or to >= t.effects.size():
+		return
+	var apply := func(p_index: int) -> void:
+		t.effects.erase(p_effect)
+		t.effects.insert(p_index, p_effect)
+		project_changed.emit(KIND_MIXER)
+	UndoMgr.perform("エフェクトの移動 (%s)" % EffectCatalog.label(p_effect.type), apply.bind(to), apply.bind(from))
+
+
+func set_effect_enabled(p_effect: EffectData, p_enabled: bool) -> void:
+	if p_effect.enabled == p_enabled:
+		return
+	var apply := func(p_on: bool) -> void:
+		p_effect.enabled = p_on
+		project_changed.emit(KIND_MIXER)
+	UndoMgr.perform("%s の%s" % [EffectCatalog.label(p_effect.type), "有効化" if p_enabled else "無効化"],
+		apply.bind(p_enabled), apply.bind(not p_enabled))
+
+
+## エフェクトのパラメータを変える。preview_effect_param() で反映済みなら変更前の値を p_old に渡す
+func set_effect_param(p_effect: EffectData, p_param: String, p_value: float, p_old := NAN) -> void:
+	var already := not is_nan(p_old)
+	var old: float = p_old if already else float(p_effect.params.get(p_param, p_value))
+	if old == p_value:
+		return
+	var label: String = EffectCatalog.param_info(p_effect.type, p_param).get("label", p_param)
+	UndoMgr.perform("%s: %s" % [EffectCatalog.label(p_effect.type), label],
+		_apply_effect_param.bind(p_effect, p_param, p_value),
+		_apply_effect_param.bind(p_effect, p_param, old),
+		UndoRedo.MERGE_DISABLE, not already)
+
+
+## Undo を登録せずに反映する（つまみのドラッグ中）。最後に set_effect_param(..., p_old) で確定すること
+func preview_effect_param(p_effect: EffectData, p_param: String, p_value: float) -> void:
+	p_effect.params[p_param] = p_value
+	effect_param_previewed.emit(p_effect, p_param, p_value)
+
+
+func _apply_effect_param(p_effect: EffectData, p_param: String, p_value: float) -> void:
+	p_effect.params[p_param] = p_value
+	project_changed.emit(KIND_MIXER)
+
+
+## チャンネルの出力先トラックを変える。トラックが既定の名前で、ほかにチャンネルが無ければ
+## チャンネルの名前と色を引き継ぐ（FL Studio と同じ）。まとめて Undo 1 回分
+func set_channel_mixer_track(p_channel: ChannelData, p_track: int) -> void:
+	p_track = clampi(p_track, 0, SongProject.MIXER_TRACKS - 1)
+	var old_track := p_channel.mixer_track
+	if p_track == old_track:
+		return
+	var t := project.mixer_track(p_track)
+	var rename := p_track > 0 and t.has_default_name(p_track) and project.channels_on_track(p_track).is_empty()
+	var old_name := t.name
+	var old_color := t.color
+	var new_name := p_channel.name if rename else old_name
+	var new_color := p_channel.color if rename else old_color
+	UndoMgr.perform("ミキサートラックの割り当て (%s → %s)" % [p_channel.name, MixerTrackData.default_name(p_track)],
+		func() -> void:
+			t.name = new_name
+			t.color = new_color
+			p_channel.mixer_track = p_track
+			project_changed.emit(KIND_MIXER)
+			project_changed.emit(KIND_CHANNELS),
+		func() -> void:
+			t.name = old_name
+			t.color = old_color
+			p_channel.mixer_track = old_track
+			project_changed.emit(KIND_MIXER)
+			project_changed.emit(KIND_CHANNELS))
+
+
+## チャンネルも何も割り当てられていない最初のインサート。無ければ -1
+func free_mixer_track() -> int:
+	for i in range(1, SongProject.MIXER_TRACKS):
+		if project.channels_on_track(i).is_empty() and project.mixer_track(i).is_default(i):
+			return i
+	return -1
+
+
+## 空いているインサートへ送る（FL Studio の Ctrl+L）。割り当てたトラック番号、空きが無ければ -1
+func route_channel_to_free_track(p_channel: ChannelData) -> int:
+	var i := free_mixer_track()
+	if i > 0:
+		set_channel_mixer_track(p_channel, i)
+		select_mixer_track(i)
+	return i

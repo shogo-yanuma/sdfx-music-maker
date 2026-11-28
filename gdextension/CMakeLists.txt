@@ -8,6 +8,7 @@ add_subdirectory(godot-cpp)
 add_library(sfx_engine SHARED
     src/register_types.cpp
     src/engine_core.cpp
+    src/effects.cpp
     src/wav_loader.cpp
     src/sfx_engine_stream.cpp
 )
@@ -27,3 +28,8 @@ set_target_properties(sfx_engine PROPERTIES
     PDB_OUTPUT_DIRECTORY     "$<1:${SFX_OUTPUT_DIR}>"
     OUTPUT_NAME "sfx_engine${GODOTCPP_SUFFIX}"
 )
+
+# ソースは UTF-8（エフェクト名などの日本語の文字列リテラルを含む）
+if(MSVC)
+    target_compile_options(sfx_engine PRIVATE /utf-8)
+endif()

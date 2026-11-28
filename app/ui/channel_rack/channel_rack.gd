@@ -7,8 +7,9 @@ extends VBoxContainer
 ## ブラウザからのドロップ: チャンネル名の上ならサンプル差し替え、それ以外なら新しいチャンネル。
 
 signal piano_roll_requested(channel: ChannelData)
+signal mixer_requested(track: int)
 
-enum ChannelMenu { PIANO_ROLL, PREVIEW, RENAME, SETTINGS, REPLACE_SAMPLE, DUPLICATE, MOVE_UP, MOVE_DOWN, DELETE, COLOR_BASE = 100 }
+enum ChannelMenu { PIANO_ROLL, MIXER, ROUTE_FREE, PREVIEW, RENAME, SETTINGS, REPLACE_SAMPLE, DUPLICATE, MOVE_UP, MOVE_DOWN, DELETE, COLOR_BASE = 100 }
 enum PatternMenu { RENAME, DUPLICATE, DELETE }
 
 var _rows: VBoxContainer
@@ -107,6 +108,8 @@ func _build_header() -> Control:
 func _build_menus_and_dialogs() -> void:
 	_channel_menu = PopupMenu.new()
 	_channel_menu.add_item("ピアノロールで開く", ChannelMenu.PIANO_ROLL)
+	_channel_menu.add_item("ミキサーで表示", ChannelMenu.MIXER)
+	_channel_menu.add_item("空いているミキサートラックへ送る (Ctrl+L)", ChannelMenu.ROUTE_FREE)
 	_channel_menu.add_item("試聴", ChannelMenu.PREVIEW)
 	_channel_menu.add_separator()
 	_channel_menu.add_item("名前の変更...", ChannelMenu.RENAME)
@@ -200,6 +203,11 @@ func _make_row(p_ch: ChannelData) -> Control:
 	_connect_knob(vol, p_ch, "volume", "音量")
 	row.add_child(vol)
 
+	var track_box := MixerTrackBox.new(p_ch)
+	track_box.name = "Track"
+	track_box.open_mixer_requested.connect(func() -> void: mixer_requested.emit(p_ch.mixer_track))
+	row.add_child(track_box)
+
 	var name_button := Button.new()
 	name_button.name = "Name"
 	name_button.focus_mode = Control.FOCUS_NONE
@@ -258,6 +266,8 @@ func _on_project_changed(p_kind: StringName) -> void:
 				_refresh_channel_widgets()
 		ProjectMgr.KIND_PATTERNS:
 			_refresh_header()
+		ProjectMgr.KIND_MIXER:
+			_refresh_channel_widgets() # トラック名・色
 
 
 func _refresh_header() -> void:
@@ -287,6 +297,7 @@ func _apply_channel_widgets(p_row: Control, p_ch: ChannelData) -> void:
 
 	(p_row.get_node("Pan") as Knob).set_value_no_signal(p_ch.pan)
 	(p_row.get_node("Volume") as Knob).set_value_no_signal(p_ch.volume)
+	p_row.get_node("Track").refresh()
 
 	var selected := p_ch.id == ProjectMgr.selected_channel_id
 	var name_button: Button = p_row.get_node("Name")
@@ -350,6 +361,10 @@ func _on_channel_menu(p_id: int) -> void:
 	match p_id:
 		ChannelMenu.PIANO_ROLL:
 			piano_roll_requested.emit(ch)
+		ChannelMenu.MIXER:
+			mixer_requested.emit(ch.mixer_track)
+		ChannelMenu.ROUTE_FREE:
+			_route_to_free_track(ch)
 		ChannelMenu.PREVIEW:
 			AudioEngine.preview_channel(ch)
 		ChannelMenu.RENAME:
@@ -392,3 +407,24 @@ func _can_drop_data(_at: Vector2, data: Variant) -> bool:
 
 func _drop_data(_at: Vector2, data: Variant) -> void:
 	add_channel_from_file(SampleBrowser.drag_path(data))
+
+
+func _route_to_free_track(p_ch: ChannelData) -> void:
+	if ProjectMgr.route_channel_to_free_track(p_ch) < 0:
+		var d := AcceptDialog.new()
+		d.title = "ミキサー"
+		d.dialog_text = "空いているミキサートラックがありません。"
+		add_child(d)
+		d.confirmed.connect(d.queue_free)
+		d.canceled.connect(d.queue_free)
+		d.popup_centered()
+
+
+## Ctrl+L: 選択中のチャンネルを空いているミキサートラックへ送る（FL Studio と同じ）
+func _unhandled_key_input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	if key and key.pressed and not key.echo and key.ctrl_pressed and key.keycode == KEY_L and is_visible_in_tree():
+		var ch := ProjectMgr.selected_channel()
+		if ch:
+			_route_to_free_track(ch)
+			get_viewport().set_input_as_handled()

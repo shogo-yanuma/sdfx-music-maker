@@ -1,0 +1,318 @@
+extends SceneTree
+## 音声エンジンのミキサー（トラックへの振り分け・音量・パン・ミュート・メーター）とエフェクトを
+## オフライン描画で検証する。
+## 実行: Godot --headless --path . -s res://tests/test_mixer_engine.gd
+
+const RATE := 44100
+const PPQ := 96
+const BPM := 120.0
+const FRAMES_PER_BEAT := 22050
+const SINE_1K := 100
+const SINE_5K := 101
+const SINE_60 := 102
+const SINE_LOUD := 103
+
+var _failed := 0
+
+
+func _initialize() -> void:
+	_make_sines()
+	_test_catalog()
+	_test_routing()
+	_test_meter()
+	_test_filter()
+	_test_eq()
+	_test_delay()
+	_test_reverb()
+	_test_sidechain()
+	_test_distortion()
+	_test_limiter()
+	_test_effect_state_kept()
+	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
+	quit(1 if _failed > 0 else 0)
+
+
+func _check(cond: bool, msg: String) -> void:
+	if cond:
+		print("  ok   ", msg)
+	else:
+		_failed += 1
+		print("  FAIL ", msg)
+
+
+# ------------------------------------------------------------
+# 補助
+# ------------------------------------------------------------
+
+func _sine_path(p_name: String) -> String:
+	return "res://tests/out/%s.wav" % p_name
+
+
+func _make_sines() -> void:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://tests/out"))
+	for spec in [["sine_1k", 1000.0, 0.5], ["sine_5k", 5000.0, 0.5], ["sine_60", 60.0, 0.5], ["sine_loud", 1000.0, 1.0]]:
+		var f := PackedVector2Array()
+		f.resize(RATE * 3)
+		for i in f.size():
+			var v: float = spec[2] * sin(TAU * spec[1] * i / RATE)
+			f[i] = Vector2(v, v)
+		TestUtil.save_wav(f, RATE, _sine_path(spec[0]))
+
+
+func _new_engine() -> SfxEngineStream:
+	var e := SfxEngineStream.new()
+	e.set_tempo(BPM)
+	e.set_ppq(PPQ)
+	TestUtil.load_kit(e)
+	e.load_sample(SINE_1K, _sine_path("sine_1k"), 60, false)
+	e.load_sample(SINE_5K, _sine_path("sine_5k"), 60, false)
+	e.load_sample(SINE_60, _sine_path("sine_60"), 60, false)
+	e.load_sample(SINE_LOUD, _sine_path("sine_loud"), 60, false)
+	return e
+
+
+## sample を tick 0 から 4 拍ぶん、track に鳴らして frames 描画する
+func _render_note(e: SfxEngineStream, sample: int, track: int, frames: int, extra := []) -> PackedVector2Array:
+	var events := [{"tick": 0, "length": PPQ * 4, "sample": sample, "track": track, "velocity": 1.0}]
+	events.append_array(extra)
+	e.set_sequence(events)
+	e.transport_play()
+	return e.render_offline(frames, RATE)
+
+
+func _rms(f: PackedVector2Array, from: int, to: int, ch := 0) -> float:
+	var s := 0.0
+	to = mini(to, f.size())
+	for i in range(from, to):
+		var v: float = f[i].x if ch == 0 else f[i].y
+		s += v * v
+	return sqrt(s / maxf(1.0, to - from))
+
+
+func _peak(f: PackedVector2Array, from := 0, to := -1) -> float:
+	var p := 0.0
+	if to < 0:
+		to = f.size()
+	for i in range(from, to):
+		p = maxf(p, maxf(absf(f[i].x), absf(f[i].y)))
+	return p
+
+
+func _db(p_ratio: float) -> float:
+	return 20.0 * log(maxf(p_ratio, 1e-9)) / log(10.0)
+
+
+func _fx(id: int, type: String, params := {}, enabled := true) -> Dictionary:
+	return {"id": id, "type": type, "enabled": enabled, "params": params}
+
+
+# ------------------------------------------------------------
+# テスト
+# ------------------------------------------------------------
+
+func _test_catalog() -> void:
+	print("[catalog]")
+	var e := _new_engine()
+	var types := []
+	for d in e.get_effect_catalog():
+		types.append(d.type)
+		_check(not (d.params as Array).is_empty(), "%s にパラメータがある" % d.type)
+	for t in ["filter", "eq", "delay", "reverb", "compressor", "distortion", "limiter"]:
+		_check(types.has(t), "カタログに %s" % t)
+	_check(e.get_mixer_track_count() == 33, "トラック数 33（マスター＋32）")
+
+
+func _test_routing() -> void:
+	print("[routing] トラックの音量・ミュート・パン・マスター")
+	var e := _new_engine()
+	var base := _rms(_render_note(e, SINE_1K, 3, RATE / 2), 2000, RATE / 2)
+	_check(base > 0.3, "トラック 3 へ送った音が出る (rms %.3f)" % base)
+
+	e = _new_engine()
+	e.set_track_params(3, 0.5, 0.0, false)
+	var half := _rms(_render_note(e, SINE_1K, 3, RATE / 2), 2000, RATE / 2)
+	_check(absf(half / base - 0.5) < 0.02, "音量 0.5 で半分 (比 %.3f)" % (half / base))
+
+	e = _new_engine()
+	e.set_track_params(3, 1.0, 0.0, true)
+	var muted := _rms(_render_note(e, SINE_1K, 3, RATE / 2), 2000, RATE / 2)
+	_check(muted < 1e-6, "ミュートで無音 (rms %.6f)" % muted)
+
+	e = _new_engine()
+	e.set_track_params(3, 1.0, 0.0, true)
+	var other := _rms(_render_note(e, SINE_1K, 4, RATE / 2), 2000, RATE / 2)
+	_check(absf(other - base) < 0.01, "別トラック（4）はミュートの影響を受けない")
+
+	e = _new_engine()
+	e.set_track_params(3, 1.0, -1.0, false)
+	var f := _render_note(e, SINE_1K, 3, RATE / 2)
+	_check(_rms(f, 2000, RATE / 2, 1) < 1e-6 and _rms(f, 2000, RATE / 2, 0) > 0.3, "パン左いっぱいで右が無音")
+
+	e = _new_engine()
+	e.set_track_params(0, 0.25, 0.0, false)
+	var master := _rms(_render_note(e, SINE_1K, 3, RATE / 2), 2000, RATE / 2)
+	_check(absf(master / base - 0.25) < 0.02, "マスター音量 0.25 がインサートの後にかかる (比 %.3f)" % (master / base))
+
+	e = _new_engine()
+	_render_note(e, SINE_1K, 3, RATE / 2)
+	e.set_track_params(3, 0.0, 0.0, false)
+	var f3 := e.render_offline(512, RATE)
+	_check(_peak(f3, 0, 8) > 0.05 and _peak(f3, 300, 512) < 1e-6, "音量の変更は 1 ブロックかけてなめらかに 0 へ（クリック防止）")
+
+
+
+func _test_meter() -> void:
+	print("[meter]")
+	var e := _new_engine()
+	e.get_track_peak(3)
+	_render_note(e, SINE_1K, 3, RATE / 4)
+	var pk3: Vector2 = e.get_track_peak(3)
+	var pk0: Vector2 = e.get_track_peak(0)
+	_check(absf(pk3.x - 0.5) < 0.02 and absf(pk3.y - 0.5) < 0.02, "トラック 3 のピーク 0.5 (%s)" % pk3)
+	_check(absf(pk0.x - 0.5) < 0.02, "マスターのピーク 0.5 (%s)" % pk0)
+	_check(e.get_track_peak(3) == Vector2.ZERO, "読むとリセットされる")
+	_check(e.get_track_peak(5) == Vector2.ZERO, "使っていないトラックは 0")
+
+
+func _test_filter() -> void:
+	print("[filter]")
+	var e := _new_engine()
+	var dry := _rms(_render_note(e, SINE_5K, 1, RATE / 2), RATE / 4, RATE / 2)
+	e = _new_engine()
+	e.set_track_effects(1, [_fx(1, "filter", {"mode": 0, "cutoff": 300.0, "resonance": 0.0})])
+	var lp := _rms(_render_note(e, SINE_5K, 1, RATE / 2), RATE / 4, RATE / 2)
+	_check(_db(lp / dry) < -20.0, "ローパス 300Hz で 5kHz が %.1f dB" % _db(lp / dry))
+
+	e = _new_engine()
+	e.set_track_effects(1, [_fx(1, "filter", {"mode": 1, "cutoff": 2000.0, "resonance": 0.0})])
+	var hp := _rms(_render_note(e, SINE_60, 1, RATE / 2), RATE / 4, RATE / 2)
+	var dry60 := 0.5 / sqrt(2.0)
+	_check(_db(hp / dry60) < -30.0, "ハイパス 2kHz で 60Hz が %.1f dB" % _db(hp / dry60))
+
+	e = _new_engine()
+	e.set_track_effects(1, [_fx(1, "filter", {"mode": 0, "cutoff": 300.0}, false)])
+	var bypass := _rms(_render_note(e, SINE_5K, 1, RATE / 2), RATE / 4, RATE / 2)
+	_check(absf(bypass - dry) < 0.005, "無効にしたエフェクトは素通し")
+
+	e = _new_engine()
+	e.set_track_effects(1, [_fx(7, "filter", {"mode": 0, "cutoff": 20000.0})])
+	_render_note(e, SINE_5K, 1, RATE / 4)
+	e.set_effect_param(7, "cutoff", 300.0)
+	var f := e.render_offline(RATE / 2, RATE)
+	_check(_db(_rms(f, RATE / 4, RATE / 2) / dry) < -20.0, "再生中に set_effect_param で周波数を下げられる")
+
+
+func _test_eq() -> void:
+	print("[eq]")
+	var e := _new_engine()
+	e.set_track_effects(1, [_fx(1, "eq", {"low": -24.0})])
+	var low := _rms(_render_note(e, SINE_60, 1, RATE / 2), RATE / 4, RATE / 2)
+	var dry := 0.5 / sqrt(2.0)
+	_check(_db(low / dry) < -15.0, "低域 -24dB で 60Hz が %.1f dB" % _db(low / dry))
+	e = _new_engine()
+	e.set_track_effects(1, [_fx(1, "eq", {"low": -24.0})])
+	var k := _rms(_render_note(e, SINE_5K, 1, RATE / 2), RATE / 4, RATE / 2)
+	_check(absf(_db(k / dry)) < 1.0, "5kHz はほぼそのまま (%.2f dB)" % _db(k / dry))
+
+
+func _test_delay() -> void:
+	print("[delay]")
+	var e := _new_engine()
+	e.set_track_effects(2, [_fx(1, "delay", {"time": 0.5, "feedback": 0.0, "wet": 1.0, "pingpong": 0})])
+	e.set_sequence([{"tick": 0, "sample": 6, "track": 2}]) # rim
+	e.transport_play()
+	var f := e.render_offline(FRAMES_PER_BEAT * 2, RATE)
+	var onsets := TestUtil.detect_onsets(f, 1e-3, 2000)
+	print("    onsets: ", onsets)
+	_check(onsets.size() == 2, "原音と 1 回のやまびこ (%d)" % onsets.size())
+	if onsets.size() == 2:
+		_check(absi(onsets[1] - onsets[0] - FRAMES_PER_BEAT / 2) <= 2, "やまびこは 0.5 拍後 (%d フレーム)" % (onsets[1] - onsets[0]))
+
+	e = _new_engine()
+	e.set_track_effects(2, [_fx(1, "delay", {"time": 0.5, "feedback": 0.0, "wet": 1.0, "pingpong": 1})])
+	e.set_sequence([{"tick": 0, "sample": 6, "track": 2}])
+	e.transport_play()
+	f = e.render_offline(FRAMES_PER_BEAT * 2, RATE)
+	var echo_from := FRAMES_PER_BEAT / 2 - 50
+	var echo_to := FRAMES_PER_BEAT / 2 + 2000
+	_check(_rms(f, echo_from, echo_to, 0) > 10.0 * _rms(f, echo_from, echo_to, 1) + 1e-6, "ピンポンの 1 回目は左だけ")
+
+
+func _test_reverb() -> void:
+	print("[reverb]")
+	var e := _new_engine()
+	e.set_sequence([{"tick": 0, "sample": 6, "track": 2}])
+	e.transport_play()
+	var dry := _rms(e.render_offline(RATE, RATE), RATE / 2, RATE)
+	e = _new_engine()
+	e.set_track_effects(2, [_fx(1, "reverb", {"wet": 0.5})])
+	e.set_sequence([{"tick": 0, "sample": 6, "track": 2}])
+	e.transport_play()
+	var f := e.render_offline(RATE, RATE)
+	var tail := _rms(f, RATE / 2, RATE)
+	_check(dry < 1e-5 and tail > 1e-3, "リバーブの残響が 0.5 秒後も残る (dry %.6f / wet %.5f)" % [dry, tail])
+	_check(_rms(f, 0, RATE, 0) != _rms(f, 0, RATE, 1), "左右で違う残響（ステレオ）")
+
+
+func _test_sidechain() -> void:
+	print("[sidechain] トラック 1 のキックでトラック 2 のサインを押し下げる")
+	var e := _new_engine()
+	e.set_track_params(1, 1.0, 0.0, true) # キックは音を出さずにキーとしてだけ使う
+	e.set_track_effects(2, [_fx(1, "compressor", {"threshold": -30.0, "ratio": 20.0, "attack": 1.0, "release": 100.0, "sidechain": 1})])
+	var kick := {"tick": PPQ, "sample": 0, "track": 1, "velocity": 1.0}
+	var f := _render_note(e, SINE_1K, 2, FRAMES_PER_BEAT * 2, [kick])
+	var before := _rms(f, FRAMES_PER_BEAT - 4000, FRAMES_PER_BEAT)
+	var during := _rms(f, FRAMES_PER_BEAT + 500, FRAMES_PER_BEAT + 2500)
+	var after := _rms(f, FRAMES_PER_BEAT * 2 - 3000, FRAMES_PER_BEAT * 2)
+	print("    before %.3f during %.3f after %.3f" % [before, during, after])
+	_check(_db(during / before) < -10.0, "キックの間は %.1f dB 下がる" % _db(during / before))
+	_check(after > during * 2.0, "キックが終わると戻ってくる")
+	_check(absf(before - 0.5 / sqrt(2.0)) < 0.01, "キックが鳴る前は元の音量")
+
+
+func _test_distortion() -> void:
+	print("[distortion]")
+	var e := _new_engine()
+	e.set_track_params(1, 0.5, 0.0, false)
+	e.set_track_effects(1, [_fx(1, "distortion", {"drive": 24.0, "output": 0.0, "tone": 20000.0})])
+	var f := _render_note(e, SINE_1K, 1, RATE / 2)
+	var pk := _peak(f, RATE / 4, RATE / 2)
+	var rms := _rms(f, RATE / 4, RATE / 2)
+	# サインは波高率 1.414。強く歪ませると矩形波に近づき 1 に近くなる
+	_check(pk / rms < 1.2, "歪んで矩形波に近づく（波高率 %.2f）" % (pk / rms))
+
+
+func _test_limiter() -> void:
+	print("[limiter]")
+	var e := _new_engine()
+	e.set_track_params(1, 2.0, 0.0, false)
+	e.set_track_effects(0, [_fx(1, "limiter", {"ceiling": -6.0})])
+	var f := _render_note(e, SINE_LOUD, 1, RATE / 2)
+	var pk := _peak(f)
+	_check(pk <= 0.5013, "ピークがシーリング -6dB 以下 (%.4f)" % pk)
+	_check(_rms(f, RATE / 4, RATE / 2) > 0.3, "音は残っている")
+
+
+func _test_effect_state_kept() -> void:
+	print("[state] 同じ id で set_track_effects し直してもディレイの残りが続く")
+	var e := _new_engine()
+	var chain := [_fx(9, "delay", {"time": 1.0, "feedback": 0.0, "wet": 1.0, "pingpong": 0})]
+	e.set_track_effects(2, chain)
+	e.set_sequence([{"tick": 0, "sample": 6, "track": 2}])
+	e.transport_play()
+	e.render_offline(FRAMES_PER_BEAT / 2, RATE)
+	chain[0].params["wet"] = 0.8
+	e.set_track_effects(2, chain) # パラメータだけ変えて設定し直す
+	var f := e.render_offline(FRAMES_PER_BEAT, RATE)
+	var onsets := TestUtil.detect_onsets(f, 1e-3, 2000)
+	_check(onsets.size() == 1 and absi(onsets[0] - FRAMES_PER_BEAT / 2) <= 2, "1 拍目のやまびこが残っている (%s)" % onsets)
+
+	chain[0].id = 10 # 別のエフェクトに差し替えると、残りは消える
+	e = _new_engine()
+	e.set_track_effects(2, [_fx(9, "delay", {"time": 1.0, "feedback": 0.0, "wet": 1.0})])
+	e.set_sequence([{"tick": 0, "sample": 6, "track": 2}])
+	e.transport_play()
+	e.render_offline(FRAMES_PER_BEAT / 2, RATE)
+	e.set_track_effects(2, [_fx(10, "delay", {"time": 1.0, "feedback": 0.0, "wet": 1.0})])
+	f = e.render_offline(FRAMES_PER_BEAT, RATE)
+	_check(TestUtil.detect_onsets(f, 1e-3, 2000).is_empty(), "別 id に差し替えると作り直される")

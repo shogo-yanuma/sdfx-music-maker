@@ -1,0 +1,575 @@
+#include "effects.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace sfx {
+
+namespace {
+
+constexpr float PI_F = 3.14159265358979f;
+
+inline float db_to_lin(float p_db) { return std::pow(10.0f, p_db / 20.0f); }
+inline float lin_to_db(float p_lin) { return 20.0f * std::log10(std::max(p_lin, 1e-9f)); }
+
+// 時定数（秒）から 1 サンプルあたりの追従係数を求める
+inline float follow_coef(double p_sec, double p_rate) {
+	if (p_sec <= 0.0) {
+		return 1.0f;
+	}
+	return (float)(1.0 - std::exp(-1.0 / (p_sec * p_rate)));
+}
+
+// 1 次のローパス（カットオフ Hz）の係数
+inline float onepole_coef(double p_hz, double p_rate) {
+	return (float)(1.0 - std::exp(-2.0 * 3.14159265358979 * p_hz / p_rate));
+}
+
+ParamInfo param(const char *p_name, const char *p_label, float p_min, float p_max, float p_def, const char *p_unit, bool p_log = false) {
+	ParamInfo pi;
+	pi.name = p_name;
+	pi.label = p_label;
+	pi.min = p_min;
+	pi.max = p_max;
+	pi.def = p_def;
+	pi.unit = p_unit;
+	pi.log = p_log;
+	return pi;
+}
+
+ParamInfo choice(const char *p_name, const char *p_label, float p_min, float p_def, std::vector<std::string> p_choices) {
+	ParamInfo pi;
+	pi.name = p_name;
+	pi.label = p_label;
+	pi.min = p_min;
+	pi.steps = (int)p_choices.size();
+	pi.max = p_min + (float)(pi.steps - 1);
+	pi.def = p_def;
+	pi.choices = std::move(p_choices);
+	return pi;
+}
+
+std::vector<EffectInfo> build_catalog() {
+	std::vector<EffectInfo> c;
+
+	c.push_back({ "filter", "フィルター", {
+		choice("mode", "種類", 0.0f, 0.0f, { "ローパス", "ハイパス", "バンドパス" }),
+		param("cutoff", "周波数", 20.0f, 20000.0f, 2000.0f, "Hz", true),
+		param("resonance", "レゾナンス", 0.0f, 1.0f, 0.2f, ""),
+	} });
+
+	c.push_back({ "eq", "EQ", {
+		param("low", "低域", -24.0f, 12.0f, 0.0f, "dB"),
+		param("mid", "中域", -24.0f, 12.0f, 0.0f, "dB"),
+		param("mid_freq", "中域の周波数", 200.0f, 8000.0f, 1000.0f, "Hz", true),
+		param("high", "高域", -24.0f, 12.0f, 0.0f, "dB"),
+	} });
+
+	{
+		ParamInfo time = param("time", "時間", 0.125f, 2.0f, 0.75f, "拍");
+		time.steps = 16; // 1/32 音符（0.125 拍）刻み
+		c.push_back({ "delay", "ディレイ", {
+			time,
+			param("feedback", "フィードバック", 0.0f, 0.95f, 0.4f, ""),
+			param("wet", "ウェット", 0.0f, 1.0f, 0.3f, ""),
+			choice("pingpong", "ピンポン", 0.0f, 1.0f, { "オフ", "オン" }),
+			param("tone", "トーン", 500.0f, 20000.0f, 8000.0f, "Hz", true),
+		} });
+	}
+
+	c.push_back({ "reverb", "リバーブ", {
+		param("size", "広さ", 0.0f, 1.0f, 0.6f, ""),
+		param("damp", "ダンプ", 0.0f, 1.0f, 0.4f, ""),
+		param("width", "ステレオ幅", 0.0f, 1.0f, 1.0f, ""),
+		param("wet", "ウェット", 0.0f, 1.0f, 0.25f, ""),
+		param("lowcut", "ローカット", 20.0f, 1000.0f, 200.0f, "Hz", true),
+	} });
+
+	{
+		std::vector<std::string> sc = { "なし", "マスター" };
+		for (int i = 1; i <= 32; ++i) {
+			sc.push_back(std::to_string(i));
+		}
+		c.push_back({ "compressor", "コンプレッサー", {
+			param("threshold", "スレッショルド", -60.0f, 0.0f, -18.0f, "dB"),
+			param("ratio", "レシオ", 1.0f, 20.0f, 4.0f, ":1", true),
+			param("attack", "アタック", 0.1f, 100.0f, 5.0f, "ms", true),
+			param("release", "リリース", 10.0f, 1000.0f, 120.0f, "ms", true),
+			param("makeup", "メイクアップ", 0.0f, 24.0f, 0.0f, "dB"),
+			choice("sidechain", "サイドチェイン", -1.0f, -1.0f, sc),
+		} });
+	}
+
+	c.push_back({ "distortion", "ディストーション", {
+		param("drive", "ドライブ", 0.0f, 36.0f, 12.0f, "dB"),
+		param("tone", "トーン", 1000.0f, 20000.0f, 12000.0f, "Hz", true),
+		param("output", "出力", -24.0f, 6.0f, -6.0f, "dB"),
+		param("mix", "ミックス", 0.0f, 1.0f, 1.0f, ""),
+	} });
+
+	c.push_back({ "limiter", "リミッター", {
+		param("gain", "入力ゲイン", 0.0f, 12.0f, 0.0f, "dB"),
+		param("ceiling", "シーリング", -12.0f, 0.0f, -0.3f, "dB"),
+		param("release", "リリース", 10.0f, 500.0f, 60.0f, "ms", true),
+	} });
+
+	return c;
+}
+
+// RBJ のバイクアッド（ステレオ、転置直接形 II）
+struct Biquad {
+	float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+	float z1[2] = {}, z2[2] = {};
+
+	float run(float p_x, int p_ch) {
+		const float y = b0 * p_x + z1[p_ch];
+		z1[p_ch] = b1 * p_x - a1 * y + z2[p_ch];
+		z2[p_ch] = b2 * p_x - a2 * y;
+		return y;
+	}
+
+	void set(double p_b0, double p_b1, double p_b2, double p_a0, double p_a1, double p_a2) {
+		b0 = (float)(p_b0 / p_a0);
+		b1 = (float)(p_b1 / p_a0);
+		b2 = (float)(p_b2 / p_a0);
+		a1 = (float)(p_a1 / p_a0);
+		a2 = (float)(p_a2 / p_a0);
+	}
+
+	void low_shelf(double p_fc, double p_db, double p_rate) {
+		const double A = std::pow(10.0, p_db / 40.0);
+		const double w = 2.0 * 3.14159265358979 * p_fc / p_rate;
+		const double cs = std::cos(w), sn = std::sin(w);
+		const double alpha = sn / 2.0 * std::sqrt(2.0); // S = 1
+		const double sa = 2.0 * std::sqrt(A) * alpha;
+		set(A * ((A + 1) - (A - 1) * cs + sa), 2 * A * ((A - 1) - (A + 1) * cs), A * ((A + 1) - (A - 1) * cs - sa),
+				(A + 1) + (A - 1) * cs + sa, -2 * ((A - 1) + (A + 1) * cs), (A + 1) + (A - 1) * cs - sa);
+	}
+
+	void high_shelf(double p_fc, double p_db, double p_rate) {
+		const double A = std::pow(10.0, p_db / 40.0);
+		const double w = 2.0 * 3.14159265358979 * p_fc / p_rate;
+		const double cs = std::cos(w), sn = std::sin(w);
+		const double alpha = sn / 2.0 * std::sqrt(2.0);
+		const double sa = 2.0 * std::sqrt(A) * alpha;
+		set(A * ((A + 1) + (A - 1) * cs + sa), -2 * A * ((A - 1) + (A + 1) * cs), A * ((A + 1) + (A - 1) * cs - sa),
+				(A + 1) - (A - 1) * cs + sa, 2 * ((A - 1) - (A + 1) * cs), (A + 1) - (A - 1) * cs - sa);
+	}
+
+	void peaking(double p_fc, double p_db, double p_q, double p_rate) {
+		const double A = std::pow(10.0, p_db / 40.0);
+		const double w = 2.0 * 3.14159265358979 * p_fc / p_rate;
+		const double cs = std::cos(w), sn = std::sin(w);
+		const double alpha = sn / (2.0 * p_q);
+		set(1 + alpha * A, -2 * cs, 1 - alpha * A, 1 + alpha / A, -2 * cs, 1 - alpha / A);
+	}
+};
+
+// ------------------------------------------------------------
+// フィルター（状態変数フィルター。動かしても安定する TPT 形）
+// ------------------------------------------------------------
+class FilterFx : public Effect {
+	float ic1[2] = {}, ic2[2] = {};
+	float cur_log_fc = -1.0f;
+
+public:
+	using Effect::Effect;
+
+	void process(float *p_l, float *p_r, int p_frames, const ProcessContext &p_ctx) override {
+		const int mode = (int)std::lround(p(0));
+		const float rate = (float)p_ctx.rate;
+		const float target = std::log(std::clamp(p(1), 20.0f, rate * 0.45f));
+		const float reso = p(2);
+		const float k = 1.0f / (0.707f + reso * reso * 14.0f); // 1/Q
+		const float smooth = follow_coef(0.01, p_ctx.rate);
+		if (cur_log_fc < 0.0f) {
+			cur_log_fc = target;
+		}
+		float g = 0, a1 = 0, a2 = 0, a3 = 0;
+		for (int i = 0; i < p_frames; ++i) {
+			if ((i & 7) == 0) {
+				cur_log_fc += (target - cur_log_fc) * std::min(1.0f, smooth * 8.0f);
+				g = std::tan(PI_F * std::exp(cur_log_fc) / rate);
+				a1 = 1.0f / (1.0f + g * (g + k));
+				a2 = g * a1;
+				a3 = g * a2;
+			}
+			float *io[2] = { &p_l[i], &p_r[i] };
+			for (int ch = 0; ch < 2; ++ch) {
+				const float v0 = *io[ch];
+				const float v3 = v0 - ic2[ch];
+				const float v1 = a1 * ic1[ch] + a2 * v3;
+				const float v2 = ic2[ch] + a2 * ic1[ch] + a3 * v3;
+				ic1[ch] = 2.0f * v1 - ic1[ch];
+				ic2[ch] = 2.0f * v2 - ic2[ch];
+				*io[ch] = mode == 0 ? v2 : (mode == 1 ? v0 - k * v1 - v2 : v1);
+			}
+		}
+	}
+};
+
+// ------------------------------------------------------------
+// 3 バンド EQ（ローシェルフ 150Hz・ピーキング・ハイシェルフ 6kHz）
+// ------------------------------------------------------------
+class EqFx : public Effect {
+	Biquad bands[3];
+	float cached[4] = { 1e9f, 1e9f, 1e9f, 1e9f };
+	double cached_rate = 0.0;
+
+public:
+	using Effect::Effect;
+
+	void process(float *p_l, float *p_r, int p_frames, const ProcessContext &p_ctx) override {
+		const float v[4] = { p(0), p(1), p(2), p(3) };
+		if (p_ctx.rate != cached_rate || !std::equal(v, v + 4, cached)) {
+			bands[0].low_shelf(150.0, v[0], p_ctx.rate);
+			bands[1].peaking(std::min<double>(v[2], p_ctx.rate * 0.45), v[1], 0.9, p_ctx.rate);
+			bands[2].high_shelf(std::min(6000.0, p_ctx.rate * 0.45), v[3], p_ctx.rate);
+			std::copy(v, v + 4, cached);
+			cached_rate = p_ctx.rate;
+		}
+		const bool active[3] = { v[0] != 0.0f, v[1] != 0.0f, v[3] != 0.0f };
+		for (int b = 0; b < 3; ++b) {
+			if (!active[b]) {
+				continue;
+			}
+			for (int i = 0; i < p_frames; ++i) {
+				p_l[i] = bands[b].run(p_l[i], 0);
+				p_r[i] = bands[b].run(p_r[i], 1);
+			}
+		}
+	}
+};
+
+// ------------------------------------------------------------
+// ディレイ（テンポ同期・ピンポン・フィードバックにローパス）
+// ------------------------------------------------------------
+class DelayFx : public Effect {
+	std::vector<float> buf_l, buf_r;
+	int64_t write = 0;
+	float cur_delay = -1.0f;
+	float lp_l = 0.0f, lp_r = 0.0f;
+
+public:
+	DelayFx(const EffectInfo &p_info, double p_rate) :
+			Effect(p_info) {
+		const size_t n = (size_t)(std::max(p_rate, 48000.0) * 4.0) + 4;
+		buf_l.assign(n, 0.0f);
+		buf_r.assign(n, 0.0f);
+	}
+
+	void process(float *p_l, float *p_r, int p_frames, const ProcessContext &p_ctx) override {
+		const int64_t size = (int64_t)buf_l.size();
+		const float target = (float)std::clamp(p(0) * 60.0 / p_ctx.bpm * p_ctx.rate, 1.0, (double)size - 3.0);
+		const float fb = p(1);
+		const float wet = p(2);
+		const bool pingpong = p(3) >= 0.5f;
+		const float tone = onepole_coef(std::min<double>(p(4), p_ctx.rate * 0.45), p_ctx.rate);
+		const float smooth = follow_coef(0.05, p_ctx.rate);
+		if (cur_delay < 0.0f) {
+			cur_delay = target;
+		}
+		for (int i = 0; i < p_frames; ++i) {
+			cur_delay += (target - cur_delay) * smooth;
+			double rp = (double)write - cur_delay;
+			while (rp < 0.0) {
+				rp += (double)size;
+			}
+			const int64_t i0 = (int64_t)rp;
+			const int64_t i1 = (i0 + 1) % size;
+			const float fr = (float)(rp - (double)i0);
+			const float dl = buf_l[i0] + (buf_l[i1] - buf_l[i0]) * fr;
+			const float dr = buf_r[i0] + (buf_r[i1] - buf_r[i0]) * fr;
+			lp_l += (dl - lp_l) * tone;
+			lp_r += (dr - lp_r) * tone;
+			if (pingpong) {
+				buf_l[write] = (p_l[i] + p_r[i]) * 0.5f + lp_r * fb;
+				buf_r[write] = lp_l * fb;
+			} else {
+				buf_l[write] = p_l[i] + lp_l * fb;
+				buf_r[write] = p_r[i] + lp_r * fb;
+			}
+			p_l[i] += dl * wet;
+			p_r[i] += dr * wet;
+			write = (write + 1) % size;
+		}
+	}
+};
+
+// ------------------------------------------------------------
+// リバーブ（Freeverb）
+// ------------------------------------------------------------
+class ReverbFx : public Effect {
+	static constexpr int NCOMB = 8;
+	static constexpr int NALL = 4;
+	static constexpr int SPREAD = 23;
+	static constexpr int COMB_TUNING[NCOMB] = { 1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617 };
+	static constexpr int ALL_TUNING[NALL] = { 556, 441, 341, 225 };
+
+	struct Line {
+		std::vector<float> buf;
+		int len = 1;
+		int idx = 0;
+		float store = 0.0f;
+	};
+	Line comb[2][NCOMB];
+	Line all[2][NALL];
+	double sized_rate = 0.0;
+	float hp_lp = 0.0f;
+
+	void resize_for(double p_rate) {
+		const double scale = p_rate / 44100.0;
+		for (int ch = 0; ch < 2; ++ch) {
+			for (int i = 0; i < NCOMB; ++i) {
+				Line &l = comb[ch][i];
+				l.len = std::clamp((int)((COMB_TUNING[i] + ch * SPREAD) * scale), 1, (int)l.buf.size());
+				l.idx %= l.len;
+			}
+			for (int i = 0; i < NALL; ++i) {
+				Line &l = all[ch][i];
+				l.len = std::clamp((int)((ALL_TUNING[i] + ch * SPREAD) * scale), 1, (int)l.buf.size());
+				l.idx %= l.len;
+			}
+		}
+		sized_rate = p_rate;
+	}
+
+public:
+	ReverbFx(const EffectInfo &p_info, double p_rate) :
+			Effect(p_info) {
+		const double scale = std::max(p_rate, 48000.0) / 44100.0 * 2.0; // 余裕を持って確保
+		for (int ch = 0; ch < 2; ++ch) {
+			for (int i = 0; i < NCOMB; ++i) {
+				comb[ch][i].buf.assign((size_t)((COMB_TUNING[i] + SPREAD) * scale) + 1, 0.0f);
+			}
+			for (int i = 0; i < NALL; ++i) {
+				all[ch][i].buf.assign((size_t)((ALL_TUNING[i] + SPREAD) * scale) + 1, 0.0f);
+			}
+		}
+		resize_for(p_rate);
+	}
+
+	void process(float *p_l, float *p_r, int p_frames, const ProcessContext &p_ctx) override {
+		if (p_ctx.rate != sized_rate) {
+			resize_for(p_ctx.rate);
+		}
+		const float feedback = 0.7f + p(0) * 0.28f;
+		const float damp1 = p(1) * 0.4f;
+		const float damp2 = 1.0f - damp1;
+		const float width = p(2);
+		const float wet = p(3) * 3.0f;
+		const float wet1 = wet * (width * 0.5f + 0.5f);
+		const float wet2 = wet * ((1.0f - width) * 0.5f);
+		const float hp = onepole_coef(p(4), p_ctx.rate);
+		for (int i = 0; i < p_frames; ++i) {
+			float in = (p_l[i] + p_r[i]) * 0.015f;
+			hp_lp += (in - hp_lp) * hp;
+			in -= hp_lp;
+			float out[2] = { 0.0f, 0.0f };
+			for (int ch = 0; ch < 2; ++ch) {
+				for (int c = 0; c < NCOMB; ++c) {
+					Line &l = comb[ch][c];
+					const float y = l.buf[l.idx];
+					l.store = y * damp2 + l.store * damp1;
+					l.buf[l.idx] = in + l.store * feedback;
+					if (++l.idx >= l.len) {
+						l.idx = 0;
+					}
+					out[ch] += y;
+				}
+				for (int a = 0; a < NALL; ++a) {
+					Line &l = all[ch][a];
+					const float b = l.buf[l.idx];
+					const float y = b - out[ch];
+					l.buf[l.idx] = out[ch] + b * 0.5f;
+					if (++l.idx >= l.len) {
+						l.idx = 0;
+					}
+					out[ch] = y;
+				}
+			}
+			p_l[i] += out[0] * wet1 + out[1] * wet2;
+			p_r[i] += out[1] * wet1 + out[0] * wet2;
+		}
+	}
+};
+constexpr int ReverbFx::COMB_TUNING[];
+constexpr int ReverbFx::ALL_TUNING[];
+
+// ------------------------------------------------------------
+// コンプレッサー（サイドチェイン入力つき）
+// ------------------------------------------------------------
+class CompressorFx : public Effect {
+	float gr_db = 0.0f; // 現在のゲインリダクション（正の dB）
+
+public:
+	using Effect::Effect;
+
+	void process(float *p_l, float *p_r, int p_frames, const ProcessContext &p_ctx) override {
+		const float thr = p(0);
+		const float slope = 1.0f - 1.0f / std::max(1.0f, p(1));
+		const float att = follow_coef(p(2) * 0.001, p_ctx.rate);
+		const float rel = follow_coef(p(3) * 0.001, p_ctx.rate);
+		const float makeup = p(4);
+		const int sc = (int)std::lround(p(5)); // -1 = 自分の入力、0 = マスター、1.. = インサート
+		const float *kl = p_l;
+		const float *kr = p_r;
+		if (sc >= 0 && sc < p_ctx.track_count && p_ctx.key_l) {
+			kl = p_ctx.key_l[sc];
+			kr = p_ctx.key_r[sc];
+		}
+		for (int i = 0; i < p_frames; ++i) {
+			const float level = lin_to_db(std::max(std::fabs(kl[i]), std::fabs(kr[i])));
+			const float target = level > thr ? (level - thr) * slope : 0.0f;
+			gr_db += (target - gr_db) * (target > gr_db ? att : rel);
+			const float g = db_to_lin(makeup - gr_db);
+			p_l[i] *= g;
+			p_r[i] *= g;
+		}
+	}
+};
+
+// ------------------------------------------------------------
+// ディストーション（tanh のソフトクリップ＋トーン）
+// ------------------------------------------------------------
+class DistortionFx : public Effect {
+	float lp[2] = {};
+
+public:
+	using Effect::Effect;
+
+	void process(float *p_l, float *p_r, int p_frames, const ProcessContext &p_ctx) override {
+		const float drive = db_to_lin(p(0));
+		const float tone = onepole_coef(std::min<double>(p(1), p_ctx.rate * 0.45), p_ctx.rate);
+		const float out = db_to_lin(p(2));
+		const float mix = p(3);
+		float *io[2] = { p_l, p_r };
+		for (int ch = 0; ch < 2; ++ch) {
+			float *x = io[ch];
+			for (int i = 0; i < p_frames; ++i) {
+				const float d = std::tanh(x[i] * drive);
+				lp[ch] += (d - lp[ch]) * tone;
+				x[i] = x[i] * (1.0f - mix) + lp[ch] * out * mix;
+			}
+		}
+	}
+};
+
+// ------------------------------------------------------------
+// リミッター（先読み 1.5ms のピークリミッター）
+// ------------------------------------------------------------
+class LimiterFx : public Effect {
+	static constexpr int RING = 2048;
+	float ring_l[RING] = {}, ring_r[RING] = {}, ring_req[RING] = {};
+	int write = 0;
+	float gain = 1.0f;
+
+public:
+	explicit LimiterFx(const EffectInfo &p_info) :
+			Effect(p_info) {
+		std::fill(ring_req, ring_req + RING, 1.0f);
+	}
+
+	void process(float *p_l, float *p_r, int p_frames, const ProcessContext &p_ctx) override {
+		const float in_gain = db_to_lin(p(0));
+		const float ceil = db_to_lin(p(1));
+		const float rel = follow_coef(p(2) * 0.001, p_ctx.rate);
+		const int look = std::clamp((int)std::lround(0.0015 * p_ctx.rate), 1, RING - 1);
+		const float att = follow_coef(look / 4.0 / p_ctx.rate, p_ctx.rate);
+		for (int i = 0; i < p_frames; ++i) {
+			const float xl = p_l[i] * in_gain;
+			const float xr = p_r[i] * in_gain;
+			const float peak = std::max(std::fabs(xl), std::fabs(xr));
+			ring_l[write] = xl;
+			ring_r[write] = xr;
+			ring_req[write] = peak > ceil ? ceil / peak : 1.0f;
+			float target = 1.0f;
+			for (int k = 0; k <= look; ++k) {
+				target = std::min(target, ring_req[(write - k + RING) % RING]);
+			}
+			gain += (target - gain) * (target < gain ? att : rel);
+			const int rd = (write - look + RING) % RING;
+			p_l[i] = std::clamp(ring_l[rd] * gain, -ceil, ceil);
+			p_r[i] = std::clamp(ring_r[rd] * gain, -ceil, ceil);
+			write = (write + 1) % RING;
+		}
+	}
+};
+
+} // namespace
+
+const std::vector<EffectInfo> &effect_catalog() {
+	static const std::vector<EffectInfo> catalog = build_catalog();
+	return catalog;
+}
+
+const EffectInfo *find_effect_info(const std::string &p_type) {
+	for (const EffectInfo &e : effect_catalog()) {
+		if (e.type == p_type) {
+			return &e;
+		}
+	}
+	return nullptr;
+}
+
+Effect::Effect(const EffectInfo &p_info) :
+		info_ptr(&p_info) {
+	for (int i = 0; i < MAX_PARAMS; ++i) {
+		params[i].store(i < (int)p_info.params.size() ? p_info.params[i].def : 0.0f);
+	}
+}
+
+int Effect::param_index(const std::string &p_name) const {
+	const auto &ps = info_ptr->params;
+	for (int i = 0; i < (int)ps.size(); ++i) {
+		if (ps[i].name == p_name) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+void Effect::set_param(int p_index, float p_value) {
+	const auto &ps = info_ptr->params;
+	if (p_index < 0 || p_index >= (int)ps.size() || p_index >= MAX_PARAMS) {
+		return;
+	}
+	const ParamInfo &pi = ps[p_index];
+	float v = std::clamp(p_value, pi.min, pi.max);
+	if (pi.steps > 1) {
+		const float step = (pi.max - pi.min) / (float)(pi.steps - 1);
+		v = pi.min + std::round((v - pi.min) / step) * step;
+	}
+	params[p_index].store(v, std::memory_order_relaxed);
+}
+
+EffectPtr create_effect(const std::string &p_type, double p_rate) {
+	const EffectInfo *info = find_effect_info(p_type);
+	if (!info) {
+		return nullptr;
+	}
+	if (p_type == "filter") {
+		return std::make_shared<FilterFx>(*info);
+	}
+	if (p_type == "eq") {
+		return std::make_shared<EqFx>(*info);
+	}
+	if (p_type == "delay") {
+		return std::make_shared<DelayFx>(*info, p_rate);
+	}
+	if (p_type == "reverb") {
+		return std::make_shared<ReverbFx>(*info, p_rate);
+	}
+	if (p_type == "compressor") {
+		return std::make_shared<CompressorFx>(*info);
+	}
+	if (p_type == "distortion") {
+		return std::make_shared<DistortionFx>(*info);
+	}
+	if (p_type == "limiter") {
+		return std::make_shared<LimiterFx>(*info);
+	}
+	return nullptr;
+}
+
+} // namespace sfx

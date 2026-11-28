@@ -54,4 +54,5 @@ static func _append(r_events: Array, p_channels: Dictionary, p_note: NoteData, p
 		"velocity": p_note.velocity * ch.volume,
 		"pan": ch.pan,
 		"channel": ch.id,
+		"track": ch.mixer_track,
 	})

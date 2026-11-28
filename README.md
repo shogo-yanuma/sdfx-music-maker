@@ -28,17 +28,19 @@ app/
 │   └── audio_engine.gd  SfxEngineStream とトランスポート。プロジェクトの変更を音に反映
 ├── audio/        エンジン周りの GDScript（キット定義など）
 ├── core/         画面に依存しないロジック
-│   ├── model/    SongProject / ChannelData / PatternData / NoteData / ClipData
+│   ├── model/    SongProject / ChannelData / PatternData / NoteData / ClipData / MixerTrackData / EffectData
+│   ├── effect_catalog.gd     エフェクトの種類とパラメータ定義（エンジンから取得）
 │   ├── sequence_compiler.gd  プロジェクト → エンジン用イベント列
 │   └── path_util.gd          保存時の相対パス変換
 ├── scenes/main/  メイン画面（レイアウト・メニュー・ファイル操作）
-└── ui/           transport_bar / channel_rack / browser / common(テーマ・ノブ・ダイアログ)
+└── ui/           transport_bar / channel_rack / piano_roll / playlist / mixer / browser / common(テーマ・ノブ・ダイアログ)
 bin/              GDExtension の .gdextension と、ビルドした DLL（DLL は git 管理外）
 gdextension/
 ├── CMakeLists.txt
 ├── godot-cpp/    submodule（Godot 4.7 の API 定義を同梱した master を固定）
 └── src/
-    ├── engine_core.*        Godot 非依存のエンジン本体（シーケンサー・ボイス・ミックス）
+    ├── engine_core.*        Godot 非依存のエンジン本体（シーケンサー・ボイス・ミキサー）
+    ├── effects.*            ミキサーのエフェクト（Godot 非依存）
     ├── sfx_engine_stream.*  AudioStream として Godot に公開するラッパー
     └── wav_loader.*         WAV デコーダ
 samples/          同梱音源。各フォルダの samples.cfg に原音の鍵盤・ワンショット・リリースを書く
@@ -78,6 +80,17 @@ docs/             計画と設計メモ
 | トラックのミュート | トラック名の右の ● |
 | スクロール / ズーム | ホイール・Shift+ホイール・中ボタンドラッグ / Ctrl+ホイール |
 
+### ミキサー（F9。チャンネルラックのトラック番号 →「ミキサーで表示」でも）
+
+| 操作 | 入力 |
+|---|---|
+| 音量 | フェーダーを上下ドラッグ（Ctrl で細かく）、ホイール、ダブルクリックで 0dB |
+| パン | ノブ |
+| ミュート / ソロ | 右上の LED をクリック / 右クリック |
+| 名前・色・チャンネルの割り当て | 名前をダブルクリック / 右クリックメニュー |
+| エフェクト | トラックを選ぶと右に表示。「+ エフェクトを追加」、☑ で有効/無効、▲▼ で順番、× で外す |
+| チャンネルの送り先 | チャンネルラックのトラック番号をクリックして一覧から選ぶ（M = マスター）。近道: ホイール・上下ドラッグ、Ctrl+L で空いているトラックへ |
+
 ### ピアノロール（F7。チャンネル名の右クリック →「ピアノロールで開く」でも）
 
 | 操作 | 入力 |
@@ -115,7 +128,19 @@ player.play()              # ストリームは常時再生しておく
 engine.transport_play()    # 再生・停止はエンジン側のトランスポートで行う
 ```
 
-イベントの Dictionary: `tick`, `length`（tick）, `sample`, `key`（MIDI 番号）, `velocity`, `pan`, `channel`。
+イベントの Dictionary: `tick`, `length`（tick）, `sample`, `key`（MIDI 番号）, `velocity`, `pan`, `channel`,
+`track`（送り先のミキサートラック。0 = マスター）。
+
+```gdscript
+# ミキサー（トラック 0 = マスター、1..32 = インサート）
+engine.set_track_params(1, 0.8, -0.2, false)            # 音量（線形）, パン, ミュート
+engine.set_track_effects(1, [{"id": 10, "type": "reverb", "enabled": true, "params": {"wet": 0.3}}])
+engine.set_effect_param(10, "size", 0.8)                 # 再生中に変えてよい
+var peak: Vector2 = engine.get_track_peak(1)             # 前回からのピーク（読むとリセット）
+engine.get_effect_catalog()                              # 種類とパラメータの定義
+```
+
+`set_track_effects` は同じ id・同じ種類のエフェクトを作り直さないので、パラメータを変えても残響などが途切れない。
 
 ## 外部アセット
 

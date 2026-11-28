@@ -35,6 +35,8 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_edit_ops` | チャンネル・パターン・ベロシティ・ソロの編集操作と Undo |
 | `test_piano_roll` | ピアノロールの配置・移動・長さ・削除・複製・範囲選択・移調・ベロシティ・ズーム |
 | `test_playlist` | プレイリストの配置・移動・長さ・複製・削除・範囲選択・開始位置・ループ範囲・トラックのミュート・SONG 再生 |
+| `test_mixer_engine` | エンジン単体のミキサー（振り分け・音量・パン・メーター）と各エフェクト・サイドチェイン |
+| `test_mixer` | ミキサー画面の操作・Undo・再生中のメーター・保存と読み込み |
 | `test_ui_main` | メイン画面を組み立て、ステップのドラッグ・ノブ・ドロップ・ソロ・ベロシティ → Undo |
 
 - テストは最後に `RESULT: PASS` / `FAIL` を出す。出力物は `tests/out/`（git 管理外）。
@@ -63,13 +65,19 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 - `UndoRedo.MERGE_ENDS` は「同じ名前の直前の操作」とまとめる。対象が違う操作がまとまらないよう、
   名前に対象（チャンネル名など）を含める。
 - 色は `AppTheme` の定数を使う。
+- 音量・エフェクトは**エンジン内のミキサー**で処理する（書き出しと同じ音にするため）。Godot の AudioBus には何も挿さない。
+  エフェクトのつまみはドラッグ中 `preview_effect_param()`、離したら `set_effect_param(..., p_old)`。
+- エフェクトの種類・パラメータの定義は C++ の `effect_catalog()` が正本。GDScript は `EffectCatalog` 経由で読む。
+  エフェクトを足すときは `effects.cpp` のカタログと `create_effect()` に追加し、`test_mixer_engine` に検証を足す。
 - 同梱サンプルを足すときは `tools/import_samples.py`（16bit 化・無音カット・正規化）を通し、
   音程楽器は `--detect-pitch` で原音を実測して samples.cfg に書く。**VCSL はファイル名の音名と
   実際の高さが 1〜2 オクターブずれているものが多い**（実測で確認済み）。
 
 ## 音声エンジンの約束ごと
 
-- `engine_core.*` は Godot に依存させない（将来のオフライン書き出しや単体テストのため）。
+- `engine_core.*` / `effects.*` は Godot に依存させない（将来のオフライン書き出しや単体テストのため）。
+- エフェクトのバッファはメインスレッドで生成時に確保する（`create_effect`）。`process()` 内で確保しない。
+- MSVC は `/utf-8` でビルドする（エフェクト名などの日本語リテラルのため）。
 - オーディオスレッド（`EngineCore::render`）では**ロック待ち・メモリ確保・解放をしない**。
   共有データはポインタ差し替え＋`try_lock`、旧データは `retired_*` に預けてメインスレッドで解放する。
 - 再生位置は**整数フレーム＋テンポ基準点（anchor）**で数える。tick を浮動小数で積算すると

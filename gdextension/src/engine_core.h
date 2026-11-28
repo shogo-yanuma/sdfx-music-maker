@@ -4,6 +4,8 @@
 // オーディオスレッドから render() が呼ばれ、メインスレッドからは
 // シーケンス差し替え・コマンド投入・サンプル登録だけを行う。
 
+#include "effects.h"
+
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -36,6 +38,7 @@ struct NoteEvent {
 	float velocity = 1.0f; // 音量倍率（ノートのベロシティ × チャンネル音量）
 	float pan = 0.0f; // -1(左)..1(右)
 	int32_t channel = 0;
+	int32_t track = 0; // 出力先のミキサートラック（0 = マスター）
 };
 
 struct Sequence {
@@ -53,6 +56,11 @@ enum class CommandType {
 	ALL_NOTES_OFF,
 };
 
+// ミキサートラックごとのエフェクトの並び（構造が変わったときだけ差し替える）
+struct MixerGraph {
+	std::vector<EffectPtr> chains[64];
+};
+
 struct Command {
 	CommandType type = CommandType::STOP;
 	double tick = 0.0;
@@ -63,6 +71,10 @@ class EngineCore {
 public:
 	static constexpr int MAX_VOICES = 128;
 	static constexpr double RELEASE_SEC = 0.005; // 停止時・最短のフェードアウト（クリック防止）
+	static constexpr int MAX_TRACKS = 33; // 0 = マスター、1..32 = インサート
+	static constexpr int MAX_EFFECTS = 8; // 1 トラックに挿せるエフェクトの数
+	static constexpr int CHUNK = 256; // 内部の処理単位（フレーム）
+	static_assert(MAX_TRACKS <= 64, "MixerGraph::chains");
 
 	EngineCore();
 
@@ -82,6 +94,12 @@ public:
 
 	void push_command(const Command &p_cmd);
 
+	// ミキサー。p_gain は線形の倍率、p_pan は -1..1（バランス）
+	void set_track_params(int p_track, float p_gain, float p_pan, bool p_muted);
+	void set_track_effects(int p_track, std::vector<EffectPtr> p_chain);
+	// 前回呼んでからのピーク（L, R）を返してリセットする
+	void take_track_peak(int p_track, float &r_l, float &r_r);
+
 	bool is_playing() const { return playing.load(); }
 	double get_position_tick() const { return position_tick.load(); }
 	int get_active_voice_count() const { return active_voice_count.load(); }
@@ -89,6 +107,7 @@ public:
 	// ---- オーディオスレッド（またはオフライン書き出し）から呼ぶ ----
 	// p_out は L,R,L,R... のインターリーブ。frames 分を上書きする。
 	void render(float *p_out, int p_frames);
+	void render_chunk(float *p_out, int p_frames); // p_frames <= CHUNK
 
 private:
 	struct Voice {
@@ -105,11 +124,28 @@ private:
 		float release_rate = 0.0f; // ゲート終了時に使う release_step
 		uint64_t serial = 0; // ボイススチール用の発音順
 		int32_t channel = 0;
+		int32_t track = 0;
 	};
+
+	struct Track {
+		// メインスレッドから書く値
+		std::atomic<float> gain{ 1.0f };
+		std::atomic<float> pan{ 0.0f };
+		std::atomic<bool> muted{ false };
+		// オーディオスレッドが書き、メインスレッドが読んでリセットする値
+		std::atomic<float> peak_l{ 0.0f };
+		std::atomic<float> peak_r{ 0.0f };
+		// オーディオスレッドのみ（クリック防止のため倍率をなめらかに変える）
+		float cur_l = -1.0f;
+		float cur_r = -1.0f;
+	};
+
+	void mix_tracks(float *p_out, int p_frames);
 
 	void apply_commands();
 	void trigger(const NoteEvent &p_note, int p_offset, double p_ticks_per_frame);
-	void render_voices(float *p_out, int p_frames);
+	void render_voices(int p_frames);
+	bool track_has_signal[MAX_TRACKS] = {};
 	// 位置は整数フレームで進め、tick とは「基準点（anchor）＋ 経過フレーム × tpf」で対応させる。
 	// tick を浮動小数で積算すると誤差で発音位置が ±1 フレーム揺れるため。
 	double tick_at(int64_t p_frame) const { return anchor_tick + (double)(p_frame - anchor_frame) * anchor_tpf; }
@@ -124,12 +160,22 @@ private:
 	std::shared_ptr<const SampleTable> pending_samples;
 	std::shared_ptr<const Sequence> retired_sequence;
 	std::shared_ptr<const SampleTable> retired_samples;
+	std::shared_ptr<const MixerGraph> pending_graph;
+	std::shared_ptr<const MixerGraph> retired_graph;
 	std::vector<Command> pending_commands;
 
 	// オーディオスレッド側の状態
 	std::shared_ptr<const Sequence> sequence;
 	std::shared_ptr<const SampleTable> samples;
 	std::vector<Command> command_work;
+	std::shared_ptr<const MixerGraph> graph;
+	Track tracks[MAX_TRACKS];
+	std::vector<float> track_buf; // [track][L/R][CHUNK]
+	std::vector<float> key_buf; // エフェクト前の信号（サイドチェイン用）。並びは track_buf と同じ
+	const float *key_l_ptr[MAX_TRACKS] = {};
+	const float *key_r_ptr[MAX_TRACKS] = {};
+	float *buf_l(int p_track) { return &track_buf[(size_t)p_track * 2 * CHUNK]; }
+	float *buf_r(int p_track) { return &track_buf[((size_t)p_track * 2 + 1) * CHUNK]; }
 	Voice voices[MAX_VOICES];
 	uint64_t voice_serial = 0;
 	int64_t frame_pos = 0; // 再生開始からの経過フレーム（オーディオスレッドのみ）
@@ -148,6 +194,7 @@ private:
 	// メインスレッド側の作業用コピー
 	std::shared_ptr<const SampleTable> main_samples;
 	std::shared_ptr<const Sequence> main_sequence;
+	std::shared_ptr<const MixerGraph> main_graph;
 	void publish_sequence(std::shared_ptr<const Sequence> p_seq);
 };
 

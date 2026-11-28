@@ -5,6 +5,7 @@ extends RefCounted
 
 const FILE_FORMAT := "sfxproj"
 const FORMAT_VERSION := 1
+const MIXER_TRACKS := 33 ## 0 = マスター、1..32 = インサート（エンジンの MAX_TRACKS と同じ）
 
 var title := "Untitled"
 var bpm := 120.0
@@ -19,6 +20,12 @@ var track_count := 16 ## プレイリストのトラック数
 var muted_tracks: Array[int] = []
 var loop_start := 0 ## ソングのループ範囲（tick）。loop_end <= loop_start ならループ範囲なし（曲全体）
 var loop_end := 0
+var mixer_tracks: Array[MixerTrackData] = [] ## 常に MIXER_TRACKS 本
+
+
+func _init() -> void:
+	for i in MIXER_TRACKS:
+		mixer_tracks.append(MixerTrackData.new())
 
 
 func new_id() -> int:
@@ -65,7 +72,28 @@ func find_pattern(p_id: int) -> PatternData:
 	return null
 
 
-## プレイリストの最後のクリップの終わり（小節単位に切り上げ）
+func mixer_track(p_index: int) -> MixerTrackData:
+	return mixer_tracks[clampi(p_index, 0, MIXER_TRACKS - 1)]
+
+
+## エフェクトを id で探す。見つかれば [トラック番号, EffectData]、無ければ []
+func find_effect(p_id: int) -> Array:
+	for i in MIXER_TRACKS:
+		var e := mixer_tracks[i].find_effect(p_id)
+		if e:
+			return [i, e]
+	return []
+
+
+## そのミキサートラックへ送っているチャンネル
+func channels_on_track(p_index: int) -> Array[ChannelData]:
+	var r: Array[ChannelData] = []
+	for c in channels:
+		if c.mixer_track == p_index:
+			r.append(c)
+	return r
+
+
 func has_song_loop() -> bool:
 	return loop_end > loop_start
 
@@ -74,6 +102,7 @@ func is_track_muted(p_track: int) -> bool:
 	return muted_tracks.has(p_track)
 
 
+## プレイリストの最後のクリップの終わり（小節単位に切り上げ）
 func song_length_ticks() -> int:
 	var end := 0
 	for c in clips:
@@ -94,6 +123,12 @@ func to_dict(p_project_dir := "") -> Dictionary:
 	var cl := []
 	for c in clips:
 		cl.append(c.to_dict())
+	var mx := []
+	for i in MIXER_TRACKS:
+		if not mixer_tracks[i].is_default(i):
+			var md := mixer_tracks[i].to_dict()
+			md["index"] = i
+			mx.append(md)
 	return {
 		"format": FILE_FORMAT,
 		"version": FORMAT_VERSION,
@@ -108,6 +143,7 @@ func to_dict(p_project_dir := "") -> Dictionary:
 		"tracks": track_count,
 		"muted_tracks": muted_tracks,
 		"song_loop": [loop_start, loop_end],
+		"mixer": mx,
 	}
 
 
@@ -133,7 +169,22 @@ static func from_dict(d: Dictionary, p_project_dir := "") -> SongProject:
 	if sl.size() == 2:
 		p.loop_start = int(sl[0])
 		p.loop_end = int(sl[1])
+	if d.has("mixer"):
+		for md in d.mixer:
+			var i := int(md.get("index", -1))
+			if i >= 0 and i < MIXER_TRACKS:
+				p.mixer_tracks[i] = MixerTrackData.from_dict(md)
+	else:
+		# ミキサーより前に保存したファイル。新規作成と同じく、マスターにリミッターを入れる
+		p.add_master_limiter()
+	for c in p.channels:
+		c.mixer_track = clampi(c.mixer_track, 0, MIXER_TRACKS - 1)
 	return p
+
+
+## 音割れ防止のリミッター（新規プロジェクトのマスターに最初から入れておく。FL Studio と同じ）
+func add_master_limiter() -> void:
+	mixer_tracks[0].effects.append(EffectData.create(new_id(), "limiter"))
 
 
 func save_to_file(p_path: String) -> Error:
@@ -191,7 +242,12 @@ static func create_default() -> SongProject:
 		c.root_key = info.root_key
 		c.one_shot = info.one_shot
 		c.release = info.release
+		# 楽器ごとにミキサーのインサートへ送っておく（エフェクトを挿しやすいように）
+		c.mixer_track = p.channels.size() + 1
+		p.mixer_track(c.mixer_track).name = c.name
+		p.mixer_track(c.mixer_track).color = c.color
 		p.channels.append(c)
+	p.add_master_limiter()
 
 	var pat := PatternData.new()
 	pat.id = p.new_id()

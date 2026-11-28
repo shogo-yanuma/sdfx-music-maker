@@ -3,6 +3,11 @@
 #include <algorithm>
 #include <cmath>
 
+#if defined(_M_X64) || defined(__x86_64__) || defined(__SSE__)
+#include <xmmintrin.h>
+#define SFX_HAS_SSE 1
+#endif
+
 namespace sfx {
 
 EngineCore::EngineCore() {
@@ -10,6 +15,14 @@ EngineCore::EngineCore() {
 	main_sequence = std::make_shared<Sequence>();
 	samples = main_samples;
 	sequence = main_sequence;
+	main_graph = std::make_shared<MixerGraph>();
+	graph = main_graph;
+	track_buf.assign((size_t)MAX_TRACKS * 2 * CHUNK, 0.0f);
+	key_buf.assign((size_t)MAX_TRACKS * 2 * CHUNK, 0.0f);
+	for (int t = 0; t < MAX_TRACKS; ++t) {
+		key_l_ptr[t] = &key_buf[(size_t)t * 2 * CHUNK];
+		key_r_ptr[t] = &key_buf[((size_t)t * 2 + 1) * CHUNK];
+	}
 	pending_commands.reserve(256);
 	command_work.reserve(256);
 }
@@ -53,6 +66,41 @@ void EngineCore::set_loop(int64_t p_start, int64_t p_end, bool p_enabled) {
 	seq->loop_end = p_end;
 	seq->loop_enabled = p_enabled;
 	publish_sequence(seq);
+}
+
+void EngineCore::set_track_params(int p_track, float p_gain, float p_pan, bool p_muted) {
+	if (p_track < 0 || p_track >= MAX_TRACKS) {
+		return;
+	}
+	Track &t = tracks[p_track];
+	t.gain.store(std::max(0.0f, p_gain));
+	t.pan.store(std::clamp(p_pan, -1.0f, 1.0f));
+	t.muted.store(p_muted);
+}
+
+void EngineCore::set_track_effects(int p_track, std::vector<EffectPtr> p_chain) {
+	if (p_track < 0 || p_track >= MAX_TRACKS) {
+		return;
+	}
+	p_chain.erase(std::remove(p_chain.begin(), p_chain.end(), nullptr), p_chain.end());
+	if (p_chain.size() > (size_t)MAX_EFFECTS) {
+		p_chain.resize(MAX_EFFECTS);
+	}
+	auto g = std::make_shared<MixerGraph>(*main_graph);
+	g->chains[p_track] = std::move(p_chain);
+	main_graph = g;
+	std::lock_guard<std::mutex> lock(shared_mutex);
+	retired_graph.reset();
+	pending_graph = std::move(g);
+}
+
+void EngineCore::take_track_peak(int p_track, float &r_l, float &r_r) {
+	if (p_track < 0 || p_track >= MAX_TRACKS) {
+		r_l = r_r = 0.0f;
+		return;
+	}
+	r_l = tracks[p_track].peak_l.exchange(0.0f);
+	r_r = tracks[p_track].peak_r.exchange(0.0f);
 }
 
 void EngineCore::push_command(const Command &p_cmd) {
@@ -142,6 +190,7 @@ void EngineCore::trigger(const NoteEvent &p_note, int p_offset, double p_ticks_p
 	v.release_rate = (float)(1.0 / (std::max(RELEASE_SEC, smp->release_sec) * mix_rate.load()));
 	v.serial = ++voice_serial;
 	v.channel = p_note.channel;
+	v.track = std::clamp(p_note.track, 0, MAX_TRACKS - 1);
 }
 
 void EngineCore::reanchor(int64_t p_frame, double p_tick, double p_tpf) {
@@ -163,7 +212,7 @@ void EngineCore::trigger_events(const Sequence &p_seq, int64_t p_seg_begin, int6
 	}
 }
 
-void EngineCore::render_voices(float *p_out, int p_frames) {
+void EngineCore::render_voices(int p_frames) {
 	int active = 0;
 	for (Voice &v : voices) {
 		if (!v.active) {
@@ -173,6 +222,9 @@ void EngineCore::render_voices(float *p_out, int p_frames) {
 		const int64_t n = s.frames();
 		const float *L = s.left.data();
 		const float *R = s.right.data();
+		float *out_l = buf_l(v.track);
+		float *out_r = buf_r(v.track);
+		track_has_signal[v.track] = true;
 		for (int f = v.start_offset; f < p_frames; ++f) {
 			if (v.gate_remaining == 0 && v.release_step <= 0.0f) {
 				v.release_step = v.release_rate;
@@ -197,8 +249,8 @@ void EngineCore::render_voices(float *p_out, int p_frames) {
 					break;
 				}
 			}
-			p_out[f * 2 + 0] += l * v.gain_l * g;
-			p_out[f * 2 + 1] += r * v.gain_r * g;
+			out_l[f] += l * v.gain_l * g;
+			out_r[f] += r * v.gain_r * g;
 			v.pos += v.step;
 		}
 		v.start_offset = 0;
@@ -210,7 +262,22 @@ void EngineCore::render_voices(float *p_out, int p_frames) {
 }
 
 void EngineCore::render(float *p_out, int p_frames) {
-	std::fill(p_out, p_out + (size_t)p_frames * 2, 0.0f);
+#ifdef SFX_HAS_SSE
+	// デノーマル（極小の浮動小数）で処理が重くならないよう、このスレッドだけ 0 に丸める
+	const unsigned int old_csr = _mm_getcsr();
+	_mm_setcsr(old_csr | 0x8040);
+#endif
+	for (int done = 0; done < p_frames; done += CHUNK) {
+		render_chunk(p_out + (size_t)done * 2, std::min(CHUNK, p_frames - done));
+	}
+#ifdef SFX_HAS_SSE
+	_mm_setcsr(old_csr);
+#endif
+}
+
+void EngineCore::render_chunk(float *p_out, int p_frames) {
+	std::fill(track_buf.begin(), track_buf.end(), 0.0f);
+	std::fill(track_has_signal, track_has_signal + MAX_TRACKS, false);
 
 	{
 		std::unique_lock<std::mutex> lock(shared_mutex, std::try_to_lock);
@@ -222,6 +289,10 @@ void EngineCore::render(float *p_out, int p_frames) {
 			if (pending_samples) {
 				retired_samples = std::move(samples);
 				samples = std::move(pending_samples);
+			}
+			if (pending_graph) {
+				retired_graph = std::move(graph);
+				graph = std::move(pending_graph);
 			}
 			command_work.swap(pending_commands);
 		}
@@ -253,7 +324,81 @@ void EngineCore::render(float *p_out, int p_frames) {
 		position_tick.store(tick_at(frame_pos));
 	}
 
-	render_voices(p_out, p_frames);
+	render_voices(p_frames);
+	mix_tracks(p_out, p_frames);
+}
+
+void EngineCore::mix_tracks(float *p_out, int p_frames) {
+	std::copy(track_buf.begin(), track_buf.end(), key_buf.begin());
+	ProcessContext ctx;
+	ctx.rate = mix_rate.load();
+	ctx.bpm = bpm.load();
+	ctx.key_l = key_l_ptr;
+	ctx.key_r = key_r_ptr;
+	ctx.track_count = MAX_TRACKS;
+	const MixerGraph &g = *graph;
+
+	// インサート → マスターの順に処理する（マスターを最後に）
+	for (int i = 1; i <= MAX_TRACKS; ++i) {
+		const int t = i % MAX_TRACKS;
+		Track &tr = tracks[t];
+		float *L = buf_l(t);
+		float *R = buf_r(t);
+		const auto &chain = g.chains[t];
+		const float gain = tr.muted.load() ? 0.0f : tr.gain.load();
+		const float pan = tr.pan.load();
+		const float tl = gain * std::min(1.0f, 1.0f - pan);
+		const float trr = gain * std::min(1.0f, 1.0f + pan);
+		if (tr.cur_l < 0.0f) {
+			tr.cur_l = tl;
+			tr.cur_r = trr;
+		}
+		if (t != 0 && chain.empty() && !track_has_signal[t]) {
+			tr.cur_l = tl;
+			tr.cur_r = trr;
+			continue;
+		}
+		for (const EffectPtr &fx : chain) {
+			if (fx->is_enabled()) {
+				fx->process(L, R, p_frames, ctx);
+			}
+		}
+		// 倍率はブロック内で直線的に変える（フェーダーを動かしたときのクリック防止）
+		const float dl = (tl - tr.cur_l) / (float)p_frames;
+		const float dr = (trr - tr.cur_r) / (float)p_frames;
+		float pk_l = 0.0f, pk_r = 0.0f;
+		for (int f = 0; f < p_frames; ++f) {
+			tr.cur_l += dl;
+			tr.cur_r += dr;
+			L[f] *= tr.cur_l;
+			R[f] *= tr.cur_r;
+			pk_l = std::max(pk_l, std::fabs(L[f]));
+			pk_r = std::max(pk_r, std::fabs(R[f]));
+		}
+		tr.cur_l = tl;
+		tr.cur_r = trr;
+		if (pk_l > tr.peak_l.load(std::memory_order_relaxed)) {
+			tr.peak_l.store(pk_l, std::memory_order_relaxed);
+		}
+		if (pk_r > tr.peak_r.load(std::memory_order_relaxed)) {
+			tr.peak_r.store(pk_r, std::memory_order_relaxed);
+		}
+		if (t != 0) {
+			float *ML = buf_l(0);
+			float *MR = buf_r(0);
+			for (int f = 0; f < p_frames; ++f) {
+				ML[f] += L[f];
+				MR[f] += R[f];
+			}
+		}
+	}
+
+	const float *ML = buf_l(0);
+	const float *MR = buf_r(0);
+	for (int f = 0; f < p_frames; ++f) {
+		p_out[f * 2 + 0] = ML[f];
+		p_out[f * 2 + 1] = MR[f];
+	}
 }
 
 } // namespace sfx

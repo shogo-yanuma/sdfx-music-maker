@@ -8,6 +8,7 @@
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
+#include <algorithm>
 #include <vector>
 
 namespace godot {
@@ -33,9 +34,18 @@ void SfxEngineStream::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_transport_playing"), &SfxEngineStream::is_transport_playing);
 	ClassDB::bind_method(D_METHOD("get_position_tick"), &SfxEngineStream::get_position_tick);
 
-	ClassDB::bind_method(D_METHOD("preview_note", "sample_id", "key", "velocity", "length_ticks"), &SfxEngineStream::preview_note, DEFVAL(60), DEFVAL(1.0), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("preview_note", "sample_id", "key", "velocity", "length_ticks", "track"), &SfxEngineStream::preview_note, DEFVAL(60), DEFVAL(1.0), DEFVAL(0), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("all_notes_off"), &SfxEngineStream::all_notes_off);
 	ClassDB::bind_method(D_METHOD("get_active_voice_count"), &SfxEngineStream::get_active_voice_count);
+
+	ClassDB::bind_method(D_METHOD("get_mixer_track_count"), &SfxEngineStream::get_mixer_track_count);
+	ClassDB::bind_method(D_METHOD("get_max_effects"), &SfxEngineStream::get_max_effects);
+	ClassDB::bind_method(D_METHOD("get_effect_catalog"), &SfxEngineStream::get_effect_catalog);
+	ClassDB::bind_method(D_METHOD("set_track_params", "track", "gain", "pan", "muted"), &SfxEngineStream::set_track_params);
+	ClassDB::bind_method(D_METHOD("set_track_effects", "track", "effects"), &SfxEngineStream::set_track_effects);
+	ClassDB::bind_method(D_METHOD("set_effect_param", "effect_id", "name", "value"), &SfxEngineStream::set_effect_param);
+	ClassDB::bind_method(D_METHOD("set_effect_enabled", "effect_id", "enabled"), &SfxEngineStream::set_effect_enabled);
+	ClassDB::bind_method(D_METHOD("get_track_peak", "track"), &SfxEngineStream::get_track_peak);
 
 	ClassDB::bind_method(D_METHOD("render_offline", "frames", "mix_rate"), &SfxEngineStream::render_offline, DEFVAL(44100.0));
 
@@ -108,6 +118,7 @@ void SfxEngineStream::set_sequence(const Array &p_events) {
 		e.velocity = (float)(double)d.get("velocity", 1.0);
 		e.pan = (float)(double)d.get("pan", 0.0);
 		e.channel = (int32_t)(int64_t)d.get("channel", 0);
+		e.track = (int32_t)(int64_t)d.get("track", 0);
 		events.push_back(e);
 	}
 	core->set_sequence(std::move(events));
@@ -144,13 +155,14 @@ double SfxEngineStream::get_position_tick() const {
 	return core->get_position_tick();
 }
 
-void SfxEngineStream::preview_note(int p_sample_id, int p_key, float p_velocity, int64_t p_length_ticks) {
+void SfxEngineStream::preview_note(int p_sample_id, int p_key, float p_velocity, int64_t p_length_ticks, int p_track) {
 	sfx::Command c;
 	c.type = sfx::CommandType::PREVIEW;
 	c.note.sample_id = p_sample_id;
 	c.note.key = p_key;
 	c.note.velocity = p_velocity;
 	c.note.length = p_length_ticks;
+	c.note.track = p_track;
 	core->push_command(c);
 }
 
@@ -162,6 +174,108 @@ void SfxEngineStream::all_notes_off() {
 
 int SfxEngineStream::get_active_voice_count() const {
 	return core->get_active_voice_count();
+}
+
+Array SfxEngineStream::get_effect_catalog() const {
+	Array out;
+	for (const sfx::EffectInfo &e : sfx::effect_catalog()) {
+		Dictionary d;
+		d["type"] = String::utf8(e.type.c_str());
+		d["label"] = String::utf8(e.label.c_str());
+		Array params;
+		for (const sfx::ParamInfo &pi : e.params) {
+			Dictionary pd;
+			pd["name"] = String::utf8(pi.name.c_str());
+			pd["label"] = String::utf8(pi.label.c_str());
+			pd["min"] = pi.min;
+			pd["max"] = pi.max;
+			pd["default"] = pi.def;
+			pd["unit"] = String::utf8(pi.unit.c_str());
+			pd["steps"] = pi.steps;
+			pd["log"] = pi.log;
+			PackedStringArray choices;
+			for (const std::string &c : pi.choices) {
+				choices.push_back(String::utf8(c.c_str()));
+			}
+			pd["choices"] = choices;
+			params.push_back(pd);
+		}
+		d["params"] = params;
+		out.push_back(d);
+	}
+	return out;
+}
+
+void SfxEngineStream::set_track_params(int p_track, float p_gain, float p_pan, bool p_muted) {
+	core->set_track_params(p_track, p_gain, p_pan, p_muted);
+}
+
+void SfxEngineStream::set_track_effects(int p_track, const Array &p_effects) {
+	if (p_track < 0 || p_track >= sfx::EngineCore::MAX_TRACKS) {
+		return;
+	}
+	std::vector<sfx::EffectPtr> chain;
+	std::vector<int64_t> ids;
+	for (int64_t i = 0; i < p_effects.size(); ++i) {
+		Dictionary d = p_effects[i];
+		const int64_t id = (int64_t)d.get("id", 0);
+		const std::string type = String(d.get("type", "")).utf8().get_data();
+		sfx::EffectPtr fx;
+		auto it = effects_by_id.find(id);
+		if (it != effects_by_id.end() && it->second && it->second->info().type == type) {
+			fx = it->second;
+		} else {
+			fx = sfx::create_effect(type, core->get_mix_rate());
+			if (!fx) {
+				UtilityFunctions::push_warning("SfxEngineStream: unknown effect type ", String::utf8(type.c_str()));
+				continue;
+			}
+			effects_by_id[id] = fx;
+		}
+		fx->set_enabled((bool)d.get("enabled", true));
+		Dictionary params = d.get("params", Dictionary());
+		Array keys = params.keys();
+		for (int64_t k = 0; k < keys.size(); ++k) {
+			const String key = keys[k];
+			fx->set_param(fx->param_index(key.utf8().get_data()), (float)(double)params[key]);
+		}
+		chain.push_back(fx);
+		ids.push_back(id);
+	}
+	track_effect_ids[p_track] = ids;
+	core->set_track_effects(p_track, std::move(chain));
+
+	// どのトラックにも無くなったエフェクトを捨てる
+	for (auto it = effects_by_id.begin(); it != effects_by_id.end();) {
+		bool used = false;
+		for (const auto &tids : track_effect_ids) {
+			if (std::find(tids.begin(), tids.end(), it->first) != tids.end()) {
+				used = true;
+				break;
+			}
+		}
+		it = used ? std::next(it) : effects_by_id.erase(it);
+	}
+}
+
+void SfxEngineStream::set_effect_param(int64_t p_effect_id, const String &p_name, float p_value) {
+	auto it = effects_by_id.find(p_effect_id);
+	if (it != effects_by_id.end()) {
+		it->second->set_param(it->second->param_index(p_name.utf8().get_data()), p_value);
+	}
+}
+
+void SfxEngineStream::set_effect_enabled(int64_t p_effect_id, bool p_enabled) {
+	auto it = effects_by_id.find(p_effect_id);
+	if (it != effects_by_id.end()) {
+		it->second->set_enabled(p_enabled);
+	}
+}
+
+Vector2 SfxEngineStream::get_track_peak(int p_track) {
+	float l = 0.0f, r = 0.0f;
+	core->take_track_peak(p_track, l, r);
+	return Vector2(l, r);
 }
 
 PackedVector2Array SfxEngineStream::render_offline(int p_frames, double p_mix_rate) {

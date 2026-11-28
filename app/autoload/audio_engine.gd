@@ -21,15 +21,12 @@ var _play_started_msec := 0
 var _loop_start := 0
 var _loop_end := 0
 var _preview_path := ""
+var _fx_signatures := {} # トラック番号 -> エフェクトの並び（id と種類）。構造が変わったときだけエンジンへ送る
 
 
 func _ready() -> void:
-	# ミキサー（フェーズ5）ができるまでの音割れ対策。マスターにリミッターを入れておく
-	if AudioServer.get_bus_effect_count(0) == 0:
-		var limiter := AudioEffectHardLimiter.new()
-		limiter.ceiling_db = -0.3
-		AudioServer.add_bus_effect(0, limiter)
-
+	# 音量・エフェクトはエンジン内のミキサーで処理する（書き出しと同じ音にするため）。
+	# Godot の Bus には何も挿さない。
 	_player.stream = stream
 	_player.name = "EnginePlayer"
 	add_child(_player)
@@ -38,6 +35,8 @@ func _ready() -> void:
 	ProjectMgr.project_replaced.connect(_on_project_replaced)
 	ProjectMgr.project_changed.connect(_on_project_changed)
 	ProjectMgr.current_pattern_changed.connect(_rebuild_sequence)
+	ProjectMgr.effect_param_previewed.connect(func(e: EffectData, p_name: String, v: float) -> void:
+		stream.set_effect_param(e.id, p_name, v))
 	_on_project_replaced()
 
 
@@ -109,7 +108,7 @@ func get_display_tick() -> float:
 func preview_channel(p_channel: ChannelData, p_key := 60, p_length_ticks := -1, p_velocity := -1.0) -> void:
 	var length := p_length_ticks if p_length_ticks >= 0 else ProjectMgr.project.ppq / 2
 	var vel := p_velocity if p_velocity >= 0.0 else 1.0
-	stream.preview_note(p_channel.id, p_key, vel * p_channel.volume, length)
+	stream.preview_note(p_channel.id, p_key, vel * p_channel.volume, length, p_channel.mixer_track)
 
 
 func preview_file(p_path: String) -> void:
@@ -132,7 +131,9 @@ func _on_project_replaced() -> void:
 	_loaded.clear()
 	stream.set_ppq(ProjectMgr.project.ppq)
 	stream.set_tempo(ProjectMgr.project.bpm)
+	_fx_signatures.clear()
 	_sync_samples()
+	_sync_mixer()
 	_rebuild_sequence()
 
 
@@ -143,6 +144,8 @@ func _on_project_changed(p_kind: StringName) -> void:
 		ProjectMgr.KIND_CHANNELS:
 			_sync_samples()
 			_rebuild_sequence()
+		ProjectMgr.KIND_MIXER:
+			_sync_mixer()
 		_:
 			_rebuild_sequence()
 
@@ -198,3 +201,35 @@ func _rebuild_sequence() -> void:
 		_loop_end = pat.length_ticks(p) if pat else p.ticks_per_bar()
 	stream.set_sequence(events)
 	stream.set_loop(_loop_start, _loop_end, true)
+
+
+## ミキサートラックの音量・パン・ミュート（ソロを反映）とエフェクトをエンジンへ送る
+func _sync_mixer() -> void:
+	var p := ProjectMgr.project
+	var any_solo := false
+	for i in range(1, SongProject.MIXER_TRACKS):
+		any_solo = any_solo or p.mixer_tracks[i].solo
+	for i in SongProject.MIXER_TRACKS:
+		var t := p.mixer_tracks[i]
+		# ソロがあれば、ソロでないインサートを黙らせる（マスターは常に鳴らす）
+		var muted := t.muted or (any_solo and i > 0 and not t.solo)
+		stream.set_track_params(i, t.volume, t.pan, muted)
+		var sig := []
+		for e in t.effects:
+			sig.append([e.id, e.type])
+		if _fx_signatures.get(i) != sig:
+			_fx_signatures[i] = sig
+			var arr := []
+			for e in t.effects:
+				arr.append(e.to_engine())
+			stream.set_track_effects(i, arr)
+		else:
+			for e in t.effects:
+				stream.set_effect_enabled(e.id, e.enabled)
+				for k in e.params:
+					stream.set_effect_param(e.id, k, e.params[k])
+
+
+## レベルメーター用。前回呼んでからのピーク（L, R）
+func take_track_peak(p_index: int) -> Vector2:
+	return stream.get_track_peak(p_index)
