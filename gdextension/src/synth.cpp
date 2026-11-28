@@ -329,7 +329,7 @@ void SynthVoice::render(const SynthPatch &P_, float *p_out_l, float *p_out_r, in
 		}
 		// 音程は 16 サンプルごとに計算し直す
 		if (((i - p_from) & 15) == 0) {
-			const double key = key_cur + lfo * lpitch;
+			const double key = key_cur + lfo * lpitch + bend;
 			for (int o = 0; o < 2; ++o) {
 				if (level[o] <= 0.0f) {
 					continue;

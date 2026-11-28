@@ -6,9 +6,10 @@ extends Control
 ## │Track 1 ● │ クリップ                                  │
 ##
 ## 操作（FL Studio に合わせている）
-##   左クリック（空き）   : 選択中のパターンを置く（そのままドラッグで移動）
+##   左クリック（空き）   : 選択中のパターン（またはオートメーション）を置く（そのままドラッグで移動）
 ##   左ドラッグ（クリップ）: 移動（別のトラックへも）。右端をつかむと長さ変更。Shift+ドラッグで複製
-##   クリップをクリック   : そのパターンを選択（チャンネルラック・ピアノロールで編集できる）
+##   クリップをクリック   : そのパターンを選択（チャンネルラック・ピアノロールで編集できる）。
+##                          オートメーションのクリップならオートメーションの編集を開く
 ##   右クリック/ドラッグ  : 削除
 ##   Ctrl+ドラッグ        : 範囲選択（Ctrl+クリックで選択の追加・解除）
 ##   ルーラーをクリック   : 再生開始位置（再生中ならそこへ移動）
@@ -18,8 +19,10 @@ extends Control
 ##   Delete / Ctrl+A / Esc : 削除 / 全選択 / 選択解除
 
 signal view_changed
+signal automation_editor_requested ## オートメーションのクリップをクリックした
 
-enum Drag { NONE, MOVE, RESIZE, SELECT_BOX, ERASE, PAN, RULER }
+enum Drag { NONE, MOVE, RESIZE, SELECT_BOX, ERASE, PAN, RULER, TRACK }
+enum TrackMenu { RENAME, INSERT_ABOVE, INSERT_BELOW, MOVE_UP, MOVE_DOWN, DELETE }
 
 const HEADER_W := 120.0
 const RULER_H := 24.0
@@ -47,6 +50,10 @@ var _erased: Array[ClipData] = []
 var _box_end := Vector2.ZERO
 var _box_base: Array[ClipData] = []
 var _font: Font
+var _drag_track := -1 ## Drag.TRACK で動かしているトラック
+var _track_menu: PopupMenu
+var _menu_track := -1
+var _text_dialog: TextInputDialog
 
 
 func _ready() -> void:
@@ -54,11 +61,26 @@ func _ready() -> void:
 	focus_mode = Control.FOCUS_CLICK
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_font = get_theme_default_font()
+	tooltip_text = " " # 空だと _get_tooltip() が呼ばれない（トラック名の欄だけ説明を出す）
+	_track_menu = PopupMenu.new()
+	_track_menu.add_item("名前の変更...", TrackMenu.RENAME)
+	_track_menu.add_separator()
+	_track_menu.add_item("上にトラックを挿入", TrackMenu.INSERT_ABOVE)
+	_track_menu.add_item("下にトラックを挿入", TrackMenu.INSERT_BELOW)
+	_track_menu.add_item("上へ移動", TrackMenu.MOVE_UP)
+	_track_menu.add_item("下へ移動", TrackMenu.MOVE_DOWN)
+	_track_menu.add_separator()
+	_track_menu.add_item("トラックを削除", TrackMenu.DELETE)
+	_track_menu.id_pressed.connect(_on_track_menu)
+	add_child(_track_menu)
+	_text_dialog = TextInputDialog.new()
+	add_child(_text_dialog)
 	ProjectMgr.project_changed.connect(func(_k: StringName) -> void: _on_content_changed())
 	ProjectMgr.project_replaced.connect(func() -> void:
 		selection.clear()
 		set_scroll(0, 0))
 	ProjectMgr.current_pattern_changed.connect(queue_redraw)
+	ProjectMgr.selected_automation_changed.connect(queue_redraw)
 	AudioEngine.song_start_changed.connect(func(_t: int) -> void: queue_redraw())
 	AudioEngine.play_mode_changed.connect(func(_m: int) -> void: queue_redraw())
 	resized.connect(func() -> void:
@@ -104,7 +126,13 @@ func clip_rect(p_clip: ClipData) -> Rect2:
 
 
 func visible_track_count() -> int:
-	return maxi(ProjectMgr.project.track_count, ceili(grid_rect().size.y / TRACK_H))
+	# 最後のトラックの下に「＋ トラックを追加」の行を 1 つ出す（スクロールした分も含めて画面を埋める）
+	return maxi(ProjectMgr.project.track_count + 1, ceili((grid_rect().size.y + scroll_y) / TRACK_H))
+
+
+## 「＋ トラックを追加」の行（最後のトラックのすぐ下）
+func add_track_row() -> int:
+	return ProjectMgr.project.track_count
 
 
 func content_width() -> float:
@@ -215,6 +243,9 @@ func _draw() -> void:
 
 
 func _draw_clip(p_clip: ClipData, p_r: Rect2, p_project: SongProject) -> void:
+	if p_clip.is_automation():
+		_draw_automation_clip(p_clip, p_r, p_project)
+		return
 	var pat := p_project.find_pattern(p_clip.pattern_id)
 	var col := pat.color if pat else Color.GRAY
 	var muted := p_project.is_track_muted(p_clip.track)
@@ -244,6 +275,33 @@ func _draw_clip(p_clip: ClipData, p_r: Rect2, p_project: SongProject) -> void:
 			var y := body.position.y + (1.0 - (n.key - lo) / span) * (body.size.y - 2)
 			draw_rect(Rect2(x, y, w, 2), Color(col.lightened(0.3), alpha))
 
+	var sel := selection.has(p_clip)
+	draw_rect(p_r, Color.WHITE if sel else Color(0, 0, 0, 0.6), false, 1.5 if sel else 1.0)
+
+
+## オートメーションのクリップ: 曲線を描く
+func _draw_automation_clip(p_clip: ClipData, p_r: Rect2, p_project: SongProject) -> void:
+	var a := p_project.find_automation(p_clip.automation_id)
+	var col := a.color if a else Color.GRAY
+	var ok := a != null and AutomationTarget.exists(p_project, a.target)
+	var alpha := 0.4 if p_project.is_track_muted(p_clip.track) or not ok else 1.0
+	draw_rect(p_r, Color(col.darkened(0.75), alpha))
+	draw_rect(Rect2(p_r.position, Vector2(p_r.size.x, CLIP_HEADER_H)), Color(col.darkened(0.35), alpha))
+	if p_r.size.x > 20:
+		draw_string(_font, p_r.position + Vector2(4, CLIP_HEADER_H - 3), ("〜 " + a.name) if a else "?",
+			HORIZONTAL_ALIGNMENT_LEFT, p_r.size.x - 6, 11, Color(1, 1, 1, 0.85 * alpha))
+	if a and not a.points.is_empty():
+		var body := Rect2(p_r.position.x, p_r.position.y + CLIP_HEADER_H + 2, p_r.size.x, p_r.size.y - CLIP_HEADER_H - 4)
+		var length := p_clip.effective_length(p_project)
+		var line := PackedVector2Array()
+		var to_pt := func(t: float, v: float) -> Vector2:
+			return Vector2(p_r.position.x + t * zoom_x, body.position.y + (1.0 - v) * body.size.y)
+		line.append(to_pt.call(0.0, a.value_at(0)))
+		for p in a.points:
+			if p.x > 0 and p.x < length:
+				line.append(to_pt.call(p.x, p.y))
+		line.append(to_pt.call(length, a.value_at(length)))
+		draw_polyline(line, Color(col.lightened(0.2), alpha), 1.5, true)
 	var sel := selection.has(p_clip)
 	draw_rect(p_r, Color.WHITE if sel else Color(0, 0, 0, 0.6), false, 1.5 if sel else 1.0)
 
@@ -298,11 +356,23 @@ func _draw_headers(p_g: Rect2) -> void:
 		if y > size.y or y + TRACK_H < RULER_H:
 			continue
 		draw_line(Vector2(0, y + TRACK_H), Vector2(HEADER_W, y + TRACK_H), AppTheme.BORDER)
+		if tr >= p.track_count:
+			if tr == add_track_row():
+				draw_string(_font, Vector2(10, y + TRACK_H * 0.5 + 5), "＋ トラックを追加", HORIZONTAL_ALIGNMENT_LEFT, HEADER_W - 14, 13, AppTheme.ACCENT)
+			continue
 		var muted := p.is_track_muted(tr)
-		draw_string(_font, Vector2(10, y + TRACK_H * 0.5 + 5), "Track %d" % (tr + 1), HORIZONTAL_ALIGNMENT_LEFT, HEADER_W - 40, 13,
+		if _drag == Drag.TRACK and tr == _drag_track:
+			draw_rect(Rect2(0, y, HEADER_W, TRACK_H), Color(AppTheme.ACCENT, 0.25))
+		draw_string(_font, Vector2(10, y + TRACK_H * 0.5 + 5), p.track_name(tr), HORIZONTAL_ALIGNMENT_LEFT, HEADER_W - 40, 13,
 			AppTheme.TEXT_DIM if muted else AppTheme.TEXT)
 		var led := _led_rect(tr)
 		draw_rect(led, AppTheme.LED_OFF if muted else AppTheme.LED_ON)
+	if _drag == Drag.TRACK:
+		# 落とす位置の線（下へ動かすときはその行の下、上へはその行の上）
+		var to := _track_drop_target(_box_end.y)
+		if to != _drag_track:
+			var ly := maxf(RULER_H + 2.0, track_to_y(to) + (TRACK_H if to > _drag_track else 0.0))
+			draw_line(Vector2(0, ly), Vector2(size.x, ly), Color.WHITE, 3.0)
 	draw_rect(Rect2(0, 0, HEADER_W, RULER_H), AppTheme.PANEL_HEADER)
 	draw_line(Vector2(HEADER_W, 0), Vector2(HEADER_W, size.y), AppTheme.BORDER, 2.0)
 
@@ -347,8 +417,18 @@ func _on_mouse_button(mb: InputEventMouseButton) -> void:
 				ProjectMgr.set_song_loop(0, 0)
 	elif mb.position.x < HEADER_W:
 		var tr := y_to_track(mb.position.y)
-		if mb.button_index == MOUSE_BUTTON_LEFT and _led_rect(tr).grow(4).has_point(mb.position):
+		if tr >= ProjectMgr.project.track_count:
+			if mb.button_index == MOUSE_BUTTON_LEFT and tr == add_track_row():
+				ProjectMgr.add_playlist_tracks(1)
+		elif mb.button_index == MOUSE_BUTTON_LEFT and _led_rect(tr).grow(4).has_point(mb.position):
 			ProjectMgr.set_track_muted(tr, not ProjectMgr.project.is_track_muted(tr))
+		elif mb.button_index == MOUSE_BUTTON_LEFT and mb.double_click:
+			_rename_track(tr)
+		elif mb.button_index == MOUSE_BUTTON_LEFT:
+			_drag = Drag.TRACK
+			_drag_track = tr
+		elif mb.button_index == MOUSE_BUTTON_RIGHT:
+			_open_track_menu(tr)
 	elif mb.button_index == MOUSE_BUTTON_LEFT:
 		_on_grid_left_press(mb)
 	elif mb.button_index == MOUSE_BUTTON_RIGHT:
@@ -386,23 +466,26 @@ func _on_grid_left_press(mb: InputEventMouseButton) -> void:
 
 	_creating.clear()
 	if hit == null:
-		var pat := ProjectMgr.current_pattern()
-		if pat == null:
+		hit = _new_clip_from_brush(y_to_track(mb.position.y), maxi(0, snap(x_to_tick(mb.position.x))))
+		if hit == null:
 			return
-		hit = ClipData.create(y_to_track(mb.position.y), maxi(0, snap(x_to_tick(mb.position.x))), pat.id)
 		ProjectMgr.apply_clips_live(_list(hit), _list())
 		_creating.append(hit)
 		selection = _list(hit)
 	else:
 		if not selection.has(hit):
 			selection = _list(hit)
-		# クリップをクリックしたら、そのパターンを編集対象にする（FL Studio と同じ）
-		ProjectMgr.select_pattern(hit.pattern_id)
+		# クリップをクリックしたら、そのパターン（オートメーション）を編集対象にする（FL Studio と同じ）
+		if hit.is_automation():
+			ProjectMgr.select_automation(hit.automation_id)
+			automation_editor_requested.emit()
+		else:
+			ProjectMgr.select_pattern(hit.pattern_id)
 
 	if mb.shift_pressed and _creating.is_empty():
 		var copies: Array[ClipData] = []
 		for c in selection:
-			copies.append(ClipData.create(c.track, c.start_tick, c.pattern_id, c.length_ticks))
+			copies.append(c.copy())
 		ProjectMgr.apply_clips_live(copies, _list())
 		hit = copies[selection.find(hit)]
 		selection = copies
@@ -438,7 +521,7 @@ func _on_mouse_motion(mm: InputEventMouseMotion) -> void:
 			_erase_at(mm.position)
 		Drag.PAN:
 			set_scroll(scroll_x - mm.relative.x, scroll_y - mm.relative.y)
-		Drag.RULER:
+		Drag.RULER, Drag.TRACK:
 			_box_end = mm.position
 			queue_redraw()
 
@@ -478,9 +561,23 @@ func _anchor_old_length() -> int:
 	return st.length_ticks if st.length_ticks > 0 else _pattern_length(_anchor)
 
 
+## クリップの元の長さ（パターン／オートメーションの長さ）
 func _pattern_length(p_clip: ClipData) -> int:
-	var pat := ProjectMgr.project.find_pattern(p_clip.pattern_id)
-	return pat.length_ticks(ProjectMgr.project) if pat else ProjectMgr.project.ticks_per_bar()
+	var c := p_clip.copy()
+	c.length_ticks = 0
+	return c.effective_length(ProjectMgr.project)
+
+
+## プレイリストに置くもの（ProjectMgr.playlist_brush_id）のクリップを作る
+func _new_clip_from_brush(p_track: int, p_tick: int) -> ClipData:
+	var p := ProjectMgr.project
+	var a := p.find_automation(ProjectMgr.playlist_brush_id)
+	if a:
+		var c := ClipData.create(p_track, p_tick, 0)
+		c.automation_id = a.id
+		return c
+	var pat := ProjectMgr.current_pattern()
+	return ClipData.create(p_track, p_tick, pat.id) if pat else null
 
 
 func _erase_at(p_pos: Vector2) -> void:
@@ -510,12 +607,67 @@ func _end_drag(p_pos: Vector2) -> void:
 				var a := maxi(0, snap_round(x_to_tick(minf(_press_pos.x, p_pos.x))))
 				var b := maxi(0, snap_round(x_to_tick(maxf(_press_pos.x, p_pos.x))))
 				ProjectMgr.set_song_loop(a, b)
+		Drag.TRACK:
+			if absf(p_pos.y - _press_pos.y) > 4.0:
+				ProjectMgr.move_playlist_track(_drag_track, _track_drop_target(p_pos.y))
 	_drag = Drag.NONE
+	_drag_track = -1
 	_creating.clear()
 	_erased.clear()
 	_drag_clips.clear()
 	_drag_old.clear()
 	queue_redraw()
+
+
+func _get_tooltip(p_pos: Vector2) -> String:
+	if p_pos.x >= HEADER_W or p_pos.y < RULER_H:
+		return ""
+	var tr := y_to_track(p_pos.y)
+	if tr == add_track_row():
+		return "クリックでトラックを 1 本増やす"
+	if tr > add_track_row():
+		return ""
+	return "%s\nドラッグ: 順番を入れ替え / ダブルクリック: 名前の変更\n● クリック: ミュート / 右クリック: 挿入・移動・削除" % ProjectMgr.project.track_name(tr)
+
+
+## トラックをドラッグして落とす先（既存のトラックの範囲に収める）
+func _track_drop_target(p_y: float) -> int:
+	return clampi(y_to_track(p_y), 0, ProjectMgr.project.track_count - 1)
+
+
+func _rename_track(p_track: int) -> void:
+	var p := ProjectMgr.project
+	_text_dialog.ask("トラック名の変更（空にすると番号に戻る）", p.track_names.get(p_track, ""), func(n: String) -> void:
+		ProjectMgr.rename_playlist_track(p_track, n))
+
+
+func _open_track_menu(p_track: int) -> void:
+	_menu_track = p_track
+	var p := ProjectMgr.project
+	var n := p.clips.filter(func(c: ClipData) -> bool: return c.track == p_track).size()
+	var del_i := _track_menu.get_item_index(TrackMenu.DELETE)
+	_track_menu.set_item_text(del_i, "トラックを削除（クリップ %d 個も消えます）" % n if n > 0 else "トラックを削除")
+	_track_menu.set_item_disabled(del_i, p.track_count <= 1)
+	_track_menu.set_item_disabled(_track_menu.get_item_index(TrackMenu.MOVE_UP), p_track == 0)
+	_track_menu.set_item_disabled(_track_menu.get_item_index(TrackMenu.MOVE_DOWN), p_track >= p.track_count - 1)
+	UiUtil.popup_at_mouse(_track_menu, self)
+
+
+func _on_track_menu(p_id: int) -> void:
+	var t := _menu_track
+	match p_id:
+		TrackMenu.RENAME:
+			_rename_track(t)
+		TrackMenu.INSERT_ABOVE:
+			ProjectMgr.insert_playlist_track(t)
+		TrackMenu.INSERT_BELOW:
+			ProjectMgr.insert_playlist_track(t + 1)
+		TrackMenu.MOVE_UP:
+			ProjectMgr.move_playlist_track(t, t - 1)
+		TrackMenu.MOVE_DOWN:
+			ProjectMgr.move_playlist_track(t, t + 1)
+		TrackMenu.DELETE:
+			ProjectMgr.delete_playlist_track(t)
 
 
 func _on_key(key: InputEventKey) -> void:

@@ -21,6 +21,7 @@ var _play_started_msec := 0
 var _loop_start := 0
 var _loop_end := 0
 var _preview_path := ""
+var _automation_active := false
 var _fx_signatures := {} # トラック番号 -> エフェクトの並び（id と種類）。構造が変わったときだけエンジンへ送る
 
 
@@ -66,6 +67,7 @@ func stop() -> void:
 		return
 	stream.transport_stop()
 	stream.transport_seek(_start_tick())
+	_restore_automated_values()
 	_playing = false
 	transport_changed.emit(false)
 
@@ -148,6 +150,9 @@ func _on_project_changed(p_kind: StringName) -> void:
 			_rebuild_sequence()
 		ProjectMgr.KIND_MIXER:
 			_sync_mixer()
+			_rebuild_automation() # エフェクトを足し直すと id が変わるので
+		ProjectMgr.KIND_AUTOMATION:
+			_rebuild_automation()
 		_:
 			_rebuild_sequence()
 
@@ -208,6 +213,27 @@ func _rebuild_sequence() -> void:
 		_loop_end = pat.length_ticks(p) if pat else p.ticks_per_bar()
 	stream.set_sequence(events)
 	stream.set_loop(_loop_start, _loop_end, true)
+	_rebuild_automation()
+
+
+## オートメーションは SONG モードの再生中だけかける（PAT モードではかけない）
+func _rebuild_automation() -> void:
+	var was_active := _automation_active
+	if play_mode == PlayMode.SONG:
+		var lanes := SequenceCompiler.compile_automation(ProjectMgr.project)
+		stream.set_automation(lanes)
+		_automation_active = not lanes.is_empty()
+	else:
+		stream.set_automation([])
+		_automation_active = false
+	if was_active and not _automation_active:
+		_restore_automated_values()
+
+
+## オートメーションで動いた値（ミキサー・エフェクト・シンセ）を、プロジェクトの値に戻す
+func _restore_automated_values() -> void:
+	_sync_samples()
+	_sync_mixer()
 
 
 ## ミキサートラックの音量・パン・ミュート（ソロを反映）とエフェクトをエンジンへ送る

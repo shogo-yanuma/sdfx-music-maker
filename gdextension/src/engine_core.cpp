@@ -23,6 +23,8 @@ EngineCore::EngineCore() {
 		key_l_ptr[t] = &key_buf[(size_t)t * 2 * CHUNK];
 		key_r_ptr[t] = &key_buf[((size_t)t * 2 + 1) * CHUNK];
 	}
+	std::fill(chan_gain, chan_gain + MAX_CHANNEL_SLOTS, 1.0f);
+	std::fill(chan_bend, chan_bend + MAX_CHANNEL_SLOTS, 0.0f);
 	pending_commands.reserve(256);
 	command_work.reserve(256);
 }
@@ -117,6 +119,81 @@ void EngineCore::take_track_peak(int p_track, float &r_l, float &r_r) {
 	r_r = tracks[p_track].peak_r.exchange(0.0f);
 }
 
+void EngineCore::set_automation(std::vector<AutoLane> p_lanes, std::unordered_map<int32_t, int> p_slots) {
+	auto seq = std::make_shared<Sequence>(*main_sequence);
+	seq->lanes = std::move(p_lanes);
+	seq->channel_slots = std::move(p_slots);
+	publish_sequence(seq);
+}
+
+float AutoLane::eval(double p_tick) const {
+	if (ticks.empty()) {
+		return 0.0f;
+	}
+	if (p_tick <= ticks.front()) {
+		return values.front();
+	}
+	if (p_tick >= ticks.back()) {
+		return values.back();
+	}
+	const size_t i = (size_t)(std::upper_bound(ticks.begin(), ticks.end(), p_tick) - ticks.begin());
+	const double t0 = ticks[i - 1], t1 = ticks[i];
+	const float f = t1 > t0 ? (float)((p_tick - t0) / (t1 - t0)) : 1.0f;
+	return values[i - 1] + (values[i] - values[i - 1]) * f;
+}
+
+float AutoLane::to_real(float p_norm) const {
+	const float n = std::clamp(p_norm, 0.0f, 1.0f);
+	switch (map) {
+		case LOG:
+			return min > 0.0f ? min * std::pow(max / min, n) : min + (max - min) * n;
+		case GAIN:
+			return max * n * n * n;
+		default:
+			return min + (max - min) * n;
+	}
+}
+
+void EngineCore::apply_automation(const Sequence &p_seq, double p_tick) {
+	for (const AutoLane &l : p_seq.lanes) {
+		const float v = l.to_real(l.eval(p_tick));
+		switch (l.target) {
+			case AutoLane::TRACK_GAIN:
+				if (l.index >= 0 && l.index < MAX_TRACKS) {
+					tracks[l.index].gain.store(std::max(0.0f, v));
+				}
+				break;
+			case AutoLane::TRACK_PAN:
+				if (l.index >= 0 && l.index < MAX_TRACKS) {
+					tracks[l.index].pan.store(std::clamp(v, -1.0f, 1.0f));
+				}
+				break;
+			case AutoLane::EFFECT_PARAM:
+				if (l.fx) {
+					l.fx->set_param(l.param, v);
+				}
+				break;
+			case AutoLane::SYNTH_PARAM:
+				if (l.synth) {
+					l.synth->set_param(l.param, v);
+				}
+				break;
+			case AutoLane::CHANNEL_VOLUME:
+				if (l.index >= 0 && l.index < MAX_CHANNEL_SLOTS) {
+					chan_gain[l.index] = std::max(0.0f, v);
+					chan_dirty = true;
+				}
+				break;
+			case AutoLane::CHANNEL_PITCH:
+				if (l.index >= 0 && l.index < MAX_CHANNEL_SLOTS) {
+					chan_bend[l.index] = v;
+					chan_dirty = true;
+				}
+				break;
+		}
+	}
+}
+
 void EngineCore::push_command(const Command &p_cmd) {
 	std::lock_guard<std::mutex> lock(shared_mutex);
 	pending_commands.push_back(p_cmd);
@@ -195,6 +272,7 @@ void EngineCore::trigger(const NoteEvent &p_note, int p_offset, double p_ticks_p
 	v.active = true;
 	v.sample = smp;
 	v.synth.reset();
+	v.slot = find_slot(p_note.channel);
 	v.pos = 0.0;
 	v.step = smp->rate / mix_rate.load() * std::pow(2.0, (p_note.key - smp->root_key) / 12.0);
 	// velocity にはチャンネル音量も掛けて渡されるので、1 を超えてもよい
@@ -288,6 +366,7 @@ void EngineCore::trigger_synth(const NoteEvent &p_note, const SynthPtr &p_synth,
 	v.track = std::clamp(p_note.track, 0, MAX_TRACKS - 1);
 	synth_seed = synth_seed * 1664525u + 1013904223u;
 	v.seed = synth_seed;
+	v.slot = find_slot(p_note.channel);
 }
 
 void EngineCore::render_synth_voice(Voice &v, int p_frames) {
@@ -298,7 +377,7 @@ void EngineCore::render_synth_voice(Voice &v, int p_frames) {
 	if (v.pending_note_on) {
 		// 引き継いだ声は、新しいノートの位置までは前の音程のまま鳴らす
 		if (v.note_on_offset > from && !v.sv.is_finished()) {
-			v.sv.render(patch, synth_tmp_l, synth_tmp_r, from, v.note_on_offset, v.gain_l, v.gain_r, synth_ctx);
+			v.sv.render(patch, synth_tmp_l, synth_tmp_r, from, v.note_on_offset, v.gain_l * v.chan_gain, v.gain_r * v.chan_gain, synth_ctx);
 		}
 		from = std::max(from, v.note_on_offset);
 		v.sv.note_on(patch, v.pending_key, synth_ctx.rate, v.seed, v.pending_legato);
@@ -312,11 +391,11 @@ void EngineCore::render_synth_voice(Voice &v, int p_frames) {
 			to_gate = (int)std::max<int64_t>(from, gate_end);
 		}
 	}
-	v.sv.render(patch, synth_tmp_l, synth_tmp_r, from, to_gate, v.gain_l, v.gain_r, synth_ctx);
+	v.sv.render(patch, synth_tmp_l, synth_tmp_r, from, to_gate, v.gain_l * v.chan_gain, v.gain_r * v.chan_gain, synth_ctx);
 	if (to_gate < p_frames) {
 		v.sv.note_off();
 		v.gate_remaining = -1;
-		v.sv.render(patch, synth_tmp_l, synth_tmp_r, to_gate, p_frames, v.gain_l, v.gain_r, synth_ctx);
+		v.sv.render(patch, synth_tmp_l, synth_tmp_r, to_gate, p_frames, v.gain_l * v.chan_gain, v.gain_r * v.chan_gain, synth_ctx);
 	} else if (v.gate_remaining >= 0) {
 		v.gate_remaining = std::max<int64_t>(0, v.gate_remaining - ((int64_t)p_frames - std::max(from, v.gate_from)));
 	}
@@ -366,8 +445,12 @@ void EngineCore::render_voices(int p_frames) {
 		if (!v.active) {
 			continue;
 		}
+		const float cg = v.slot >= 0 ? chan_gain[v.slot] : 1.0f;
+		const double bend = v.slot >= 0 ? (double)chan_bend[v.slot] : 0.0;
 		if (v.synth) {
 			track_has_signal[v.track] = true;
+			v.sv.set_bend(bend);
+			v.chan_gain = cg;
 			render_synth_voice(v, p_frames);
 			v.start_offset = 0;
 			if (v.active) {
@@ -382,6 +465,9 @@ void EngineCore::render_voices(int p_frames) {
 		float *out_l = buf_l(v.track);
 		float *out_r = buf_r(v.track);
 		track_has_signal[v.track] = true;
+		const double step = bend != 0.0 ? v.step * std::pow(2.0, bend / 12.0) : v.step;
+		const float gl = v.gain_l * cg;
+		const float gr = v.gain_r * cg;
 		for (int f = v.start_offset; f < p_frames; ++f) {
 			if (v.gate_remaining == 0 && v.release_step <= 0.0f) {
 				v.release_step = v.release_rate;
@@ -406,9 +492,9 @@ void EngineCore::render_voices(int p_frames) {
 					break;
 				}
 			}
-			out_l[f] += l * v.gain_l * g;
-			out_r[f] += r * v.gain_r * g;
-			v.pos += v.step;
+			out_l[f] += l * gl * g;
+			out_r[f] += r * gr * g;
+			v.pos += step;
 		}
 		v.start_offset = 0;
 		if (v.active) {
@@ -464,6 +550,14 @@ void EngineCore::render_chunk(float *p_out, int p_frames) {
 	free_beats += (double)p_frames * synth_ctx.bpm / 60.0 / synth_ctx.rate;
 	synth_ctx.block_tick = tick_at(frame_pos);
 	synth_ctx.ticks_per_frame = anchor_tpf;
+
+	if (playing.load() && sequence && !sequence->lanes.empty()) {
+		apply_automation(*sequence, tick_at(frame_pos));
+	} else if (chan_dirty) {
+		std::fill(chan_gain, chan_gain + MAX_CHANNEL_SLOTS, 1.0f);
+		std::fill(chan_bend, chan_bend + MAX_CHANNEL_SLOTS, 0.0f);
+		chan_dirty = false;
+	}
 
 	if (playing.load() && sequence) {
 		const Sequence &seq = *sequence;

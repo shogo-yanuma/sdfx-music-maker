@@ -47,11 +47,43 @@ struct NoteEvent {
 	int32_t track = 0; // 出力先のミキサートラック（0 = マスター）
 };
 
+// オートメーション 1 本（ある値を曲の時間に沿って動かす）。点は tick 昇順で、値は 0..1（map で実際の値にする）
+struct AutoLane {
+	enum Target : int {
+		TRACK_GAIN, // ミキサートラックの音量（index = トラック）
+		TRACK_PAN,
+		EFFECT_PARAM, // fx の param
+		SYNTH_PARAM, // synth の param
+		CHANNEL_VOLUME, // チャンネルの音量（index = チャンネルのスロット）。発音中の音にも効く
+		CHANNEL_PITCH, // チャンネルのピッチ（半音）
+	};
+	enum Map : int {
+		LINEAR, // min..max
+		LOG, // min..max を対数で
+		GAIN, // フェーダー: max * n^3
+	};
+	int target = TRACK_GAIN;
+	int index = 0;
+	int param = -1;
+	EffectPtr fx;
+	SynthPtr synth;
+	int map = LINEAR;
+	float min = 0.0f;
+	float max = 1.0f;
+	std::vector<double> ticks;
+	std::vector<float> values;
+
+	float eval(double p_tick) const; // 0..1。最初の点より前は最初の値、最後より後は最後の値
+	float to_real(float p_norm) const;
+};
+
 struct Sequence {
 	std::vector<NoteEvent> events; // tick 昇順
 	int64_t loop_start = 0;
 	int64_t loop_end = 0;
 	bool loop_enabled = false;
+	std::vector<AutoLane> lanes;
+	std::unordered_map<int32_t, int> channel_slots; // チャンネル id -> オートメーションのスロット
 };
 
 enum class CommandType {
@@ -80,6 +112,7 @@ public:
 	static constexpr int MAX_TRACKS = 33; // 0 = マスター、1..32 = インサート
 	static constexpr int MAX_EFFECTS = 8; // 1 トラックに挿せるエフェクトの数
 	static constexpr int CHUNK = 256; // 内部の処理単位（フレーム）
+	static constexpr int MAX_CHANNEL_SLOTS = 256; // チャンネルの音量・ピッチを動かせるチャンネルの数
 	static_assert(MAX_TRACKS <= 64, "MixerGraph::chains");
 
 	EngineCore();
@@ -98,6 +131,8 @@ public:
 	void set_synth(int32_t p_id, SynthPtr p_synth); // nullptr で削除（同じ id のサンプルも消える）
 	void set_sequence(std::vector<NoteEvent> p_events);
 	void set_loop(int64_t p_start, int64_t p_end, bool p_enabled);
+	// オートメーションを差し替える（再生中のみ効く）。p_slots はチャンネル id -> スロット
+	void set_automation(std::vector<AutoLane> p_lanes, std::unordered_map<int32_t, int> p_slots);
 
 	void push_command(const Command &p_cmd);
 
@@ -134,6 +169,8 @@ private:
 		uint64_t serial = 0; // ボイススチール用の発音順
 		int32_t channel = 0;
 		int32_t track = 0;
+		int slot = -1; // オートメーションのスロット（無ければ -1）
+		float chan_gain = 1.0f; // このブロックのチャンネル音量（シンセ用）
 		// シンセ用: このブロックで発音するノート（trigger で予約し、描画のときに note_on する）
 		bool pending_note_on = false;
 		int note_on_offset = 0;
@@ -160,10 +197,18 @@ private:
 
 	void apply_commands();
 	Voice *alloc_voice();
+	int find_slot(int32_t p_channel) const {
+		auto it = sequence->channel_slots.find(p_channel);
+		return it != sequence->channel_slots.end() ? it->second : -1;
+	}
 	void trigger_synth(const NoteEvent &p_note, const SynthPtr &p_synth, int p_offset, double p_ticks_per_frame);
 	void trigger(const NoteEvent &p_note, int p_offset, double p_ticks_per_frame);
 	void render_voices(int p_frames);
 	bool track_has_signal[MAX_TRACKS] = {};
+	void apply_automation(const Sequence &p_seq, double p_tick);
+	float chan_gain[MAX_CHANNEL_SLOTS];
+	float chan_bend[MAX_CHANNEL_SLOTS];
+	bool chan_dirty = false;
 	void render_synth_voice(Voice &v, int p_frames);
 	float synth_tmp_l[CHUNK] = {};
 	float synth_tmp_r[CHUNK] = {};

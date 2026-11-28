@@ -44,6 +44,8 @@ func _run() -> void:
 	_test_box_delete()
 	_test_ruler()
 	_test_track_mute()
+	_test_add_track()
+	_test_track_ops()
 	await _test_song_playback()
 	_test_save_roundtrip()
 
@@ -211,6 +213,85 @@ func _test_track_mute() -> void:
 	_check(not pm.project.is_track_muted(3), "ミュートの Undo")
 
 
+func _test_add_track() -> void:
+	print("[tracks] トラックを 16 より増やす")
+	var n: int = pm.project.track_count
+	view.set_scroll(view.scroll_x, view.content_height())
+	_check(view.visible_track_count() > n, "最後のトラックの下に追加の行が出る")
+	var pos := Vector2(20, view.track_to_y(view.add_track_row()) + view.TRACK_H * 0.5)
+	_btn(MOUSE_BUTTON_LEFT, true, pos)
+	_btn(MOUSE_BUTTON_LEFT, false, pos)
+	_check(pm.project.track_count == n + 1, "「＋ トラックを追加」のクリックで 1 本増える (%d)" % pm.project.track_count)
+	um.undo()
+	_check(pm.project.track_count == n, "トラックの追加の Undo")
+	# 追加の行（いちばん下）にクリップを置いても増える
+	var c := ClipData.create(n, 0, 0)
+	c.pattern_id = pm.project.patterns[0].id
+	pm.edit_clips("配置", [c] as Array[ClipData], [] as Array[ClipData])
+	_check(pm.project.track_count == n + 1, "下の行にクリップを置くと増える")
+	um.undo()
+	_check(not pm.project.clips.has(c), "配置の Undo（空いたトラックは残る）")
+	pm.project.track_count = n
+	view.set_scroll(view.scroll_x, 0)
+
+
+func _test_track_ops() -> void:
+	print("[tracks] トラック名・並べ替え・挿入・削除")
+	var p: SongProject = pm.project
+	var pat_id: int = p.patterns[0].id
+	var a := ClipData.create(10, 0, pat_id)
+	var b := ClipData.create(11, 0, pat_id)
+	var c := ClipData.create(12, 0, pat_id)
+	pm.edit_clips("配置", [a, b, c] as Array[ClipData], [] as Array[ClipData])
+	pm.set_track_muted(12, true)
+
+	# 名前
+	pm.rename_playlist_track(10, "メロディ")
+	_check(p.track_name(10) == "メロディ" and p.track_name(11) == "Track 12", "名前を付ける／付けていないトラックは番号")
+	pm.rename_playlist_track(10, "  ")
+	_check(p.track_name(10) == "Track 11", "空にすると番号に戻る")
+	um.undo()
+	_check(p.track_name(10) == "メロディ", "名前の Undo")
+
+	# ドラッグで Track 13（c・ミュート）を Track 11 の位置へ
+	var from := Vector2(40, view.track_to_y(12) + view.TRACK_H * 0.5)
+	var to := Vector2(40, view.track_to_y(10) + view.TRACK_H * 0.5)
+	_btn(MOUSE_BUTTON_LEFT, true, from)
+	_move(to)
+	_btn(MOUSE_BUTTON_LEFT, false, to)
+	_check(c.track == 10 and a.track == 11 and b.track == 12, "ドラッグで並べ替え（クリップも一緒に動く）")
+	_check(p.is_track_muted(10) and not p.is_track_muted(12), "ミュートもトラックと一緒に動く")
+	_check(p.track_name(11) == "メロディ", "名前もトラックと一緒に動く")
+	um.undo()
+	_check(a.track == 10 and b.track == 11 and c.track == 12 and p.is_track_muted(12) and p.track_name(10) == "メロディ", "並べ替えの Undo")
+	um.redo()
+	_check(c.track == 10 and a.track == 11, "並べ替えの Redo")
+	um.undo()
+
+	# メニュー: 上へ移動・挿入・削除
+	view._open_track_menu(11)
+	view._on_track_menu(view.TrackMenu.MOVE_UP)
+	_check(b.track == 10 and a.track == 11, "メニューの「上へ移動」")
+	um.undo()
+	var n: int = p.track_count
+	view._menu_track = 11
+	view._on_track_menu(view.TrackMenu.INSERT_ABOVE)
+	_check(p.track_count == n + 1 and a.track == 10 and b.track == 12 and c.track == 13 and p.is_track_muted(13), "上に挿入すると下がずれる")
+	um.undo()
+	_check(b.track == 11 and p.track_count == n, "挿入の Undo")
+	view._menu_track = 10
+	view._on_track_menu(view.TrackMenu.DELETE)
+	_check(not p.clips.has(a) and b.track == 10 and c.track == 11 and p.is_track_muted(11), "削除でクリップも消え、下が上がる")
+	_check(p.track_count == n - 1 and not p.track_names.has(10), "削除でトラック数と名前も減る")
+	um.undo()
+	_check(p.clips.has(a) and a.track == 10 and b.track == 11 and p.track_name(10) == "メロディ" and p.track_count == n, "削除の Undo")
+
+	# 後片付け
+	pm.edit_clips("削除", [] as Array[ClipData], [a, b, c] as Array[ClipData])
+	pm.set_track_muted(12, false)
+	pm.rename_playlist_track(10, "")
+
+
 func _test_song_playback() -> void:
 	print("[playback] SONG モードは開始位置から再生し、停止で開始位置に戻る")
 	engine.set_song_start(bar * 2)
@@ -236,6 +317,7 @@ func _wait_until(p_cond: Callable, p_timeout := 3.0) -> void:
 func _test_save_roundtrip() -> void:
 	print("[file] ループ範囲・ミュート・トラック数の保存")
 	pm.set_track_muted(5, true)
+	pm.rename_playlist_track(2, "ドラム")
 	var dir := ProjectSettings.globalize_path("res://tests/out")
 	var path := dir.path_join("playlist_test.sfxproj")
 	pm.save_project(path)
@@ -243,7 +325,7 @@ func _test_save_roundtrip() -> void:
 	pm.new_project()
 	_check(pm.open_project(path).is_empty(), "開き直せる")
 	var p: SongProject = pm.project
-	_check(p.loop_start == bar and p.loop_end == bar * 5 and p.is_track_muted(5), "ループ範囲とミュートが復元される")
+	_check(p.loop_start == bar and p.loop_end == bar * 5 and p.is_track_muted(5) and p.track_name(2) == "ドラム", "ループ範囲・ミュート・トラック名が復元される")
 	_check(JSON.stringify(p.to_dict(dir)) == saved, "内容が一致")
 	var old := SongProject.from_dict({"format": "sfxproj", "version": 1})
-	_check(old.track_count == 16 and not old.has_song_loop() and old.muted_tracks.is_empty(), "古いファイル（項目なし）は既定値")
+	_check(old.track_count == 16 and not old.has_song_loop() and old.muted_tracks.is_empty() and old.track_name(0) == "Track 1", "古いファイル（項目なし）は既定値")

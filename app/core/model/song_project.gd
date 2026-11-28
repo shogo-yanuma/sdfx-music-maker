@@ -16,8 +16,10 @@ var next_id := 1
 var channels: Array[ChannelData] = []
 var patterns: Array[PatternData] = []
 var clips: Array[ClipData] = []
+var automations: Array[AutomationData] = []
 var track_count := 16 ## プレイリストのトラック数
 var muted_tracks: Array[int] = []
+var track_names := {} ## プレイリストのトラック名（トラック番号 → 名前。付けていないトラックは "Track n"）
 var loop_start := 0 ## ソングのループ範囲（tick）。loop_end <= loop_start ならループ範囲なし（曲全体）
 var loop_end := 0
 var mixer_tracks: Array[MixerTrackData] = [] ## 常に MIXER_TRACKS 本
@@ -66,6 +68,13 @@ func find_channel(p_id: int) -> ChannelData:
 	return null
 
 
+func find_automation(p_id: int) -> AutomationData:
+	for a in automations:
+		if a.id == p_id:
+			return a
+	return null
+
+
 func find_pattern(p_id: int) -> PatternData:
 	for p in patterns:
 		if p.id == p_id:
@@ -103,6 +112,11 @@ func is_track_muted(p_track: int) -> bool:
 	return muted_tracks.has(p_track)
 
 
+func track_name(p_track: int) -> String:
+	var n: String = track_names.get(p_track, "")
+	return n if n != "" else "Track %d" % (p_track + 1)
+
+
 ## プレイリストの最後のクリップの終わり（小節単位に切り上げ）
 func song_length_ticks() -> int:
 	var end := 0
@@ -124,6 +138,9 @@ func to_dict(p_project_dir := "") -> Dictionary:
 	var cl := []
 	for c in clips:
 		cl.append(c.to_dict())
+	var au := []
+	for a in automations:
+		au.append(a.to_dict())
 	var mx := []
 	for i in MIXER_TRACKS:
 		if not mixer_tracks[i].is_default(i):
@@ -141,12 +158,22 @@ func to_dict(p_project_dir := "") -> Dictionary:
 		"channels": ch,
 		"patterns": pa,
 		"clips": cl,
+		"automations": au,
 		"tracks": track_count,
 		"muted_tracks": muted_tracks,
+		"track_names": _track_names_dict(),
 		"song_loop": [loop_start, loop_end],
 		"mixer": mx,
 		"export": export_info,
 	}
+
+
+## JSON のキーは文字列になるので、保存用に文字列キーへ
+func _track_names_dict() -> Dictionary:
+	var d := {}
+	for k in track_names:
+		d[str(k)] = track_names[k]
+	return d
 
 
 static func from_dict(d: Dictionary, p_project_dir := "") -> SongProject:
@@ -164,9 +191,16 @@ static func from_dict(d: Dictionary, p_project_dir := "") -> SongProject:
 		p.patterns.append(PatternData.from_dict(pd))
 	for cd in d.get("clips", []):
 		p.clips.append(ClipData.from_dict(cd))
+	for ad in d.get("automations", []):
+		p.automations.append(AutomationData.from_dict(ad))
 	p.track_count = maxi(1, int(d.get("tracks", 16)))
 	for t in d.get("muted_tracks", []):
 		p.muted_tracks.append(int(t))
+	var tn = d.get("track_names", {})
+	if typeof(tn) == TYPE_DICTIONARY:
+		for k in tn:
+			if str(tn[k]) != "":
+				p.track_names[int(k)] = str(tn[k])
 	var sl: Array = d.get("song_loop", [0, 0])
 	if sl.size() == 2:
 		p.loop_start = int(sl[0])

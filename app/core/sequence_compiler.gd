@@ -17,19 +17,74 @@ static func compile_pattern(p_project: SongProject, p_pattern: PatternData) -> A
 	return events
 
 
-## プレイリストのクリップをすべて展開する（ソング再生モード）
+## プレイリストのクリップをすべて展開する（ソング再生モード）。
+## チャンネルの音量をオートメーションで動かすチャンネルは、エンジン側で音量を掛けるので velocity に含めない
 static func compile_song(p_project: SongProject) -> Array:
 	var events := []
 	var channels := _channel_map(p_project)
+	var auto_volume := automated_volume_channels(p_project)
 	for clip in p_project.clips:
+		if clip.is_automation():
+			continue
 		var pat := p_project.find_pattern(clip.pattern_id)
 		if pat == null or p_project.is_track_muted(clip.track):
 			continue
 		var clip_len := clip.effective_length(p_project)
 		for n in pat.notes:
 			if n.tick < clip_len:
-				_append(events, channels, n, clip.start_tick)
+				_append(events, channels, n, clip.start_tick, auto_volume.has(n.channel_id))
 	return events
+
+
+## オートメーションのクリップを、対象ごとに 1 本のレーン（エンジンの set_automation 用）にまとめる。
+## クリップの間は前のクリップの最後の値を保ち、次のクリップの頭で切り替わる
+static func compile_automation(p_project: SongProject) -> Array:
+	var by_key := {} # key -> [ [start, AutomationData, clip_len], ... ]
+	var targets := {}
+	for clip in p_project.clips:
+		if not clip.is_automation() or p_project.is_track_muted(clip.track):
+			continue
+		var a := p_project.find_automation(clip.automation_id)
+		if a == null or a.points.is_empty() or not AutomationTarget.exists(p_project, a.target):
+			continue
+		var k := AutomationTarget.key(a.target)
+		if not by_key.has(k):
+			by_key[k] = []
+			targets[k] = a.target
+		by_key[k].append([clip.start_tick, a, clip.effective_length(p_project)])
+	var lanes := []
+	for k in by_key:
+		var segs: Array = by_key[k]
+		segs.sort_custom(func(x: Array, y: Array) -> bool: return x[0] < y[0])
+		var pts := PackedFloat64Array()
+		var last_value := -1.0
+		for seg in segs:
+			var start: int = seg[0]
+			var a: AutomationData = seg[1]
+			var length: int = seg[2]
+			if last_value >= 0.0:
+				pts.append_array([start, last_value]) # ここまでは前の値を保つ
+			pts.append_array([start, a.value_at(0)])
+			for p in a.points:
+				if p.x > 0 and p.x < length:
+					pts.append_array([start + p.x, p.y])
+			last_value = a.value_at(length)
+			pts.append_array([start + length, last_value])
+		var lane := AutomationTarget.engine_lane(p_project, targets[k])
+		lane["points"] = pts
+		lanes.append(lane)
+	return lanes
+
+
+## チャンネルの音量をオートメーションで動かしているチャンネル id の集合
+static func automated_volume_channels(p_project: SongProject) -> Dictionary:
+	var r := {}
+	for clip in p_project.clips:
+		if clip.is_automation() and not p_project.is_track_muted(clip.track):
+			var a := p_project.find_automation(clip.automation_id)
+			if a and a.target.get("kind", "") == "channel_volume":
+				r[int(a.target.channel_id)] = true
+	return r
 
 
 ## 鳴らすチャンネルだけを返す。ソロが 1 つでもあればソロのチャンネルだけ、なければミュート以外
@@ -42,7 +97,7 @@ static func _channel_map(p_project: SongProject) -> Dictionary:
 	return m
 
 
-static func _append(r_events: Array, p_channels: Dictionary, p_note: NoteData, p_offset: int) -> void:
+static func _append(r_events: Array, p_channels: Dictionary, p_note: NoteData, p_offset: int, p_volume_automated := false) -> void:
 	var ch: ChannelData = p_channels.get(p_note.channel_id)
 	if ch == null:
 		return
@@ -51,7 +106,7 @@ static func _append(r_events: Array, p_channels: Dictionary, p_note: NoteData, p
 		"length": p_note.length,
 		"sample": ch.id,
 		"key": p_note.key,
-		"velocity": p_note.velocity * ch.volume,
+		"velocity": p_note.velocity * (1.0 if p_volume_automated else ch.volume),
 		"pan": ch.pan,
 		"channel": ch.id,
 		"track": ch.mixer_track,

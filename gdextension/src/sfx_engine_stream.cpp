@@ -33,6 +33,7 @@ void SfxEngineStream::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_ppq"), &SfxEngineStream::get_ppq);
 	ClassDB::bind_method(D_METHOD("set_sequence", "events"), &SfxEngineStream::set_sequence);
 	ClassDB::bind_method(D_METHOD("set_loop", "start_tick", "end_tick", "enabled"), &SfxEngineStream::set_loop);
+	ClassDB::bind_method(D_METHOD("set_automation", "lanes"), &SfxEngineStream::set_automation);
 
 	ClassDB::bind_method(D_METHOD("transport_play"), &SfxEngineStream::transport_play);
 	ClassDB::bind_method(D_METHOD("transport_stop"), &SfxEngineStream::transport_stop);
@@ -191,6 +192,75 @@ void SfxEngineStream::set_sequence(const Array &p_events) {
 
 void SfxEngineStream::set_loop(int64_t p_start_tick, int64_t p_end_tick, bool p_enabled) {
 	core->set_loop(p_start_tick, p_end_tick, p_enabled);
+}
+
+void SfxEngineStream::set_automation(const Array &p_lanes) {
+	std::vector<sfx::AutoLane> lanes;
+	std::unordered_map<int32_t, int> slots;
+	for (int64_t i = 0; i < p_lanes.size(); ++i) {
+		Dictionary d = p_lanes[i];
+		sfx::AutoLane l;
+		const String target = d.get("target", "");
+		const String param = d.get("param", "");
+		const std::string pname = param.utf8().get_data();
+		if (target == "track_gain") {
+			l.target = sfx::AutoLane::TRACK_GAIN;
+			l.index = (int)(int64_t)d.get("track", 0);
+		} else if (target == "track_pan") {
+			l.target = sfx::AutoLane::TRACK_PAN;
+			l.index = (int)(int64_t)d.get("track", 0);
+		} else if (target == "effect") {
+			auto it = effects_by_id.find((int64_t)d.get("effect_id", 0));
+			if (it == effects_by_id.end()) {
+				continue;
+			}
+			l.target = sfx::AutoLane::EFFECT_PARAM;
+			l.fx = it->second;
+			l.param = l.fx->param_index(pname);
+		} else if (target == "synth") {
+			auto it = synths.find((int64_t)d.get("channel", 0));
+			if (it == synths.end()) {
+				continue;
+			}
+			l.target = sfx::AutoLane::SYNTH_PARAM;
+			l.synth = it->second;
+			l.param = sfx::synth_param_index(pname);
+		} else if (target == "channel_volume" || target == "channel_pitch") {
+			const int32_t ch = (int32_t)(int64_t)d.get("channel", 0);
+			auto it = slots.find(ch);
+			int slot;
+			if (it != slots.end()) {
+				slot = it->second;
+			} else {
+				slot = (int)slots.size();
+				if (slot >= sfx::EngineCore::MAX_CHANNEL_SLOTS) {
+					continue;
+				}
+				slots[ch] = slot;
+			}
+			l.target = target == "channel_volume" ? sfx::AutoLane::CHANNEL_VOLUME : sfx::AutoLane::CHANNEL_PITCH;
+			l.index = slot;
+		} else {
+			continue;
+		}
+		if ((l.target == sfx::AutoLane::EFFECT_PARAM || l.target == sfx::AutoLane::SYNTH_PARAM) && l.param < 0) {
+			continue;
+		}
+		const String map = d.get("map", "linear");
+		l.map = map == "log" ? sfx::AutoLane::LOG : (map == "gain" ? sfx::AutoLane::GAIN : sfx::AutoLane::LINEAR);
+		l.min = (float)(double)d.get("min", 0.0);
+		l.max = (float)(double)d.get("max", 1.0);
+		PackedFloat64Array pts = d.get("points", PackedFloat64Array());
+		for (int64_t k = 0; k + 1 < pts.size(); k += 2) {
+			l.ticks.push_back(pts[k]);
+			l.values.push_back((float)pts[k + 1]);
+		}
+		if (l.ticks.empty()) {
+			continue;
+		}
+		lanes.push_back(std::move(l));
+	}
+	core->set_automation(std::move(lanes), std::move(slots));
 }
 
 void SfxEngineStream::transport_play() {

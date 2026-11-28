@@ -85,6 +85,7 @@ static func create_engine(p_project: SongProject) -> SfxEngineStream:
 			arr.append(fx.to_engine())
 		e.set_track_effects(i, arr)
 	e.set_sequence(SequenceCompiler.compile_song(p_project))
+	e.set_automation(SequenceCompiler.compile_automation(p_project))
 	e.set_loop(0, 0, false)
 	return e
 

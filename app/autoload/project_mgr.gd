@@ -10,6 +10,10 @@ signal dirty_changed(dirty: bool)
 signal current_pattern_changed
 signal selected_channel_changed
 signal selected_mixer_track_changed
+signal selected_automation_changed
+signal playlist_brush_changed ## プレイリストに置くもの（パターン／オートメーション）が変わった
+## つまみなどから新しいオートメーションを作った（画面はオートメーションの編集を開く）
+signal automation_created(automation: AutomationData)
 ## エフェクトのつまみをドラッグ中（Undo 未登録）に値が変わった。AudioEngine がすぐエンジンへ送る
 signal effect_param_previewed(effect: EffectData, param: String, value: float)
 ## シンセのつまみをドラッグ中（Undo 未登録）に値が変わった
@@ -22,6 +26,7 @@ const KIND_PATTERNS := &"patterns"
 const KIND_CLIPS := &"clips"
 const KIND_SONG := &"song" ## ループ範囲・トラックのミュートなど、ソング全体の設定
 const KIND_MIXER := &"mixer" ## ミキサートラックの音量・パン・ミュート・エフェクト
+const KIND_AUTOMATION := &"automation" ## オートメーションの点・長さ・名前・追加と削除
 const MAX_EFFECTS := 8 ## 1 トラックに挿せるエフェクトの数（エンジンの MAX_EFFECTS と同じ）
 
 var project: SongProject
@@ -29,6 +34,9 @@ var file_path := ""
 var current_pattern_id := 0
 var selected_channel_id := 0
 var selected_mixer_track := 0 ## ミキサーで選択中のトラック（右側にエフェクトを表示する）
+var selected_automation_id := 0 ## 編集中のオートメーション
+## プレイリストに置くもの（パターンかオートメーションの id）。パターンやオートメーションを選ぶと切り替わる
+var playlist_brush_id := 0
 
 var _saved_version := 0
 var _was_dirty := false
@@ -87,12 +95,15 @@ func _replace(p_project: SongProject, p_path: String) -> void:
 	current_pattern_id = project.patterns[0].id if project.patterns.size() > 0 else 0
 	selected_channel_id = project.channels[0].id if project.channels.size() > 0 else 0
 	selected_mixer_track = 0
+	selected_automation_id = project.automations[0].id if project.automations.size() > 0 else 0
+	playlist_brush_id = current_pattern_id
 	UndoMgr.clear()
 	_saved_version = UndoMgr.get_version()
 	project_replaced.emit()
 	current_pattern_changed.emit()
 	selected_channel_changed.emit()
 	selected_mixer_track_changed.emit()
+	selected_automation_changed.emit()
 	_update_dirty()
 
 
@@ -112,7 +123,12 @@ func current_pattern() -> PatternData:
 
 
 func select_pattern(p_id: int) -> void:
-	if p_id == current_pattern_id or project.find_pattern(p_id) == null:
+	if project.find_pattern(p_id) == null:
+		return
+	if playlist_brush_id != p_id:
+		playlist_brush_id = p_id
+		playlist_brush_changed.emit()
+	if p_id == current_pattern_id:
 		return
 	current_pattern_id = p_id
 	current_pattern_changed.emit()
@@ -529,6 +545,108 @@ func set_track_muted(p_track: int, p_muted: bool) -> void:
 		_apply_track_muted.bind(p_track, p_muted), _apply_track_muted.bind(p_track, not p_muted))
 
 
+## プレイリストのトラックを p_count 本増やす（上限なし。クリップを下の行に置いても自動で増える）
+func add_playlist_tracks(p_count := 1) -> void:
+	var old := project.track_count
+	var new := old + maxi(1, p_count)
+	UndoMgr.perform("トラックの追加", _apply_track_count.bind(new), _apply_track_count.bind(old))
+
+
+func _apply_track_count(p_count: int) -> void:
+	project.track_count = p_count
+	project_changed.emit(KIND_SONG)
+
+
+## プレイリストのトラック名を変える（空にすると "Track n" に戻る）
+func rename_playlist_track(p_track: int, p_name: String) -> void:
+	p_name = p_name.strip_edges()
+	var old: String = project.track_names.get(p_track, "")
+	if p_name == old:
+		return
+	UndoMgr.perform("Track %d の名前の変更" % (p_track + 1),
+		_apply_track_name.bind(p_track, p_name), _apply_track_name.bind(p_track, old))
+
+
+func _apply_track_name(p_track: int, p_name: String) -> void:
+	if p_name == "":
+		project.track_names.erase(p_track)
+	else:
+		project.track_names[p_track] = p_name
+	project_changed.emit(KIND_SONG)
+
+
+## p_track の位置に空のトラックを挿入する（それより下は 1 つずつ下がる）
+func insert_playlist_track(p_track: int) -> void:
+	p_track = clampi(p_track, 0, project.track_count)
+	_remap_tracks("トラックの挿入", func(t: int) -> int: return t + 1 if t >= p_track else t, project.track_count + 1)
+
+
+## トラックを消す。そのトラックのクリップも消え、下のトラックが 1 つずつ上がる
+func delete_playlist_track(p_track: int) -> void:
+	if p_track < 0 or p_track >= project.track_count:
+		return
+	_remap_tracks("Track %d の削除" % (p_track + 1),
+		func(t: int) -> int: return -1 if t == p_track else (t - 1 if t > p_track else t),
+		maxi(1, project.track_count - 1))
+
+
+## トラックを p_from から p_to へ動かす（間のトラックは 1 つずつずれる）
+func move_playlist_track(p_from: int, p_to: int) -> void:
+	p_to = clampi(p_to, 0, project.track_count - 1)
+	if p_from == p_to or p_from < 0 or p_from >= project.track_count:
+		return
+	_remap_tracks("Track %d の移動" % (p_from + 1), func(t: int) -> int:
+		if t == p_from:
+			return p_to
+		if p_from < p_to and t > p_from and t <= p_to:
+			return t - 1
+		if p_to < p_from and t >= p_to and t < p_from:
+			return t + 1
+		return t, project.track_count)
+
+
+## トラック番号を付け替える（p_map: 旧番号 → 新番号。-1 はそのトラックごと消す）。1 回の Undo
+func _remap_tracks(p_name: String, p_map: Callable, p_count: int) -> void:
+	var clips: Array[ClipData] = []
+	var tracks := {}
+	for c in project.clips:
+		var t: int = p_map.call(c.track)
+		if t >= 0:
+			clips.append(c)
+			tracks[c] = t
+	var muted: Array[int] = []
+	for t in project.muted_tracks:
+		var n: int = p_map.call(t)
+		if n >= 0:
+			muted.append(n)
+	var names := {}
+	for t in project.track_names:
+		var n: int = p_map.call(t)
+		if n >= 0:
+			names[n] = project.track_names[t]
+	var after := {"clips": clips, "tracks": tracks, "muted": muted, "names": names, "count": p_count}
+	UndoMgr.perform(p_name, _apply_track_layout.bind(after), _apply_track_layout.bind(_track_layout()))
+
+
+func _track_layout() -> Dictionary:
+	var tracks := {}
+	for c in project.clips:
+		tracks[c] = c.track
+	return {"clips": project.clips.duplicate(), "tracks": tracks, "muted": project.muted_tracks.duplicate(),
+		"names": project.track_names.duplicate(), "count": project.track_count}
+
+
+func _apply_track_layout(p_layout: Dictionary) -> void:
+	project.clips = p_layout.clips.duplicate()
+	for c in p_layout.tracks:
+		c.track = p_layout.tracks[c]
+	project.muted_tracks = p_layout.muted.duplicate()
+	project.track_names = p_layout.names.duplicate()
+	project.track_count = p_layout.count
+	project_changed.emit(KIND_CLIPS)
+	project_changed.emit(KIND_SONG)
+
+
 func _apply_track_muted(p_track: int, p_muted: bool) -> void:
 	if p_muted and not project.muted_tracks.has(p_track):
 		project.muted_tracks.append(p_track)
@@ -799,3 +917,145 @@ func set_export_info(p_info: Dictionary) -> void:
 	var apply := func(p_value: Dictionary) -> void:
 		project.export_info = p_value.duplicate()
 	UndoMgr.perform("書き出し設定", apply.bind(new), apply.bind(old))
+
+
+# ------------------------------------------------------------
+# オートメーション
+# ------------------------------------------------------------
+
+func selected_automation() -> AutomationData:
+	return project.find_automation(selected_automation_id)
+
+
+## 編集するオートメーションを選ぶ。プレイリストに置くものもこれになる
+func select_automation(p_id: int) -> void:
+	if playlist_brush_id != p_id and project.find_automation(p_id):
+		playlist_brush_id = p_id
+		playlist_brush_changed.emit()
+	if p_id == selected_automation_id:
+		return
+	selected_automation_id = p_id
+	selected_automation_changed.emit()
+
+
+## 対象（AutomationTarget）のオートメーションを作り、プレイリストの空いているトラックの p_start_tick に置く。
+## 今の値で平らな線（4 小節）から始める。まとめて Undo 1 回分
+func create_automation(p_target: Dictionary, p_start_tick := 0) -> AutomationData:
+	if not AutomationTarget.exists(project, p_target):
+		return null
+	var a := AutomationData.new()
+	a.id = project.new_id()
+	a.name = AutomationTarget.label(project, p_target)
+	a.target = p_target.duplicate()
+	a.color = AppTheme.CHANNEL_COLORS[(project.automations.size() + 5) % AppTheme.CHANNEL_COLORS.size()]
+	a.length_ticks = project.ticks_per_bar() * AutomationData.DEFAULT_BARS
+	var v := AutomationTarget.current_norm(project, p_target)
+	a.points = PackedVector2Array([Vector2(0, v), Vector2(a.length_ticks, v)])
+	# パターンのクリップが無い最初のトラック（下の方）に置く
+	var used := {}
+	for c in project.clips:
+		used[c.track] = true
+	var track := 0
+	while used.has(track):
+		track += 1
+	var clip := ClipData.create(track, maxi(0, p_start_tick), 0)
+	clip.automation_id = a.id
+	var prev_selected := selected_automation_id
+	var prev_brush := playlist_brush_id
+	var old_track_count := project.track_count
+	UndoMgr.perform("オートメーションの作成 (%s)" % a.name,
+		func() -> void:
+			project.automations.append(a)
+			project.clips.append(clip)
+			project.track_count = maxi(project.track_count, track + 1)
+			project_changed.emit(KIND_AUTOMATION)
+			project_changed.emit(KIND_CLIPS)
+			select_automation(a.id),
+		func() -> void:
+			project.clips.erase(clip)
+			project.automations.erase(a)
+			project.track_count = old_track_count
+			project_changed.emit(KIND_AUTOMATION)
+			project_changed.emit(KIND_CLIPS)
+			select_automation(prev_selected)
+			playlist_brush_id = prev_brush)
+	automation_created.emit(a)
+	return a
+
+
+## 点を差し替える（Undo 1 回分）。ドラッグで preview_automation_points() 済みなら変更前の点を p_old に渡す
+func set_automation_points(p_auto: AutomationData, p_points: PackedVector2Array, p_old = null) -> void:
+	var already := p_old != null
+	var old: PackedVector2Array = (p_old if already else p_auto.points).duplicate()
+	var new := AutomationData.sorted_points(p_points)
+	if old == new:
+		return
+	UndoMgr.perform("オートメーションの編集 (%s)" % p_auto.name,
+		_apply_automation_points.bind(p_auto, new),
+		_apply_automation_points.bind(p_auto, old),
+		UndoRedo.MERGE_DISABLE, not already)
+	if already:
+		_apply_automation_points(p_auto, new) # 並べ替えた結果にそろえる
+
+
+## Undo を登録せずに反映する（点のドラッグ中）
+func preview_automation_points(p_auto: AutomationData, p_points: PackedVector2Array) -> void:
+	_apply_automation_points(p_auto, p_points)
+
+
+func _apply_automation_points(p_auto: AutomationData, p_points: PackedVector2Array) -> void:
+	p_auto.points = p_points.duplicate() # Packed 配列は参照渡しなので、履歴と共有しないよう複製する
+	project_changed.emit(KIND_AUTOMATION)
+
+
+func set_automation_length(p_auto: AutomationData, p_ticks: int) -> void:
+	p_ticks = maxi(project.ticks_per_step(), p_ticks)
+	if p_ticks == p_auto.length_ticks:
+		return
+	var apply := func(p_value: int) -> void:
+		p_auto.length_ticks = p_value
+		project_changed.emit(KIND_AUTOMATION)
+		project_changed.emit(KIND_CLIPS)
+	UndoMgr.perform("オートメーションの長さ (%s)" % p_auto.name, apply.bind(p_ticks), apply.bind(p_auto.length_ticks))
+
+
+func rename_automation(p_auto: AutomationData, p_name: String) -> void:
+	var n := p_name.strip_edges()
+	if n.is_empty() or n == p_auto.name:
+		return
+	var apply := func(p_value: String) -> void:
+		p_auto.name = p_value
+		project_changed.emit(KIND_AUTOMATION)
+	UndoMgr.perform("オートメーション名の変更", apply.bind(n), apply.bind(p_auto.name))
+
+
+## オートメーションと、それを置いたクリップをすべて消す
+func delete_automation(p_auto: AutomationData) -> void:
+	var index := project.automations.find(p_auto)
+	if index < 0:
+		return
+	var removed: Array[ClipData] = []
+	for c in project.clips:
+		if c.automation_id == p_auto.id:
+			removed.append(c)
+	var prev_selected := selected_automation_id
+	UndoMgr.perform("オートメーションの削除 (%s)" % p_auto.name,
+		func() -> void:
+			for c in removed:
+				project.clips.erase(c)
+			project.automations.erase(p_auto)
+			if selected_automation_id == p_auto.id:
+				selected_automation_id = project.automations[0].id if project.automations.size() > 0 else 0
+				selected_automation_changed.emit()
+			if playlist_brush_id == p_auto.id:
+				playlist_brush_id = current_pattern_id
+			project_changed.emit(KIND_AUTOMATION)
+			project_changed.emit(KIND_CLIPS),
+		func() -> void:
+			project.automations.insert(index, p_auto)
+			for c in removed:
+				project.clips.append(c)
+			selected_automation_id = prev_selected
+			selected_automation_changed.emit()
+			project_changed.emit(KIND_AUTOMATION)
+			project_changed.emit(KIND_CLIPS))

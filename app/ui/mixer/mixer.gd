@@ -2,7 +2,7 @@ class_name Mixer
 extends HBoxContainer
 ## ミキサーのパネル。左にトラック（マスター＋インサート 1〜32）を横に並べ、右に選択中トラックのエフェクト。
 
-enum StripMenu { RENAME, ROUTE_SELECTED_CHANNEL, CLEAR_EFFECTS, COLOR_BASE = 100 }
+enum StripMenu { RENAME, ROUTE_SELECTED_CHANNEL, CLEAR_EFFECTS, AUTO_VOLUME, AUTO_PAN, COLOR_BASE = 100 }
 
 var strips: Array = [] # MixerStrip（autoload に依存する UI クラスなので型は付けない）
 var effect_rack: EffectRack
@@ -42,6 +42,9 @@ func _ready() -> void:
 	_menu.add_item("名前の変更...", StripMenu.RENAME)
 	_menu.add_item("選択中のチャンネルをこのトラックへ送る", StripMenu.ROUTE_SELECTED_CHANNEL)
 	_menu.add_item("エフェクトをすべて外す", StripMenu.CLEAR_EFFECTS)
+	_menu.add_separator()
+	_menu.add_item("音量のオートメーションを作る", StripMenu.AUTO_VOLUME)
+	_menu.add_item("パンのオートメーションを作る", StripMenu.AUTO_PAN)
 	var colors := PopupMenu.new()
 	colors.name = "Colors"
 	for i in AppTheme.CHANNEL_COLORS.size():
@@ -97,6 +100,10 @@ func _on_menu(p_id: int) -> void:
 			var ch := ProjectMgr.selected_channel()
 			if ch:
 				ProjectMgr.set_channel_mixer_track(ch, i)
+		StripMenu.AUTO_VOLUME:
+			AutomationUi.create(AutomationTarget.mixer_volume(i))
+		StripMenu.AUTO_PAN:
+			AutomationUi.create(AutomationTarget.mixer_pan(i))
 		StripMenu.CLEAR_EFFECTS:
 			var t := ProjectMgr.project.mixer_track(i)
 			for e in t.effects.duplicate():

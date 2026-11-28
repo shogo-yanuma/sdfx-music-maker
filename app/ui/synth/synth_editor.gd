@@ -160,5 +160,10 @@ func _make_param(p_info: Dictionary) -> Control:
 		var c := _channel()
 		if c:
 			ProjectMgr.set_synth_param(c, pname, v, old))
+	pc.context_requested.connect(func() -> void:
+		var c := _channel()
+		if c:
+			AutomationUi.popup_menu(pc, AutomationTarget.synth(c.id, pname)))
+	pc.tooltip_text = "右クリック: オートメーションを作る"
 	_controls[pname] = pc
 	return pc

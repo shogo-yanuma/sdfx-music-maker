@@ -10,7 +10,7 @@ signal piano_roll_requested(channel: ChannelData)
 signal mixer_requested(track: int)
 signal synth_editor_requested(channel: ChannelData)
 
-enum ChannelMenu { PIANO_ROLL, SYNTH, MIXER, ROUTE_FREE, PREVIEW, RENAME, SETTINGS, REPLACE_SAMPLE, DUPLICATE, MOVE_UP, MOVE_DOWN, DELETE, COLOR_BASE = 100 }
+enum ChannelMenu { PIANO_ROLL, SYNTH, MIXER, AUTO_VOLUME, AUTO_PITCH, ROUTE_FREE, PREVIEW, RENAME, SETTINGS, REPLACE_SAMPLE, DUPLICATE, MOVE_UP, MOVE_DOWN, DELETE, COLOR_BASE = 100 }
 enum PatternMenu { RENAME, DUPLICATE, DELETE }
 
 var _rows: VBoxContainer
@@ -124,6 +124,8 @@ func _build_menus_and_dialogs() -> void:
 	_channel_menu.add_item("シンセを編集", ChannelMenu.SYNTH)
 	_channel_menu.add_item("ミキサーで表示", ChannelMenu.MIXER)
 	_channel_menu.add_item("空いているミキサートラックへ送る (Ctrl+L)", ChannelMenu.ROUTE_FREE)
+	_channel_menu.add_item("音量のオートメーションを作る", ChannelMenu.AUTO_VOLUME)
+	_channel_menu.add_item("ピッチのオートメーションを作る", ChannelMenu.AUTO_PITCH)
 	_channel_menu.add_item("試聴", ChannelMenu.PREVIEW)
 	_channel_menu.add_separator()
 	_channel_menu.add_item("名前の変更...", ChannelMenu.RENAME)
@@ -384,6 +386,10 @@ func _on_channel_menu(p_id: int) -> void:
 			mixer_requested.emit(ch.mixer_track)
 		ChannelMenu.ROUTE_FREE:
 			_route_to_free_track(ch)
+		ChannelMenu.AUTO_VOLUME:
+			AutomationUi.create(AutomationTarget.channel_volume(ch.id))
+		ChannelMenu.AUTO_PITCH:
+			AutomationUi.create(AutomationTarget.channel_pitch(ch.id))
 		ChannelMenu.PREVIEW:
 			AudioEngine.preview_channel(ch)
 		ChannelMenu.RENAME:

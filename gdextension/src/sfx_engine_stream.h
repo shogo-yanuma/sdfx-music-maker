@@ -52,6 +52,8 @@ public:
 	int get_ppq() const;
 	void set_sequence(const Array &p_events);
 	void set_loop(int64_t p_start_tick, int64_t p_end_tick, bool p_enabled);
+	// lanes: Array[Dictionary] { target, track, channel, effect_id, param, map, min, max, points: PackedFloat64Array(tick, 値, tick, 値...) }
+	void set_automation(const Array &p_lanes);
 
 	// トランスポート
 	void transport_play();

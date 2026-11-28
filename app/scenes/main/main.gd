@@ -15,13 +15,14 @@ enum MenuId {
 	NEW, OPEN, SAVE, SAVE_AS, EXPORT_SDFX, EXPORT_AUDIO, QUIT,
 	CLEAR_RECENT,
 	UNDO, REDO,
-	VIEW_PLAYLIST, VIEW_CHANNEL_RACK, VIEW_PIANO_ROLL, VIEW_MIXER, VIEW_SYNTH, VIEW_BROWSER,
+	VIEW_PLAYLIST, VIEW_CHANNEL_RACK, VIEW_PIANO_ROLL, VIEW_MIXER, VIEW_SYNTH, VIEW_AUTOMATION, VIEW_BROWSER,
 }
 
 const TAB_CHANNEL_RACK := 0
 const TAB_PIANO_ROLL := 1
 const TAB_MIXER := 2
 const TAB_SYNTH := 3
+const TAB_AUTOMATION := 4
 
 var _file_menu: PopupMenu
 var _recent_menu: PopupMenu
@@ -51,7 +52,7 @@ func _ready() -> void:
 	UndoMgr.history_changed.connect(_update_edit_menu)
 	_update_title()
 	_update_edit_menu()
-	set_status("Space: 再生/停止   F5: プレイリスト   F6: チャンネルラック   F7: ピアノロール   F9: ミキサー   F10: シンセ")
+	set_status("Space: 再生/停止   F5: プレイリスト   F6: チャンネルラック   F7: ピアノロール   F9: ミキサー   F10: シンセ   F11: オートメーション")
 
 
 # ------------------------------------------------------------
@@ -110,6 +111,12 @@ func _build_layout() -> void:
 		ProjectMgr.select_channel(ch.id)
 		_show_tab(TAB_SYNTH))
 	_add_tab(SynthEditor.new(), "シンセ")
+	_add_tab(AutomationEditor.new(), "オートメーション")
+	ProjectMgr.automation_created.connect(func(_a: AutomationData) -> void:
+		_playlist.visible = true
+		_show_tab(TAB_AUTOMATION))
+	var pl_view = _playlist.find_children("*", "PlaylistView", true, false)[0]
+	pl_view.automation_editor_requested.connect(func() -> void: _show_tab(TAB_AUTOMATION))
 
 	var status_bar := PanelContainer.new()
 	status_bar.add_theme_stylebox_override("panel", AppTheme.flat(AppTheme.PANEL_DARK, 0, Vector4(10, 3, 10, 3)))
@@ -156,6 +163,7 @@ func _build_menu_bar() -> Control:
 	_add_item(_view_menu, "ブラウザ", MenuId.VIEW_BROWSER, KEY_F8)
 	_add_item(_view_menu, "ミキサー", MenuId.VIEW_MIXER, KEY_F9)
 	_add_item(_view_menu, "シンセ", MenuId.VIEW_SYNTH, KEY_F10)
+	_add_item(_view_menu, "オートメーション", MenuId.VIEW_AUTOMATION, KEY_F11)
 	return wrap
 
 
@@ -257,6 +265,8 @@ func _on_menu(p_id: int) -> void:
 			_show_tab(TAB_MIXER)
 		MenuId.VIEW_SYNTH:
 			_show_tab(TAB_SYNTH)
+		MenuId.VIEW_AUTOMATION:
+			_show_tab(TAB_AUTOMATION)
 
 
 const RECENT_ID_BASE := 1000

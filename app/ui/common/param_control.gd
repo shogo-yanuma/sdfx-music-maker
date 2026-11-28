@@ -7,6 +7,8 @@ extends VBoxContainer
 
 signal previewed(value: float)
 signal committed(value: float, old_value: float)
+## 右クリック（「オートメーションを作る」のメニューを出す）
+signal context_requested
 
 var info: Dictionary
 var _knob: Knob
@@ -38,6 +40,7 @@ func _init(p_info: Dictionary, p_value: float) -> void:
 			_update_label()
 			previewed.emit(_current)
 			committed.emit(_current, old))
+		_option.gui_input.connect(_on_widget_input)
 		add_child(_option)
 	else:
 		_knob = Knob.new(p_info.label, 0.0, 1.0, EffectCatalog.value_to_norm(p_info, p_info.default))
@@ -51,6 +54,7 @@ func _init(p_info: Dictionary, p_value: float) -> void:
 			previewed.emit(_current))
 		_knob.edit_committed.connect(func(old_n: float, new_n: float) -> void:
 			committed.emit(EffectCatalog.norm_to_value(info, new_n), EffectCatalog.norm_to_value(info, old_n)))
+		_knob.gui_input.connect(_on_widget_input)
 		add_child(_knob)
 
 	_value_label = Label.new()
@@ -83,6 +87,13 @@ func get_option() -> OptionButton:
 
 func value_text() -> String:
 	return _value_label.text
+
+
+func _on_widget_input(e: InputEvent) -> void:
+	var mb := e as InputEventMouseButton
+	if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
+		context_requested.emit()
+		accept_event()
 
 
 func _update_label() -> void:

@@ -36,12 +36,14 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_project` | モデルの往復・相対パス・シーケンス展開・Undo/Redo・保存と読み込み |
 | `test_edit_ops` | チャンネル・パターン・ベロシティ・ソロの編集操作と Undo |
 | `test_piano_roll` | ピアノロールの配置・移動・長さ・削除・複製・範囲選択・移調・ベロシティ・ズーム |
-| `test_playlist` | プレイリストの配置・移動・長さ・複製・削除・範囲選択・開始位置・ループ範囲・トラックのミュート・SONG 再生 |
+| `test_playlist` | プレイリストの配置・移動・長さ・複製・削除・範囲選択・開始位置・ループ範囲・トラックのミュート・名前・並べ替え・追加／挿入／削除・SONG 再生 |
 | `test_mixer_engine` | エンジン単体のミキサー（振り分け・音量・パン・メーター）と各エフェクト・サイドチェイン |
 | `test_mixer` | ミキサー画面の操作・Undo・再生中のメーター・保存と読み込み |
 | `test_synth_engine` | エンジン単体のシンセ（音程・リリース・フィルター・ユニゾン・LFO 同期・モノとグライド） |
 | `test_synth` | シンセのチャンネルの追加・つまみと Undo・プリセット・再生・保存 |
 | `test_export` | 曲の描画・OGG/WAV・KSH の書式・曲フォルダ・既存の譜面を残すこと・書き出し画面（書き出し先は tests/out） |
+| `test_automation_engine` | エンジン単体のオートメーション（音量・パン・エフェクト・シンセ・チャンネルの音量とピッチ） |
+| `test_automation` | オートメーションの作成・曲線の編集と Undo・プレイリスト・再生・保存・書き出し |
 | `test_ui_main` | メイン画面を組み立て、ステップのドラッグ・ノブ・ドロップ・ソロ・ベロシティ → Undo |
 
 - テストは最後に `RESULT: PASS` / `FAIL` を出す。出力物は `tests/out/`（git 管理外）。
@@ -95,6 +97,9 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 - `AudioStream` には既に `get_bpm()` があるため、テンポは `set_tempo/get_tempo` という名前にしている。
 
 ## Godot 4.7 / GDScript の引っかかりどころ
+
+- **Packed 配列（PackedVector2Array など）も GDScript では参照渡し**。`var pts := a.points` を書き換えると元も変わる。
+  Undo に渡す・取っておく値は `duplicate()` する（オートメーションの点で実際に履歴が壊れた）。
 
 - `-s` で動かす SceneTree スクリプトでは、`_initialize()` の時点で root がツリーに入っていない。
   `AudioStreamPlayer.play()` などは `call_deferred` する。

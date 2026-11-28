@@ -162,5 +162,7 @@ func _make_param(p_effect: EffectData, p_info: Dictionary, r_widgets: Dictionary
 	var pc := ParamControl.new(p_info, float(p_effect.params.get(pname, p_info.default)))
 	pc.previewed.connect(func(v: float) -> void: ProjectMgr.preview_effect_param(p_effect, pname, v))
 	pc.committed.connect(func(v: float, old: float) -> void: ProjectMgr.set_effect_param(p_effect, pname, v, old))
+	pc.context_requested.connect(func() -> void: AutomationUi.popup_menu(pc, AutomationTarget.effect(p_effect.id, pname)))
+	pc.tooltip_text = "右クリック: オートメーションを作る"
 	r_widgets[pname] = pc
 	return pc

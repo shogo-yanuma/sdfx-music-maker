@@ -93,6 +93,7 @@ public:
 	void note_off() { released = true; }
 	bool is_released() const { return released; }
 	bool is_finished() const { return finished; }
+	void set_bend(double p_semitones) { bend = p_semitones; } // オートメーションのピッチ
 
 	// p_out_l/r に加算する。p_gain_l/r はベロシティとパン
 	void render(const SynthPatch &p_patch, float *p_out_l, float *p_out_r, int p_from, int p_to,
@@ -116,6 +117,7 @@ private:
 	bool released = false;
 	bool finished = true;
 	int64_t frames_played = 0;
+	double bend = 0.0;
 };
 
 } // namespace sfx
