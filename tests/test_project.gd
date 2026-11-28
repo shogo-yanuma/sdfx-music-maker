@@ -11,12 +11,14 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	TestUtil.isolate_settings()
 	_test_roundtrip()
 	_test_portable_paths()
 	_test_compiler()
 	_test_undo_and_dirty()
 	_test_save_and_open()
 	_test_bad_files()
+	_test_recent()
 	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
 	quit(1 if _failed > 0 else 0)
 
@@ -164,3 +166,32 @@ func _test_bad_files() -> void:
 	f.close()
 	err = []
 	_check(SongProject.load_from_file(other, err) == null and err.size() == 1, "別形式はエラー: %s" % str(err))
+
+
+func _test_recent() -> void:
+	print("[recent] 最近使ったプロジェクト")
+	TestUtil.isolate_settings()
+	var pm = root.get_node("ProjectMgr")
+	var dir := ProjectSettings.globalize_path("res://tests/out/recent")
+	DirAccess.make_dir_recursive_absolute(dir)
+	_check(AppSettings.recent_projects().is_empty(), "最初は空")
+	var paths := []
+	for i in 7:
+		var p := dir.path_join("song_%d.sfxproj" % i)
+		pm.new_project()
+		pm.save_project(p)
+		paths.append(p)
+	var list := AppSettings.recent_projects()
+	_check(list.size() == 5, "最大 5 件 (%d)" % list.size())
+	_check(list[0] == paths[6] and list[4] == paths[2], "新しい順")
+	pm.open_project(paths[3])
+	list = AppSettings.recent_projects()
+	_check(list[0] == paths[3] and list.size() == 5 and Array(list).count(paths[3]) == 1, "開き直すと先頭に移り、重複しない")
+	AppSettings.add_recent_project(paths[3].to_upper())
+	_check(AppSettings.recent_projects().size() == 5, "大文字小文字が違うだけのパスは同じファイル扱い")
+	AppSettings.remove_recent_project(paths[6])
+	_check(not Array(AppSettings.recent_projects()).has(paths[6]), "一覧から外せる")
+	AppSettings.use_storage(TestUtil.SETTINGS_PATH) # 読み直し
+	_check(AppSettings.recent_projects().size() == 4, "ファイルに保存されていて、読み直しても残る")
+	AppSettings.clear_recent_projects()
+	_check(AppSettings.recent_projects().is_empty(), "履歴を消去")

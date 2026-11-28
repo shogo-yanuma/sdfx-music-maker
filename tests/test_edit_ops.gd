@@ -20,6 +20,7 @@ func _check(cond: bool, msg: String) -> void:
 
 
 func _run() -> void:
+	TestUtil.isolate_settings()
 	pm = root.get_node("ProjectMgr")
 	um = root.get_node("UndoMgr")
 	_test_add_remove_channel()

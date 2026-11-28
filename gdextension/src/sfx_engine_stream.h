@@ -30,7 +30,7 @@ public:
 	bool _is_monophonic() const override { return true; }
 
 	// サンプル
-	bool load_sample(int p_id, const String &p_path, int p_root_key, bool p_one_shot);
+	bool load_sample(int p_id, const String &p_path, int p_root_key, bool p_one_shot, double p_release_sec);
 	void unload_sample(int p_id);
 
 	// テンポ・シーケンス

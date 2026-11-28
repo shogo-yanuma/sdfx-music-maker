@@ -11,3 +11,6 @@ bin/*.exp
 
 # テスト出力
 tests/out/
+
+# Python
+__pycache__/

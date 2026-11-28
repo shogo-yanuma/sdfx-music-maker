@@ -8,6 +8,7 @@ var _sample: LineEdit
 var _root_key: SpinBox
 var _root_name: Label
 var _one_shot: CheckBox
+var _release: SpinBox
 var _file_dialog: FileDialog
 
 
@@ -57,12 +58,24 @@ func _init() -> void:
 	_one_shot.text = "ノートの長さに関係なく最後まで鳴らす（ドラム向け）"
 	grid.add_child(_one_shot)
 
+	grid.add_child(_label("リリース"))
+	var rel_row := HBoxContainer.new()
+	_release = SpinBox.new()
+	_release.min_value = 5
+	_release.max_value = 5000
+	_release.step = 5
+	_release.suffix = "ms"
+	rel_row.add_child(_release)
+	rel_row.add_child(_label("  ノートが終わってから音が消えるまで（ワンショットでないとき）"))
+	grid.add_child(rel_row)
+	_one_shot.toggled.connect(func(on: bool) -> void: _release.editable = not on)
+
 	_file_dialog = FileDialog.new()
 	_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	_file_dialog.use_native_dialog = true
 	_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	_file_dialog.filters = PackedStringArray(["*.wav ; WAV"])
-	_file_dialog.file_selected.connect(func(p: String) -> void: _sample.text = p)
+	_file_dialog.file_selected.connect(_on_sample_selected)
 	add_child(_file_dialog)
 
 
@@ -73,6 +86,8 @@ func open(p_channel: ChannelData) -> void:
 	_root_key.value = p_channel.root_key
 	_root_name.text = NoteUtil.key_name(p_channel.root_key)
 	_one_shot.button_pressed = p_channel.one_shot
+	_release.value = p_channel.release * 1000.0
+	_release.editable = not p_channel.one_shot
 	popup_centered()
 
 
@@ -85,7 +100,17 @@ func _apply() -> void:
 		"sample_path": _sample.text,
 		"root_key": int(_root_key.value),
 		"one_shot": _one_shot.button_pressed,
+		"release": _release.value / 1000.0,
 	}, "チャンネル設定")
+
+
+## サンプルを選び直したら、samples.cfg の設定を初期値として入れる
+func _on_sample_selected(p_path: String) -> void:
+	_sample.text = p_path
+	var info := SampleInfo.lookup(p_path)
+	_root_key.value = info.root_key
+	_one_shot.button_pressed = info.one_shot
+	_release.value = info.release * 1000.0
 
 
 func _label(p_text: String) -> Label:

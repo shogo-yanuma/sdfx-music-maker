@@ -13,6 +13,7 @@ const FILE_FILTER := "*.sfxproj ; SDFX Music Maker プロジェクト"
 
 enum MenuId {
 	NEW, OPEN, SAVE, SAVE_AS, QUIT,
+	CLEAR_RECENT,
 	UNDO, REDO,
 	VIEW_PLAYLIST, VIEW_CHANNEL_RACK, VIEW_PIANO_ROLL, VIEW_MIXER, VIEW_BROWSER,
 }
@@ -22,6 +23,7 @@ const TAB_PIANO_ROLL := 1
 const TAB_MIXER := 2
 
 var _file_menu: PopupMenu
+var _recent_menu: PopupMenu
 var _edit_menu: PopupMenu
 var _view_menu: PopupMenu
 var _browser: Control
@@ -92,8 +94,12 @@ func _build_layout() -> void:
 	vsplit.split_offset = -40 # 下（チャンネルラック）を少し広めに
 	_bottom_tabs.focus_mode = Control.FOCUS_NONE
 	vsplit.add_child(_bottom_tabs)
-	_add_tab(ChannelRack.new(), "チャンネルラック")
-	_add_tab(_placeholder("ピアノロール", "メロディやコードを打ち込む画面です（フェーズ3で実装）。"), "ピアノロール")
+	var rack := ChannelRack.new()
+	rack.piano_roll_requested.connect(func(ch: ChannelData) -> void:
+		ProjectMgr.select_channel(ch.id)
+		_show_tab(TAB_PIANO_ROLL))
+	_add_tab(rack, "チャンネルラック")
+	_add_tab(PianoRoll.new(), "ピアノロール")
 	_add_tab(_placeholder("ミキサー", "音量・パン・エフェクトを調整する画面です（フェーズ5で実装）。"), "ミキサー")
 
 	var status_bar := PanelContainer.new()
@@ -115,6 +121,12 @@ func _build_menu_bar() -> Control:
 	_file_menu = _add_menu(bar, "ファイル")
 	_add_item(_file_menu, "新規", MenuId.NEW, KEY_N, true)
 	_add_item(_file_menu, "開く...", MenuId.OPEN, KEY_O, true)
+	_recent_menu = PopupMenu.new()
+	_recent_menu.name = "RecentMenu"
+	_recent_menu.id_pressed.connect(_on_recent_menu)
+	_file_menu.add_child(_recent_menu)
+	_file_menu.add_submenu_node_item("最近使ったプロジェクト", _recent_menu)
+	_file_menu.about_to_popup.connect(_rebuild_recent_menu)
 	_file_menu.add_separator()
 	_add_item(_file_menu, "保存", MenuId.SAVE, KEY_S, true)
 	_add_item(_file_menu, "名前を付けて保存...", MenuId.SAVE_AS, KEY_S, true, true)
@@ -238,6 +250,52 @@ func _on_menu(p_id: int) -> void:
 			_show_tab(TAB_PIANO_ROLL)
 		MenuId.VIEW_MIXER:
 			_show_tab(TAB_MIXER)
+
+
+const RECENT_ID_BASE := 1000
+
+
+## ファイルメニューを開くたびに作り直す（他の操作で一覧が変わっていても最新になる）
+func _rebuild_recent_menu() -> void:
+	_recent_menu.clear()
+	var list := AppSettings.recent_projects()
+	for i in list.size():
+		# 同じファイル名が並んでも区別できるよう、フォルダ名も添える
+		var path := list[i]
+		_recent_menu.add_item("%d  %s   (%s)" % [i + 1, path.get_file(), path.get_base_dir().get_file()], RECENT_ID_BASE + i)
+		_recent_menu.set_item_tooltip(i, path)
+	if list.is_empty():
+		_recent_menu.add_item("（まだありません）", -1)
+		_recent_menu.set_item_disabled(0, true)
+	else:
+		_recent_menu.add_separator()
+		_recent_menu.add_item("履歴を消去", MenuId.CLEAR_RECENT)
+
+
+func _on_recent_menu(p_id: int) -> void:
+	if p_id == MenuId.CLEAR_RECENT:
+		AppSettings.clear_recent_projects()
+		set_status("最近使ったプロジェクトの履歴を消去しました")
+		return
+	var list := AppSettings.recent_projects()
+	var index := p_id - RECENT_ID_BASE
+	if index >= 0 and index < list.size():
+		open_recent(list[index])
+
+
+## 最近使ったプロジェクトを開く。ファイルが無くなっていたら一覧から外す
+func open_recent(p_path: String) -> void:
+	if not FileAccess.file_exists(p_path):
+		AppSettings.remove_recent_project(p_path)
+		_show_error("ファイルが見つかりません。一覧から外しました。
+%s" % p_path)
+		return
+	_confirm_discard(func() -> void:
+		var err := ProjectMgr.open_project(p_path)
+		if err.is_empty():
+			set_status("開きました: " + p_path)
+		else:
+			_show_error(err))
 
 
 func _show_tab(p_index: int) -> void:

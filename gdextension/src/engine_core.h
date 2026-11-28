@@ -20,6 +20,7 @@ struct SampleData {
 	double rate = 44100.0;
 	int root_key = 60; // この鍵盤で原音の高さになる
 	bool one_shot = true; // true: ノート長に関係なく最後まで鳴らす（ドラム向け）
+	double release_sec = 0.005; // one_shot=false のとき、ノートが終わってから消えるまでの時間
 
 	int64_t frames() const { return (int64_t)left.size(); }
 };
@@ -61,7 +62,7 @@ struct Command {
 class EngineCore {
 public:
 	static constexpr int MAX_VOICES = 128;
-	static constexpr double RELEASE_SEC = 0.005; // ゲート終了時のフェードアウト（クリック防止）
+	static constexpr double RELEASE_SEC = 0.005; // 停止時・最短のフェードアウト（クリック防止）
 
 	EngineCore();
 
@@ -101,6 +102,7 @@ private:
 		int64_t gate_remaining = -1; // 残りゲート長（出力フレーム）。-1 は無制限
 		float release_gain = 1.0f;
 		float release_step = 0.0f; // > 0 ならリリース中
+		float release_rate = 0.0f; // ゲート終了時に使う release_step
 		uint64_t serial = 0; // ボイススチール用の発音順
 		int32_t channel = 0;
 	};

@@ -6,7 +6,9 @@ extends VBoxContainer
 ##   下部 : チャンネル追加ボタン
 ## ブラウザからのドロップ: チャンネル名の上ならサンプル差し替え、それ以外なら新しいチャンネル。
 
-enum ChannelMenu { PREVIEW, RENAME, SETTINGS, REPLACE_SAMPLE, DUPLICATE, MOVE_UP, MOVE_DOWN, DELETE, COLOR_BASE = 100 }
+signal piano_roll_requested(channel: ChannelData)
+
+enum ChannelMenu { PIANO_ROLL, PREVIEW, RENAME, SETTINGS, REPLACE_SAMPLE, DUPLICATE, MOVE_UP, MOVE_DOWN, DELETE, COLOR_BASE = 100 }
 enum PatternMenu { RENAME, DUPLICATE, DELETE }
 
 var _rows: VBoxContainer
@@ -104,6 +106,7 @@ func _build_header() -> Control:
 
 func _build_menus_and_dialogs() -> void:
 	_channel_menu = PopupMenu.new()
+	_channel_menu.add_item("ピアノロールで開く", ChannelMenu.PIANO_ROLL)
 	_channel_menu.add_item("試聴", ChannelMenu.PREVIEW)
 	_channel_menu.add_separator()
 	_channel_menu.add_item("名前の変更...", ChannelMenu.RENAME)
@@ -321,7 +324,8 @@ func add_channel_from_file(p_path: String) -> void:
 func replace_sample(p_ch: ChannelData, p_path: String) -> void:
 	if not SampleBrowser.is_sample_file(p_path):
 		return
-	var values := {"sample_path": p_path}
+	var values := SampleInfo.lookup(p_path)
+	values["sample_path"] = p_path
 	if p_ch.name == p_ch.sample_path.get_file().get_basename():
 		values["name"] = p_path.get_file().get_basename()
 	ProjectMgr.update_channel(p_ch, values, "サンプルの差し替え")
@@ -344,6 +348,8 @@ func _on_channel_menu(p_id: int) -> void:
 		ProjectMgr.update_channel(ch, {"color": AppTheme.CHANNEL_COLORS[p_id - ChannelMenu.COLOR_BASE]}, "色の変更")
 		return
 	match p_id:
+		ChannelMenu.PIANO_ROLL:
+			piano_roll_requested.emit(ch)
 		ChannelMenu.PREVIEW:
 			AudioEngine.preview_channel(ch)
 		ChannelMenu.RENAME:

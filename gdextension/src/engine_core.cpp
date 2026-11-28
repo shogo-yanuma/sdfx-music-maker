@@ -139,6 +139,7 @@ void EngineCore::trigger(const NoteEvent &p_note, int p_offset, double p_ticks_p
 	}
 	v.release_gain = 1.0f;
 	v.release_step = 0.0f;
+	v.release_rate = (float)(1.0 / (std::max(RELEASE_SEC, smp->release_sec) * mix_rate.load()));
 	v.serial = ++voice_serial;
 	v.channel = p_note.channel;
 }
@@ -163,7 +164,6 @@ void EngineCore::trigger_events(const Sequence &p_seq, int64_t p_seg_begin, int6
 }
 
 void EngineCore::render_voices(float *p_out, int p_frames) {
-	const float release_step = (float)(1.0 / (RELEASE_SEC * mix_rate.load()));
 	int active = 0;
 	for (Voice &v : voices) {
 		if (!v.active) {
@@ -175,7 +175,7 @@ void EngineCore::render_voices(float *p_out, int p_frames) {
 		const float *R = s.right.data();
 		for (int f = v.start_offset; f < p_frames; ++f) {
 			if (v.gate_remaining == 0 && v.release_step <= 0.0f) {
-				v.release_step = release_step;
+				v.release_step = v.release_rate;
 			}
 			if (v.gate_remaining > 0) {
 				--v.gate_remaining;

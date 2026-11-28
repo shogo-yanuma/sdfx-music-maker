@@ -33,12 +33,15 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_engine_realtime` | AudioServer → AudioEffectRecord 経由の録音 |
 | `test_project` | モデルの往復・相対パス・シーケンス展開・Undo/Redo・保存と読み込み |
 | `test_edit_ops` | チャンネル・パターン・ベロシティ・ソロの編集操作と Undo |
+| `test_piano_roll` | ピアノロールの配置・移動・長さ・削除・複製・範囲選択・移調・ベロシティ・ズーム |
 | `test_ui_main` | メイン画面を組み立て、ステップのドラッグ・ノブ・ドロップ・ソロ・ベロシティ → Undo |
 
 - テストは最後に `RESULT: PASS` / `FAIL` を出す。出力物は `tests/out/`（git 管理外）。
   補助スクリプトは `tests/helpers/` に置く（`test_` 始まりにすると run_tests.sh が拾ってしまう）。
 - `-s` のテストスクリプトは autoload より先にコンパイルされる。**autoload を参照する UI クラス
   （StepRow など）を型注釈に書くとコンパイルエラーで止まり、終了もしない**。型を付けずに扱う。
+- autoload を使うテストは `_run` の先頭で `TestUtil.isolate_settings()` を呼ぶ。呼ばないと、保存・読み込みのテストが
+  本物の user://settings.cfg（最近使ったプロジェクトなど）を書き換えてしまう。
 - 終了時の `1 ObjectDB instance was leaked` はヘッドレス終了時の定型警告で無視してよい。
 - Godot エディタでこのプロジェクトを開いていると、`--import` 時に DLL のコピー（`~sfx_engine...dll`）で
   エラーが出ることがある。エディタ側が掴んでいるだけで、テストの結果には影響しない。
@@ -57,6 +60,9 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 - `UndoRedo.MERGE_ENDS` は「同じ名前の直前の操作」とまとめる。対象が違う操作がまとまらないよう、
   名前に対象（チャンネル名など）を含める。
 - 色は `AppTheme` の定数を使う。
+- 同梱サンプルを足すときは `tools/import_samples.py`（16bit 化・無音カット・正規化）を通し、
+  音程楽器は `--detect-pitch` で原音を実測して samples.cfg に書く。**VCSL はファイル名の音名と
+  実際の高さが 1〜2 オクターブずれているものが多い**（実測で確認済み）。
 
 ## 音声エンジンの約束ごと
 

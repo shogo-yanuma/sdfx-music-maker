@@ -17,7 +17,7 @@ SfxEngineStream::SfxEngineStream() {
 }
 
 void SfxEngineStream::_bind_methods() {
-	ClassDB::bind_method(D_METHOD("load_sample", "id", "path", "root_key", "one_shot"), &SfxEngineStream::load_sample, DEFVAL(60), DEFVAL(true));
+	ClassDB::bind_method(D_METHOD("load_sample", "id", "path", "root_key", "one_shot", "release_sec"), &SfxEngineStream::load_sample, DEFVAL(60), DEFVAL(true), DEFVAL(0.005));
 	ClassDB::bind_method(D_METHOD("unload_sample", "id"), &SfxEngineStream::unload_sample);
 
 	ClassDB::bind_method(D_METHOD("set_tempo", "bpm"), &SfxEngineStream::set_tempo);
@@ -55,7 +55,7 @@ String SfxEngineStream::_get_stream_name() const {
 	return "SfxEngineStream";
 }
 
-bool SfxEngineStream::load_sample(int p_id, const String &p_path, int p_root_key, bool p_one_shot) {
+bool SfxEngineStream::load_sample(int p_id, const String &p_path, int p_root_key, bool p_one_shot, double p_release_sec) {
 	PackedByteArray bytes = FileAccess::get_file_as_bytes(p_path);
 	if (bytes.is_empty()) {
 		UtilityFunctions::push_error("SfxEngineStream: cannot read ", p_path);
@@ -69,6 +69,7 @@ bool SfxEngineStream::load_sample(int p_id, const String &p_path, int p_root_key
 	}
 	smp->root_key = p_root_key;
 	smp->one_shot = p_one_shot;
+	smp->release_sec = p_release_sec;
 	core->set_sample(p_id, smp);
 	return true;
 }

@@ -1,0 +1,272 @@
+extends SceneTree
+## ピアノロールのマウス・キー操作 → モデル → Undo を確かめる。
+## 実行: Godot --headless --path . -s res://tests/test_piano_roll.gd
+## （autoload を参照する UI クラスは型注釈に書かない。CLAUDE.md 参照）
+
+var _failed := 0
+var pm
+var um
+var view
+var main: Control
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _check(cond: bool, msg: String) -> void:
+	if cond:
+		print("  ok   ", msg)
+	else:
+		_failed += 1
+		print("  FAIL ", msg)
+
+
+func _run() -> void:
+	TestUtil.isolate_settings()
+	main = load("res://app/scenes/main/main.tscn").instantiate()
+	root.add_child(main)
+	pm = root.get_node("ProjectMgr")
+	um = root.get_node("UndoMgr")
+	await process_frame
+	main._show_tab(1)
+	await process_frame
+	view = main.find_children("*", "PianoRollView", true, false)[0]
+	view.size = Vector2(1200, 500)
+	await process_frame
+
+	var piano: ChannelData = pm.project.channels[5]
+	pm.select_channel(piano.id)
+	await process_frame
+	view.snap_ticks = 24
+	view.last_length = 48
+	view.set_scroll(0, (127 - 72) * view.row_h - 100)
+
+	_test_place_and_move(piano)
+	_test_resize()
+	_test_erase()
+	_test_duplicate()
+	_test_box_select_delete()
+	_test_transpose()
+	_test_velocity_lane()
+	_test_chord_audition()
+	_test_zoom()
+	_test_channel_switch()
+
+	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
+	quit(1 if _failed > 0 else 0)
+
+
+func _pos(tick: float, key: int) -> Vector2:
+	return Vector2(view.tick_to_x(tick) + 2, view.key_to_y(key) + view.row_h * 0.5)
+
+
+func _btn(button: MouseButton, pressed: bool, pos: Vector2, shift := false, ctrl := false) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = button
+	ev.pressed = pressed
+	ev.position = pos
+	ev.shift_pressed = shift
+	ev.ctrl_pressed = ctrl
+	view._gui_input(ev)
+
+
+func _move(pos: Vector2) -> void:
+	var ev := InputEventMouseMotion.new()
+	ev.position = pos
+	view._gui_input(ev)
+
+
+func _key(code: Key, shift := false, ctrl := false) -> void:
+	var ev := InputEventKey.new()
+	ev.keycode = code
+	ev.pressed = true
+	ev.shift_pressed = shift
+	ev.ctrl_pressed = ctrl
+	view._gui_input(ev)
+
+
+func _notes() -> Array:
+	return view.notes()
+
+
+func _test_place_and_move(piano: ChannelData) -> void:
+	print("[place/move] 置いてそのままドラッグ → 1 回の Undo")
+	var before := _notes().size()
+	_btn(MOUSE_BUTTON_LEFT, true, _pos(30, 72)) # tick 30 → スナップで 24
+	_check(_notes().size() == before + 1, "クリックでノートが置かれる")
+	var n: NoteData = view.selection[0]
+	_check(n.tick == 24 and n.key == 72 and n.length == 48 and n.channel_id == piano.id, "位置 24・C5・長さ 48 (tick=%d key=%d len=%d)" % [n.tick, n.key, n.length])
+	_move(_pos(30 + 96, 74))
+	_btn(MOUSE_BUTTON_LEFT, false, _pos(30 + 96, 74))
+	_check(n.tick == 120 and n.key == 74, "ドラッグで移動 (tick=%d key=%d)" % [n.tick, n.key])
+	um.undo()
+	_check(_notes().size() == before, "Undo 1 回で置く前に戻る")
+	um.redo()
+	_check(_notes().size() == before + 1 and _notes().any(func(x: NoteData) -> bool: return x.tick == 120 and x.key == 74), "Redo で移動後の位置に戻る")
+
+	print("[move] 既存ノートの移動")
+	n = _notes().filter(func(x: NoteData) -> bool: return x.tick == 120 and x.key == 74)[0]
+	_btn(MOUSE_BUTTON_LEFT, true, _pos(122, 74))
+	_move(_pos(122 + 48, 71))
+	_btn(MOUSE_BUTTON_LEFT, false, _pos(122 + 48, 71))
+	_check(n.tick == 168 and n.key == 71, "移動 (tick=%d key=%d)" % [n.tick, n.key])
+	um.undo()
+	_check(n.tick == 120 and n.key == 74, "移動の Undo")
+	_btn(MOUSE_BUTTON_LEFT, true, _pos(122, 74))
+	_move(_pos(-500, 74))
+	_btn(MOUSE_BUTTON_LEFT, false, _pos(-500, 74))
+	_check(n.tick == 0, "先頭より左へは行かない (tick=%d)" % n.tick)
+	um.undo()
+
+
+func _find(tick: int, key: int) -> NoteData:
+	for x in _notes():
+		if x.tick == tick and x.key == key:
+			return x
+	return null
+
+
+func _test_resize() -> void:
+	print("[resize] 右端のドラッグで長さ変更")
+	var n := _find(120, 74)
+	var right: float = view.tick_to_x(n.end_tick()) - 2
+	var y: float = view.key_to_y(74) + 5
+	_btn(MOUSE_BUTTON_LEFT, true, Vector2(right, y))
+	_move(Vector2(right + 24 * 3 * view.zoom_x, y))
+	_btn(MOUSE_BUTTON_LEFT, false, Vector2(right + 24 * 3 * view.zoom_x, y))
+	_check(n.length == 48 + 72 and n.tick == 120, "長さ 120 (len=%d)" % n.length)
+	_check(view.last_length == 120, "次に置くノートの長さも 120 になる")
+	_btn(MOUSE_BUTTON_LEFT, true, Vector2(view.tick_to_x(n.end_tick()) - 2, y))
+	_move(Vector2(view.tick_to_x(n.tick) - 50, y))
+	_btn(MOUSE_BUTTON_LEFT, false, Vector2(view.tick_to_x(n.tick) - 50, y))
+	_check(n.length == 24, "最短はスナップ幅 (len=%d)" % n.length)
+	um.undo()
+	um.undo()
+	_check(n.length == 48, "Undo で元の長さ")
+	view.last_length = 48
+
+
+func _test_erase() -> void:
+	print("[erase] 右ドラッグで削除")
+	var a := NoteData.create(view.channel().id, 0, 24, 60)
+	var b := NoteData.create(view.channel().id, 48, 24, 60)
+	var add: Array[NoteData] = [a, b]
+	pm.edit_notes("t", view.pattern(), add, [] as Array[NoteData])
+	var before := _notes().size()
+	_btn(MOUSE_BUTTON_RIGHT, true, _pos(2, 60))
+	_move(_pos(50, 60))
+	_btn(MOUSE_BUTTON_RIGHT, false, _pos(50, 60))
+	_check(_notes().size() == before - 2, "2 つ削除")
+	um.undo()
+	_check(_notes().size() == before, "Undo 1 回で両方戻る")
+
+
+func _test_duplicate() -> void:
+	print("[duplicate] Shift+ドラッグで複製")
+	var n := _find(120, 74)
+	var before := _notes().size()
+	_btn(MOUSE_BUTTON_LEFT, true, _pos(122, 74), true)
+	_move(_pos(122 + 96, 74))
+	_btn(MOUSE_BUTTON_LEFT, false, _pos(122 + 96, 74))
+	_check(_notes().size() == before + 1, "1 つ増える")
+	_check(n.tick == 120 and _find(216, 74) != null, "元は残り、複製が 216 に")
+	um.undo()
+	_check(_notes().size() == before and _find(216, 74) == null, "Undo で複製が消える")
+
+
+func _test_box_select_delete() -> void:
+	print("[select] Ctrl+ドラッグで範囲選択 → Delete")
+	var before := _notes().size()
+	_btn(MOUSE_BUTTON_LEFT, true, _pos(0, 62), false, true)
+	_move(_pos(70, 58))
+	_btn(MOUSE_BUTTON_LEFT, false, _pos(70, 58), false, true)
+	_check(view.selection.size() == 2, "C4 の 2 つが選択される (%d)" % view.selection.size())
+	_key(KEY_DELETE)
+	_check(_notes().size() == before - 2 and view.selection.is_empty(), "Delete で削除")
+	um.undo()
+	_check(_notes().size() == before, "Undo で戻る")
+	_key(KEY_A, false, true)
+	_check(view.selection.size() == _notes().size(), "Ctrl+A で全選択")
+	_key(KEY_ESCAPE)
+	_check(view.selection.is_empty(), "Esc で選択解除")
+
+
+func _test_transpose() -> void:
+	print("[transpose] ↑↓ で移調")
+	var n := _find(120, 74)
+	view.selection = [n] as Array[NoteData]
+	_key(KEY_UP)
+	_check(n.key == 75, "↑ で半音上")
+	_key(KEY_DOWN, true)
+	_check(n.key == 63, "Shift+↓ で 1 オクターブ下")
+	um.undo()
+	um.undo()
+	_check(n.key == 74, "Undo 2 回で元の音")
+
+
+func _test_velocity_lane() -> void:
+	print("[velocity] ベロシティ欄のドラッグ")
+	var n := _find(120, 74)
+	view.selection.clear()
+	var v0 := n.velocity
+	var x: float = view.tick_to_x(120) + 1
+	var y_low: float = view.size.y - 2 - (view.VEL_H - 10.0) * 0.25
+	_btn(MOUSE_BUTTON_LEFT, true, Vector2(x, y_low))
+	_btn(MOUSE_BUTTON_LEFT, false, Vector2(x, y_low))
+	_check(absf(n.velocity - 0.25) < 0.02, "25%% に (%.2f)" % n.velocity)
+	um.undo()
+	_check(is_equal_approx(n.velocity, v0), "Undo で元に戻る")
+
+
+func _test_chord_audition() -> void:
+	print("[chord] Alt+クリックで和音を試聴（編集はしない）")
+	var ch: ChannelData = view.channel()
+	var add: Array[NoteData] = []
+	for k in [60, 64, 67]:
+		add.append(NoteData.create(ch.id, 384, 96, k)) # 2 小節目の頭に C
+	for k in [65, 69]:
+		add.append(NoteData.create(ch.id, 480, 96, k)) # その次の拍に F
+	pm.edit_notes("chords", view.pattern(), add, [] as Array[NoteData])
+	var count := _notes().size()
+	var version: int = um.get_version()
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = true
+	ev.alt_pressed = true
+	ev.position = Vector2(view.tick_to_x(400), view.key_to_y(72))
+	view._gui_input(ev)
+	_check(view._chord_notes.size() == 3, "C の 3 音を検出 (%d)" % view._chord_notes.size())
+	_move(Vector2(view.tick_to_x(500), view.key_to_y(72)))
+	_check(view._chord_notes.size() == 2 and view._chord_notes.all(func(n: NoteData) -> bool: return n.key in [65, 69]), "ドラッグで F の 2 音に切り替わる")
+	_move(Vector2(view.tick_to_x(700), view.key_to_y(72)))
+	_check(view._chord_notes.is_empty(), "ノートの無い所では何も鳴らさない")
+	_btn(MOUSE_BUTTON_LEFT, false, Vector2(view.tick_to_x(700), view.key_to_y(72)))
+	_check(_notes().size() == count and um.get_version() == version, "ノートは増えず、Undo も積まない")
+	_check(view._chord_notes.is_empty() and view._chord_tick < 0, "離すと試聴状態が解除される")
+	um.undo()
+
+
+func _test_zoom() -> void:
+	print("[zoom] Ctrl+ホイールでズーム（マウス位置を保つ）")
+	view.set_scroll(300, view.scroll_y)
+	var z0: float = view.zoom_x
+	var p := Vector2(600, 200)
+	var tick_before: float = view.x_to_tick(p.x)
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_WHEEL_UP
+	ev.pressed = true
+	ev.ctrl_pressed = true
+	ev.position = p
+	view._gui_input(ev)
+	_check(view.zoom_x > z0, "拡大した (%.2f → %.2f)" % [z0, view.zoom_x])
+	_check(absf(view.x_to_tick(p.x) - tick_before) < 1.0, "マウス位置の tick が保たれる")
+
+
+func _test_channel_switch() -> void:
+	print("[channel] チャンネルを切り替えると対象が変わる")
+	view.selection = view.notes()
+	var kick: ChannelData = pm.project.channels[0]
+	pm.select_channel(kick.id)
+	_check(view.selection.is_empty(), "選択が解除される")
+	_check(view.notes().all(func(n: NoteData) -> bool: return n.channel_id == kick.id) and view.notes().size() == 4, "Kick のノート 4 つが対象")

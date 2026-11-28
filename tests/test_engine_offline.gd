@@ -13,6 +13,7 @@ var _failed := 0
 func _initialize() -> void:
 	_test_timing_and_loop()
 	_test_pitch()
+	_test_release()
 	_test_tempo_change_rate()
 	_render_demo()
 	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
@@ -72,6 +73,16 @@ func _test_pitch() -> void:
 	var gated := e.render_offline(RATE * 2, RATE)
 	var len_g := _sounding_length(gated)
 	_check(absi(len_g - (11025 + 220)) <= 4, "ゲート後の長さ %d (期待 約 %d)" % [len_g, 11025 + 220])
+
+
+func _test_release() -> void:
+	print("[release] リリース 100ms の音源は、ノート終了から約 100ms で消える")
+	var e := _new_engine()
+	e.load_sample(20, "res://samples/kit_basic/pluck_c4.wav", 60, false, 0.1)
+	e.preview_note(20, 60, 1.0, PPQ / 2) # 11025 フレーム
+	var out := e.render_offline(RATE * 2, RATE)
+	var len_r := _sounding_length(out)
+	_check(absi(len_r - (11025 + 4410)) <= 4, "長さ %d (期待 約 %d)" % [len_r, 11025 + 4410])
 
 
 func _test_tempo_change_rate() -> void:

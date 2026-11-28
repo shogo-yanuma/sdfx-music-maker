@@ -45,6 +45,7 @@ func open_project(p_path: String) -> String:
 	if p == null:
 		return err[0] if err.size() > 0 else "読み込みに失敗しました"
 	_replace(p, p_path)
+	AppSettings.add_recent_project(p_path)
 	return ""
 
 
@@ -56,6 +57,7 @@ func save_project(p_path := "") -> Error:
 		project.title = path.get_file().get_basename()
 	var err := project.save_to_file(path)
 	if err == OK:
+		AppSettings.add_recent_project(path)
 		file_path = path
 		_saved_version = UndoMgr.get_version()
 		_update_dirty()
@@ -216,12 +218,17 @@ func _apply_channel_values(p_channel: ChannelData, p_values: Dictionary) -> void
 	project_changed.emit(KIND_CHANNELS)
 
 
-## サンプラーのチャンネルを追加して選択する。p_index < 0 なら末尾
-func add_channel(p_name: String, p_sample_path: String, p_index := -1) -> ChannelData:
+## サンプラーのチャンネルを追加して選択する。p_index < 0 なら末尾。
+## 原音の鍵盤などはサンプルの samples.cfg（SampleInfo）から読み、p_values で上書きできる
+func add_channel(p_name: String, p_sample_path: String, p_index := -1, p_values := {}) -> ChannelData:
 	var ch := ChannelData.new()
 	ch.id = project.new_id()
 	ch.name = p_name
 	ch.sample_path = p_sample_path
+	var info := SampleInfo.lookup(p_sample_path)
+	info.merge(p_values, true)
+	for k in info:
+		ch.set(k, info[k])
 	ch.color = AppTheme.CHANNEL_COLORS[project.channels.size() % AppTheme.CHANNEL_COLORS.size()]
 	var index := p_index if p_index >= 0 else project.channels.size()
 	var prev_selected := selected_channel_id
@@ -397,4 +404,39 @@ func set_note_velocity(p_note: NoteData, p_velocity: float) -> void:
 
 func _apply_velocity(p_note: NoteData, p_velocity: float) -> void:
 	p_note.velocity = p_velocity
+	project_changed.emit(KIND_NOTES)
+
+
+# ------------------------------------------------------------
+# ノートの移動・長さ・音程（ピアノロール）
+# ------------------------------------------------------------
+
+## ノートの状態（Undo 用のスナップショット）
+static func note_state(p_note: NoteData) -> Dictionary:
+	return {"tick": p_note.tick, "key": p_note.key, "length": p_note.length, "velocity": p_note.velocity}
+
+
+## ドラッグ中にノートを直接書き換えたあと、画面と音に反映させる（Undo は積まない）
+func notify_notes_changed() -> void:
+	project_changed.emit(KIND_NOTES)
+
+
+## ドラッグで書き換え済みのノートを 1 回の Undo として確定する。p_old / p_new は note_state() の配列
+func commit_note_states(p_name: String, p_notes: Array[NoteData], p_old: Array, p_new: Array, p_already_applied := true) -> void:
+	if p_notes.is_empty() or p_old == p_new:
+		return
+	UndoMgr.perform(p_name,
+		_apply_note_states.bind(p_notes, p_new),
+		_apply_note_states.bind(p_notes, p_old),
+		UndoRedo.MERGE_DISABLE, not p_already_applied)
+
+
+func _apply_note_states(p_notes: Array[NoteData], p_states: Array) -> void:
+	for i in p_notes.size():
+		var st: Dictionary = p_states[i]
+		var n := p_notes[i]
+		n.tick = st.tick
+		n.key = st.key
+		n.length = st.length
+		n.velocity = st.velocity
 	project_changed.emit(KIND_NOTES)

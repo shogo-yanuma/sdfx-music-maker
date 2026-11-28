@@ -2,6 +2,16 @@ class_name TestUtil
 extends RefCounted
 ## テスト共通の小物（キット読み込み・WAV 保存・発音位置の検出）
 
+const SETTINGS_PATH := "user://test_settings.cfg"
+
+
+## テスト用の設定ファイルに切り替える（最近使ったプロジェクトなど、本物の設定を汚さないため）。
+## autoload の _ready より後になる _run の先頭で呼ぶこと
+static func isolate_settings() -> void:
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(SETTINGS_PATH))
+	AppSettings.use_storage(SETTINGS_PATH)
+
+
 static func load_kit(engine: SfxEngineStream) -> bool:
 	return KitBasic.load_into(engine)
 

@@ -21,6 +21,7 @@ func _check(cond: bool, msg: String) -> void:
 
 
 func _run() -> void:
+	TestUtil.isolate_settings()
 	var main: Control = load("res://app/scenes/main/main.tscn").instantiate()
 	root.add_child(main)
 	await process_frame
@@ -126,6 +127,15 @@ func _run() -> void:
 	hat_steps._gui_input(wheel)
 	hat_steps._gui_input(wheel)
 	_check(is_equal_approx(note.velocity, vel - 0.1), "2 ノッチで 0.1 下がる")
+
+	print("[recent] 最近使ったプロジェクトのメニュー")
+	var missing := ProjectSettings.globalize_path("res://tests/out/does_not_exist.sfxproj")
+	AppSettings.add_recent_project(missing)
+	main._rebuild_recent_menu()
+	_check(main._recent_menu.get_item_text(0).contains("does_not_exist.sfxproj"), "メニューに並ぶ")
+	main.open_recent(missing)
+	_check(not Array(AppSettings.recent_projects()).has(missing), "存在しないファイルは一覧から外れる")
+	main._error_dialog.hide()
 
 	print("[title] ウィンドウタイトル")
 	pm.set_bpm(128.0)

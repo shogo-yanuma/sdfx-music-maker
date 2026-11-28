@@ -1,0 +1,697 @@
+class_name PianoRollView
+extends Control
+## ピアノロールの描画と操作。選択中のチャンネル × 選択中のパターンのノートを編集する。
+##
+## ┌────┬ ルーラー（小節番号）───────────┐
+## │鍵盤│ グリッド（ノート）                  │
+## ├────┼ ベロシティ ───────────────────┤
+##
+## 操作（FL Studio に合わせている）
+##   左クリック（空き）   : ノートを置く（そのままドラッグで移動）
+##   左ドラッグ（ノート） : 移動。右端をつかむと長さ変更。Shift+ドラッグで複製
+##   右クリック/ドラッグ  : 削除
+##   Ctrl+ドラッグ        : 範囲選択（Ctrl+クリックで選択の追加・解除）
+##   ホイール / Shift+ホイール / Ctrl+ホイール : 縦スクロール / 横スクロール / 横ズーム
+##   Alt+ホイール         : ノートのベロシティ
+##   中ボタンドラッグ     : スクロール
+##   Delete / Ctrl+A / Esc / ↑↓（Shift で 1 オクターブ）: 削除 / 全選択 / 選択解除 / 移調
+##   鍵盤クリック         : 試聴
+##   Alt+クリック/ドラッグ: その位置で鳴っているノート（和音）を試聴
+##   ベロシティ欄のドラッグ: ベロシティを描く
+
+signal view_changed ## スクロール・ズーム・内容の大きさが変わった（スクロールバーの更新用）
+
+enum Drag { NONE, MOVE, RESIZE, SELECT_BOX, ERASE, VELOCITY, KEYS, PAN, CHORD }
+
+const KEY_W := 64.0
+const RULER_H := 22.0
+const VEL_H := 72.0
+const RESIZE_GRIP := 6.0
+const MIN_ZOOM := 0.15
+const MAX_ZOOM := 6.0
+
+var row_h := 14.0
+var zoom_x := 0.9 # 1 tick あたりの px
+var scroll_x := 0.0
+var scroll_y := 0.0
+var snap_ticks := 24 # 0 ならスナップしない
+
+var selection: Array[NoteData] = []
+var last_length := 24
+var last_velocity := 0.8
+
+var _drag := Drag.NONE
+var _press_pos := Vector2.ZERO
+var _anchor: NoteData
+var _drag_notes: Array[NoteData] = []
+var _drag_old: Array = [] # note_state の配列
+var _creating: Array[NoteData] = [] # このドラッグで新しく作ったノート（置いた・複製した）
+var _erased: Array[NoteData] = []
+var _box_end := Vector2.ZERO
+var _box_base: Array[NoteData] = []
+var _preview_key := -1
+var _chord_tick := -1.0 # Alt+クリックで試聴している位置
+var _chord_notes: Array[NoteData] = []
+var _last_channel_id := -1
+var _font: Font
+
+
+func _ready() -> void:
+	clip_contents = true
+	focus_mode = Control.FOCUS_CLICK
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	_font = get_theme_default_font()
+	ProjectMgr.project_changed.connect(func(_k: StringName) -> void: _on_content_changed())
+	ProjectMgr.project_replaced.connect(_on_target_changed)
+	ProjectMgr.current_pattern_changed.connect(_on_target_changed)
+	ProjectMgr.selected_channel_changed.connect(_on_target_changed)
+	resized.connect(func() -> void:
+		_clamp_scroll()
+		view_changed.emit())
+	_on_target_changed.call_deferred()
+
+
+# ------------------------------------------------------------
+# 対象のデータ
+# ------------------------------------------------------------
+
+func channel() -> ChannelData:
+	return ProjectMgr.selected_channel()
+
+
+func pattern() -> PatternData:
+	return ProjectMgr.current_pattern()
+
+
+func notes() -> Array[NoteData]:
+	var ch := channel()
+	var pat := pattern()
+	if ch == null or pat == null:
+		return _list()
+	return pat.notes_for_channel(ch.id)
+
+
+func _on_target_changed() -> void:
+	selection.clear()
+	var ch := channel()
+	if ch and ch.id != _last_channel_id:
+		_last_channel_id = ch.id
+		center_on_notes()
+	_on_content_changed()
+
+
+func _on_content_changed() -> void:
+	# Undo などで消えたノートを選択から外す
+	var pat := pattern()
+	if pat:
+		selection = selection.filter(func(n: NoteData) -> bool: return pat.notes.has(n))
+	_clamp_scroll()
+	view_changed.emit()
+	queue_redraw()
+
+
+# ------------------------------------------------------------
+# 座標
+# ------------------------------------------------------------
+
+func grid_rect() -> Rect2:
+	return Rect2(KEY_W, RULER_H, maxf(0.0, size.x - KEY_W), maxf(0.0, size.y - RULER_H - VEL_H))
+
+
+func tick_to_x(p_tick: float) -> float:
+	return KEY_W + p_tick * zoom_x - scroll_x
+
+
+func x_to_tick(p_x: float) -> float:
+	return (p_x - KEY_W + scroll_x) / zoom_x
+
+
+func key_to_y(p_key: int) -> float:
+	return RULER_H + (127 - p_key) * row_h - scroll_y
+
+
+func y_to_key(p_y: float) -> int:
+	return clampi(127 - floori((p_y - RULER_H + scroll_y) / row_h), 0, 127)
+
+
+func note_rect(p_note: NoteData) -> Rect2:
+	return Rect2(tick_to_x(p_note.tick), key_to_y(p_note.key), maxf(3.0, p_note.length * zoom_x), row_h)
+
+
+## 横方向に描ける範囲。パターンが短くても 16 小節分はスクロールできるようにする
+func content_width() -> float:
+	var end := maxi(pattern_length() + ProjectMgr.project.ticks_per_bar(), ProjectMgr.project.ticks_per_bar() * 16)
+	for n in notes():
+		end = maxi(end, n.end_tick() + ProjectMgr.project.ticks_per_bar())
+	return end * zoom_x
+
+
+func content_height() -> float:
+	return 128 * row_h
+
+
+func pattern_length() -> int:
+	var pat := pattern()
+	return pat.length_ticks(ProjectMgr.project) if pat else ProjectMgr.project.ticks_per_bar()
+
+
+func snap(p_tick: float) -> int:
+	if snap_ticks <= 1:
+		return roundi(p_tick)
+	return floori(p_tick / snap_ticks) * snap_ticks
+
+
+func snap_round(p_tick: float) -> int:
+	if snap_ticks <= 1:
+		return roundi(p_tick)
+	return roundi(p_tick / snap_ticks) * snap_ticks
+
+
+func set_scroll(p_x: float, p_y: float) -> void:
+	scroll_x = p_x
+	scroll_y = p_y
+	_clamp_scroll()
+	view_changed.emit()
+	queue_redraw()
+
+
+func _clamp_scroll() -> void:
+	var g := grid_rect()
+	scroll_x = clampf(scroll_x, 0.0, maxf(0.0, content_width() - g.size.x))
+	scroll_y = clampf(scroll_y, 0.0, maxf(0.0, content_height() - g.size.y))
+
+
+## ノートがあればその中心、無ければ原音の鍵盤のあたりが見えるようにする
+func center_on_notes() -> void:
+	var ns := notes()
+	var center_key := 72
+	if not ns.is_empty():
+		var sum := 0
+		for n in ns:
+			sum += n.key
+		center_key = roundi(float(sum) / ns.size())
+	elif channel():
+		center_key = channel().root_key
+	scroll_y = (127 - center_key) * row_h - grid_rect().size.y * 0.5
+	_clamp_scroll()
+	view_changed.emit()
+	queue_redraw()
+
+
+func note_at(p_pos: Vector2) -> NoteData:
+	var ns := notes()
+	for i in range(ns.size() - 1, -1, -1): # 後から置いたものを優先
+		if note_rect(ns[i]).has_point(p_pos):
+			return ns[i]
+	return null
+
+
+# ------------------------------------------------------------
+# 描画
+# ------------------------------------------------------------
+
+func _process(_delta: float) -> void:
+	if AudioEngine.is_playing() and is_visible_in_tree():
+		queue_redraw()
+
+
+func _draw() -> void:
+	var g := grid_rect()
+	var p := ProjectMgr.project
+	var ch := channel()
+	draw_rect(Rect2(Vector2.ZERO, size), AppTheme.PANEL_DARK)
+
+	# 行（黒鍵の行は暗く）
+	var top_key := y_to_key(g.position.y)
+	var bottom_key := y_to_key(g.end.y)
+	for k in range(bottom_key, top_key + 1):
+		var y := key_to_y(k)
+		var c := Color(0.17, 0.18, 0.21) if NoteUtil.is_black(k) else Color(0.21, 0.22, 0.26)
+		draw_rect(Rect2(g.position.x, y, g.size.x, row_h), c)
+		if posmod(k, 12) == 0:
+			draw_line(Vector2(g.position.x, y + row_h), Vector2(g.end.x, y + row_h), Color(0, 0, 0, 0.5))
+
+	# パターンの範囲外を暗く
+	var end_x := tick_to_x(pattern_length())
+	if end_x < g.end.x:
+		draw_rect(Rect2(maxf(end_x, g.position.x), g.position.y, g.end.x - maxf(end_x, g.position.x), g.size.y), Color(0, 0, 0, 0.35))
+
+	# 縦線（ステップ・拍・小節）
+	var step := p.ticks_per_step()
+	var first := maxi(0, floori(x_to_tick(g.position.x) / step) * step)
+	var t := first
+	while tick_to_x(t) <= g.end.x:
+		var x := tick_to_x(t)
+		var col := Color(1, 1, 1, 0.04)
+		if t % p.ticks_per_bar() == 0:
+			col = Color(1, 1, 1, 0.22)
+		elif t % p.ticks_per_beat() == 0:
+			col = Color(1, 1, 1, 0.1)
+		draw_line(Vector2(x, g.position.y), Vector2(x, g.end.y), col)
+		t += step
+
+	# 他のチャンネルのノート（ゴースト）
+	var pat := pattern()
+	if pat and ch:
+		for n in pat.notes:
+			if n.channel_id != ch.id:
+				var r := note_rect(n)
+				if r.intersects(g):
+					draw_rect(r.grow(-1), Color(1, 1, 1, 0.07))
+
+	# ノート
+	var base := ch.color if ch else AppTheme.ACCENT
+	var limit := pattern_length()
+	for n in notes():
+		var r := note_rect(n)
+		if not r.intersects(g):
+			continue
+		var sel := selection.has(n)
+		var col := base.darkened(0.45).lerp(base, 0.35 + 0.65 * n.velocity)
+		if n.tick >= limit:
+			col.a = 0.35
+		draw_rect(r.grow(-0.5), col)
+		draw_rect(r.grow(-0.5), Color.WHITE if sel else col.darkened(0.5), false, 1.5 if sel else 1.0)
+		if r.size.x > 26 and row_h >= 11:
+			draw_string(_font, Vector2(r.position.x + 3, r.position.y + row_h - 3), NoteUtil.key_name(n.key),
+				HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 4, 10, Color(0, 0, 0, 0.75))
+
+	# 範囲選択の枠
+	if _drag == Drag.SELECT_BOX:
+		var box := Rect2(_press_pos, _box_end - _press_pos).abs()
+		draw_rect(box, Color(AppTheme.ACCENT, 0.15))
+		draw_rect(box, AppTheme.ACCENT, false, 1.0)
+
+	_draw_chord_cursor(g)
+	_draw_playhead(g)
+	_draw_ruler(g)
+	_draw_keyboard(g)
+	_draw_velocity_lane(g)
+
+
+func _draw_chord_cursor(p_g: Rect2) -> void:
+	if _drag != Drag.CHORD or _chord_tick < 0.0:
+		return
+	var x := tick_to_x(_chord_tick)
+	draw_line(Vector2(x, p_g.position.y), Vector2(x, p_g.end.y), Color(AppTheme.ACCENT, 0.8), 1.5)
+	for n in _chord_notes:
+		draw_rect(note_rect(n).grow(1.0), AppTheme.ACCENT, false, 2.0)
+
+
+func _draw_playhead(p_g: Rect2) -> void:
+	if not AudioEngine.is_playing() or AudioEngine.play_mode != AudioEngine.PlayMode.PATTERN:
+		return
+	var x := tick_to_x(AudioEngine.get_display_tick())
+	if x >= p_g.position.x and x <= p_g.end.x:
+		draw_line(Vector2(x, RULER_H), Vector2(x, size.y), Color(1, 1, 1, 0.7), 1.5)
+
+
+func _draw_ruler(p_g: Rect2) -> void:
+	var p := ProjectMgr.project
+	draw_rect(Rect2(0, 0, size.x, RULER_H), AppTheme.PANEL_HEADER)
+	var bar := p.ticks_per_bar()
+	var b := maxi(0, floori(x_to_tick(p_g.position.x) / bar))
+	while tick_to_x(b * bar) <= size.x:
+		var x := tick_to_x(b * bar)
+		if x >= p_g.position.x - 1:
+			draw_line(Vector2(x, 8), Vector2(x, RULER_H), AppTheme.TEXT_DIM)
+			draw_string(_font, Vector2(x + 4, 15), str(b + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, AppTheme.TEXT)
+		b += 1
+	var end_x := tick_to_x(pattern_length())
+	if end_x >= p_g.position.x and end_x <= size.x:
+		draw_rect(Rect2(end_x - 2, 0, 4, RULER_H), AppTheme.ACCENT)
+
+
+func _draw_keyboard(p_g: Rect2) -> void:
+	draw_rect(Rect2(0, RULER_H, KEY_W, p_g.size.y), AppTheme.PANEL_DARK)
+	var top_key := y_to_key(p_g.position.y)
+	var bottom_key := y_to_key(p_g.end.y)
+	var root := channel().root_key if channel() else -1
+	for k in range(bottom_key, top_key + 1):
+		var y := key_to_y(k)
+		var black := NoteUtil.is_black(k)
+		var white_col := Color(0.86, 0.87, 0.9)
+		var col := Color(0.12, 0.12, 0.14) if black else white_col
+		if k == _preview_key:
+			col = AppTheme.ACCENT
+		if black:
+			# 黒鍵の行は、右側に白鍵の続きを見せて鍵盤らしくする
+			draw_rect(Rect2(0, y, KEY_W, row_h), white_col)
+			draw_rect(Rect2(0, y + 1, KEY_W * 0.62, row_h - 2), col)
+		else:
+			draw_rect(Rect2(0, y, KEY_W, row_h), col)
+			# 白鍵どうしの境目（E-F、B-C の間と、黒鍵をはさまない所）
+			if not NoteUtil.is_black(k + 1):
+				draw_line(Vector2(0, y), Vector2(KEY_W, y), Color(0.55, 0.56, 0.6))
+		if posmod(k, 12) == 0 or k == root:
+			var label := NoteUtil.key_name(k) + (" ●" if k == root else "")
+			draw_string(_font, Vector2(KEY_W - 46, y + row_h - 3), label, HORIZONTAL_ALIGNMENT_LEFT, 44, 10,
+				Color(0.15, 0.15, 0.2) if not black else AppTheme.TEXT)
+	draw_rect(Rect2(0, 0, KEY_W, RULER_H), AppTheme.PANEL_HEADER)
+
+
+func _draw_velocity_lane(p_g: Rect2) -> void:
+	var top := size.y - VEL_H
+	draw_rect(Rect2(0, top, size.x, VEL_H), AppTheme.PANEL)
+	draw_line(Vector2(0, top), Vector2(size.x, top), AppTheme.BORDER, 2.0)
+	draw_string(_font, Vector2(6, top + 16), "ベロシティ", HORIZONTAL_ALIGNMENT_LEFT, KEY_W - 8, 10, AppTheme.TEXT_DIM)
+	var base := channel().color if channel() else AppTheme.ACCENT
+	var h := VEL_H - 10.0
+	for n in notes():
+		var x := tick_to_x(n.tick)
+		if x < KEY_W - 2 or x > size.x:
+			continue
+		var bh := h * n.velocity
+		var col := Color.WHITE if selection.has(n) else base
+		draw_line(Vector2(x + 1, size.y - 2), Vector2(x + 1, size.y - 2 - bh), col, 3.0)
+		draw_circle(Vector2(x + 1, size.y - 2 - bh), 3.0, col)
+
+
+# ------------------------------------------------------------
+# 入力
+# ------------------------------------------------------------
+
+func _gui_input(event: InputEvent) -> void:
+	var mb := event as InputEventMouseButton
+	if mb:
+		_on_mouse_button(mb)
+		return
+	var mm := event as InputEventMouseMotion
+	if mm:
+		_on_mouse_motion(mm)
+		return
+	var key := event as InputEventKey
+	if key and key.pressed:
+		_on_key(key)
+
+
+func _on_mouse_button(mb: InputEventMouseButton) -> void:
+	if mb.pressed and mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
+		_on_wheel(mb)
+		accept_event()
+		return
+	if mb.pressed:
+		grab_focus()
+		_press_pos = mb.position
+		if mb.button_index == MOUSE_BUTTON_MIDDLE:
+			_drag = Drag.PAN
+		elif mb.position.x < KEY_W and mb.position.y > RULER_H and mb.position.y < size.y - VEL_H:
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				_drag = Drag.KEYS
+				_preview(y_to_key(mb.position.y))
+		elif mb.position.y >= size.y - VEL_H:
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				_begin_velocity()
+				_paint_velocity(mb.position)
+		elif mb.position.y > RULER_H:
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				if mb.alt_pressed:
+					_drag = Drag.CHORD
+					_audition_chord(x_to_tick(mb.position.x))
+				else:
+					_on_grid_left_press(mb)
+			elif mb.button_index == MOUSE_BUTTON_RIGHT:
+				_drag = Drag.ERASE
+				_erased.clear()
+				_erase_at(mb.position)
+		accept_event()
+	else:
+		_end_drag()
+		accept_event()
+
+
+func _on_wheel(mb: InputEventMouseButton) -> void:
+	var dir := -1.0 if mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT] else 1.0
+	if mb.alt_pressed:
+		var n := note_at(mb.position)
+		if n:
+			ProjectMgr.set_note_velocity(n, n.velocity - dir * 0.05)
+			last_velocity = n.velocity
+	elif mb.ctrl_pressed:
+		var tick_at_mouse := x_to_tick(mb.position.x)
+		zoom_x = clampf(zoom_x * (0.85 if dir > 0 else 1.0 / 0.85), MIN_ZOOM, MAX_ZOOM)
+		scroll_x = tick_at_mouse * zoom_x - (mb.position.x - KEY_W)
+		set_scroll(scroll_x, scroll_y)
+	elif mb.shift_pressed or mb.button_index in [MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
+		set_scroll(scroll_x + dir * 60.0, scroll_y)
+	else:
+		set_scroll(scroll_x, scroll_y + dir * row_h * 3)
+
+
+func _on_grid_left_press(mb: InputEventMouseButton) -> void:
+	var hit := note_at(mb.position)
+	if mb.ctrl_pressed:
+		if hit:
+			if selection.has(hit):
+				selection.erase(hit)
+			else:
+				selection.append(hit)
+			queue_redraw()
+		else:
+			_drag = Drag.SELECT_BOX
+			_box_end = mb.position
+			_box_base = selection.duplicate() if mb.shift_pressed else _list()
+		return
+
+	_creating.clear()
+	if hit == null:
+		hit = _create_note_at(mb.position)
+		if hit == null:
+			return
+		_creating.append(hit)
+		selection = _list(hit)
+	elif not selection.has(hit):
+		selection = _list(hit)
+
+	if mb.shift_pressed and _creating.is_empty():
+		# Shift+ドラッグ: 選択中のノートを複製して、複製したほうを動かす
+		var copies: Array[NoteData] = []
+		for n in selection:
+			copies.append(NoteData.create(n.channel_id, n.tick, n.length, n.key, n.velocity))
+		ProjectMgr.apply_notes_live(pattern(), copies, _list())
+		hit = copies[selection.find(hit)]
+		selection = copies
+		_creating = copies.duplicate()
+
+	_anchor = hit
+	var r := note_rect(hit)
+	_drag = Drag.RESIZE if mb.position.x >= r.end.x - RESIZE_GRIP and _creating.is_empty() else Drag.MOVE
+	_drag_notes = selection.duplicate()
+	_drag_old = _drag_notes.map(ProjectMgr.note_state)
+	_preview(hit.key)
+	queue_redraw()
+
+
+func _create_note_at(p_pos: Vector2) -> NoteData:
+	var ch := channel()
+	var pat := pattern()
+	if ch == null or pat == null:
+		return null
+	var tick := maxi(0, snap(x_to_tick(p_pos.x)))
+	var n := NoteData.create(ch.id, tick, last_length, y_to_key(p_pos.y), last_velocity)
+	var none: Array[NoteData] = []
+	var add: Array[NoteData] = [n]
+	ProjectMgr.apply_notes_live(pat, add, none)
+	return n
+
+
+func _on_mouse_motion(mm: InputEventMouseMotion) -> void:
+	match _drag:
+		Drag.NONE:
+			var hit := note_at(mm.position) if mm.position.x >= KEY_W and mm.position.y > RULER_H and mm.position.y < size.y - VEL_H else null
+			mouse_default_cursor_shape = Control.CURSOR_HSIZE if hit and mm.position.x >= note_rect(hit).end.x - RESIZE_GRIP else Control.CURSOR_ARROW
+		Drag.MOVE:
+			_drag_move(mm.position)
+		Drag.RESIZE:
+			_drag_resize(mm.position)
+		Drag.SELECT_BOX:
+			_box_end = mm.position
+			_update_box_selection()
+			queue_redraw()
+		Drag.ERASE:
+			_erase_at(mm.position)
+		Drag.VELOCITY:
+			_paint_velocity(mm.position)
+		Drag.CHORD:
+			_audition_chord(x_to_tick(mm.position.x))
+		Drag.KEYS:
+			var k := y_to_key(mm.position.y)
+			if k != _preview_key:
+				_preview(k)
+		Drag.PAN:
+			set_scroll(scroll_x - mm.relative.x, scroll_y - mm.relative.y)
+
+
+func _drag_move(p_pos: Vector2) -> void:
+	var a_old: Dictionary = _drag_old[_drag_notes.find(_anchor)]
+	var raw := x_to_tick(p_pos.x) - x_to_tick(_press_pos.x)
+	var dt: int = snap_round(a_old.tick + raw) - a_old.tick if snap_ticks > 1 else roundi(raw)
+	var dk := y_to_key(p_pos.y) - y_to_key(_press_pos.y)
+	# 全部のノートが範囲内に収まるよう、ずらし量を制限する
+	for st in _drag_old:
+		dt = maxi(dt, -st.tick)
+		dk = clampi(dk, -st.key, 127 - st.key)
+	var key_before := _anchor.key
+	for i in _drag_notes.size():
+		_drag_notes[i].tick = _drag_old[i].tick + dt
+		_drag_notes[i].key = _drag_old[i].key + dk
+	if _anchor.key != key_before:
+		_preview(_anchor.key)
+	ProjectMgr.notify_notes_changed()
+
+
+func _drag_resize(p_pos: Vector2) -> void:
+	var a_old: Dictionary = _drag_old[_drag_notes.find(_anchor)]
+	var raw := x_to_tick(p_pos.x) - x_to_tick(_press_pos.x)
+	var min_len := maxi(1, snap_ticks)
+	var new_end: int = snap_round(a_old.tick + a_old.length + raw) if snap_ticks > 1 else roundi(a_old.tick + a_old.length + raw)
+	var dl: int = maxi(min_len, new_end - a_old.tick) - a_old.length
+	for i in _drag_notes.size():
+		_drag_notes[i].length = maxi(min_len, _drag_old[i].length + dl)
+	last_length = _anchor.length
+	ProjectMgr.notify_notes_changed()
+
+
+func _update_box_selection() -> void:
+	var box := Rect2(_press_pos, _box_end - _press_pos).abs()
+	var sel: Array[NoteData] = _box_base.duplicate()
+	for n in notes():
+		if box.intersects(note_rect(n)) and not sel.has(n):
+			sel.append(n)
+	selection = sel
+
+
+func _erase_at(p_pos: Vector2) -> void:
+	var hit := note_at(p_pos)
+	if hit == null:
+		return
+	var none: Array[NoteData] = []
+	var rm: Array[NoteData] = [hit]
+	ProjectMgr.apply_notes_live(pattern(), none, rm)
+	_erased.append(hit)
+	selection.erase(hit)
+
+
+func _begin_velocity() -> void:
+	_drag = Drag.VELOCITY
+	_drag_notes.clear()
+	_drag_old.clear()
+
+
+## マウスの x 位置にある（選択中があれば選択中のうちの）ノートのベロシティを、y 位置の値にする
+func _paint_velocity(p_pos: Vector2) -> void:
+	var v := clampf((size.y - 2 - p_pos.y) / (VEL_H - 10.0), 0.0, 1.0)
+	var targets := selection if not selection.is_empty() else notes()
+	var changed := false
+	for n in targets:
+		if absf(tick_to_x(n.tick) - p_pos.x) <= 5.0:
+			if not _drag_notes.has(n):
+				_drag_notes.append(n)
+				_drag_old.append(ProjectMgr.note_state(n))
+			n.velocity = v
+			changed = true
+	if changed:
+		last_velocity = v
+		ProjectMgr.notify_notes_changed()
+
+
+func _end_drag() -> void:
+	var pat := pattern()
+	match _drag:
+		Drag.MOVE, Drag.RESIZE:
+			if not _creating.is_empty():
+				# 置いた・複製したノートは「追加」として 1 回の Undo にする（最終位置で）
+				ProjectMgr.edit_notes("ノートの追加" if _creating.size() == 1 else "ノートの複製", pat, _creating.duplicate(), _list(), true)
+				last_length = _anchor.length
+			else:
+				var new_states := _drag_notes.map(ProjectMgr.note_state)
+				ProjectMgr.commit_note_states("ノートの移動" if _drag == Drag.MOVE else "ノートの長さ", _drag_notes.duplicate(), _drag_old.duplicate(), new_states)
+		Drag.VELOCITY:
+			ProjectMgr.commit_note_states("ベロシティの編集", _drag_notes.duplicate(), _drag_old.duplicate(), _drag_notes.map(ProjectMgr.note_state))
+		Drag.ERASE:
+			if not _erased.is_empty():
+				ProjectMgr.edit_notes("ノートの削除", pat, _list(), _erased.duplicate(), true)
+	_drag = Drag.NONE
+	_creating.clear()
+	_erased.clear()
+	_drag_notes.clear()
+	_drag_old.clear()
+	_preview_key = -1
+	_chord_tick = -1.0
+	_chord_notes.clear()
+	queue_redraw()
+
+
+func _on_key(key: InputEventKey) -> void:
+	match key.keycode:
+		KEY_DELETE, KEY_BACKSPACE:
+			if not selection.is_empty():
+				ProjectMgr.edit_notes("ノートの削除", pattern(), _list(), selection.duplicate())
+				selection.clear()
+				accept_event()
+		KEY_A:
+			if key.ctrl_pressed:
+				selection = notes()
+				queue_redraw()
+				accept_event()
+		KEY_ESCAPE:
+			selection.clear()
+			queue_redraw()
+			accept_event()
+		KEY_UP, KEY_DOWN:
+			if not selection.is_empty():
+				transpose_selection((12 if key.shift_pressed else 1) * (1 if key.keycode == KEY_UP else -1))
+				accept_event()
+
+
+## p_tick の位置で鳴っているノート（開始 <= tick < 終了）
+func notes_at_tick(p_tick: float) -> Array[NoteData]:
+	var out: Array[NoteData] = []
+	for n in notes():
+		if n.tick <= p_tick and p_tick < n.end_tick():
+			out.append(n)
+	return out
+
+
+## その位置の和音を鳴らす。ドラッグ中は、鳴っているノートの組み合わせが変わったときだけ鳴らし直す
+func _audition_chord(p_tick: float) -> void:
+	_chord_tick = maxf(0.0, p_tick)
+	var found := notes_at_tick(_chord_tick)
+	var same := found.size() == _chord_notes.size() and found.all(func(n: NoteData) -> bool: return _chord_notes.has(n))
+	if not same:
+		_chord_notes = found
+		var ch := channel()
+		if ch:
+			for n in found:
+				# クリックした位置からノートの終わりまで鳴らす
+				AudioEngine.preview_channel(ch, n.key, maxi(1, n.end_tick() - int(_chord_tick)), n.velocity)
+	queue_redraw()
+
+
+func transpose_selection(p_semitones: int) -> void:
+	for n in selection:
+		p_semitones = clampi(p_semitones, -n.key, 127 - n.key)
+	if p_semitones == 0:
+		return
+	var old := selection.map(ProjectMgr.note_state)
+	for n in selection:
+		n.key += p_semitones
+	ProjectMgr.commit_note_states("移調", selection.duplicate(), old, selection.map(ProjectMgr.note_state))
+	ProjectMgr.notify_notes_changed()
+	_preview(selection[0].key)
+
+
+## 型付きの NoteData 配列を作る（空、または 1 要素）
+func _list(p_note: NoteData = null) -> Array[NoteData]:
+	var a: Array[NoteData] = []
+	if p_note:
+		a.append(p_note)
+	return a
+
+
+func _preview(p_key: int) -> void:
+	_preview_key = p_key
+	var ch := channel()
+	if ch:
+		AudioEngine.preview_channel(ch, p_key)
+	queue_redraw()

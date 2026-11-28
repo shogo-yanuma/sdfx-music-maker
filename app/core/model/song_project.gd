@@ -148,24 +148,27 @@ static func load_from_file(p_path: String, r_error: Array = []) -> SongProject:
 ## 新規プロジェクト。同梱キットのチャンネルと、簡単なビートの入ったパターン 1 を用意する
 static func create_default() -> SongProject:
 	var p := SongProject.new()
+	# キックは VCSL に打ち込み向けのものが無いので、合成キットのものを使う
 	var kit := [
-		# [名前, KitBasic の id, 色, one_shot, 音量]
-		["Kick", 0, Color(0.9, 0.45, 0.35), true, 0.9],
-		["Snare", 1, Color(0.9, 0.7, 0.35), true, 0.8],
-		["Clap", 2, Color(0.85, 0.8, 0.45), true, 0.6],
-		["Hat", 3, Color(0.5, 0.8, 0.55), true, 0.5],
-		["Open Hat", 4, Color(0.45, 0.75, 0.75), true, 0.4],
-		["Pluck", 7, Color(0.6, 0.6, 0.95), false, 0.7],
+		# [名前, サンプル, 色, 音量]
+		["Kick", "res://samples/kit_basic/kick.wav", Color(0.9, 0.45, 0.35), 0.9],
+		["Snare", "res://samples/vcsl/drums/snare.wav", Color(0.9, 0.7, 0.35), 0.8],
+		["Clap", "res://samples/vcsl/drums/clap.wav", Color(0.85, 0.8, 0.45), 0.6],
+		["Hat", "res://samples/vcsl/drums/hat_closed.wav", Color(0.5, 0.8, 0.55), 0.5],
+		["Open Hat", "res://samples/vcsl/drums/hat_open.wav", Color(0.45, 0.75, 0.75), 0.4],
+		["Piano", "res://samples/vcsl/instruments/piano.wav", Color(0.6, 0.6, 0.95), 0.7],
 	]
 	for k in kit:
 		var c := ChannelData.new()
 		c.id = p.new_id()
 		c.name = k[0]
+		c.sample_path = k[1]
 		c.color = k[2]
-		c.sample_path = KitBasic.DIR + KitBasic.SAMPLES[k[1]][0]
-		c.root_key = KitBasic.SAMPLES[k[1]][1]
-		c.one_shot = k[3]
-		c.volume = k[4]
+		c.volume = k[3]
+		var info := SampleInfo.lookup(c.sample_path)
+		c.root_key = info.root_key
+		c.one_shot = info.one_shot
+		c.release = info.release
 		p.channels.append(c)
 
 	var pat := PatternData.new()

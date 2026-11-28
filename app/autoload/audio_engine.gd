@@ -20,6 +20,12 @@ var _preview_path := ""
 
 
 func _ready() -> void:
+	# ミキサー（フェーズ5）ができるまでの音割れ対策。マスターにリミッターを入れておく
+	if AudioServer.get_bus_effect_count(0) == 0:
+		var limiter := AudioEffectHardLimiter.new()
+		limiter.ceiling_db = -0.3
+		AudioServer.add_bus_effect(0, limiter)
+
 	_player.stream = stream
 	_player.name = "EnginePlayer"
 	add_child(_player)
@@ -91,8 +97,11 @@ func get_display_tick() -> float:
 # 試聴
 # ------------------------------------------------------------
 
-func preview_channel(p_channel: ChannelData, p_key := 60) -> void:
-	stream.preview_note(p_channel.id, p_key, p_channel.volume, ProjectMgr.project.ppq / 2)
+## p_length_ticks < 0 なら 8 分音符、p_velocity < 0 なら 1.0（チャンネル音量は常に掛かる）
+func preview_channel(p_channel: ChannelData, p_key := 60, p_length_ticks := -1, p_velocity := -1.0) -> void:
+	var length := p_length_ticks if p_length_ticks >= 0 else ProjectMgr.project.ppq / 2
+	var vel := p_velocity if p_velocity >= 0.0 else 1.0
+	stream.preview_note(p_channel.id, p_key, vel * p_channel.volume, length)
 
 
 func preview_file(p_path: String) -> void:
@@ -133,10 +142,10 @@ func _sync_samples() -> void:
 	var alive := {}
 	for ch in ProjectMgr.project.channels:
 		alive[ch.id] = true
-		var key := [ch.sample_path, ch.root_key, ch.one_shot]
+		var key := [ch.sample_path, ch.root_key, ch.one_shot, ch.release]
 		if _loaded.get(ch.id) == key:
 			continue
-		if ch.sample_path.is_empty() or not stream.load_sample(ch.id, ch.sample_path, ch.root_key, ch.one_shot):
+		if ch.sample_path.is_empty() or not stream.load_sample(ch.id, ch.sample_path, ch.root_key, ch.one_shot, ch.release):
 			stream.unload_sample(ch.id)
 		_loaded[ch.id] = key
 	for id in _loaded.keys():

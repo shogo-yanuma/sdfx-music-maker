@@ -3,6 +3,7 @@ extends RefCounted
 ## チャンネルラックの 1 行（＝ 1 つの楽器）。現状はサンプラーのみ。
 
 const TYPE_SAMPLER := "sampler"
+const DEFAULT_RELEASE := 0.005
 
 var id := 0
 var name := "Channel"
@@ -11,6 +12,7 @@ var color := Color(0.55, 0.65, 0.8)
 var sample_path := "" # res:// か絶対パス。保存時はプロジェクトからの相対パスにもなる
 var root_key := 60
 var one_shot := true
+var release := DEFAULT_RELEASE # 秒。one_shot=false のとき、ノート終了後に消えるまでの時間
 var volume := 0.8 # 0..1.25
 var pan := 0.0 # -1..1
 var muted := false
@@ -27,6 +29,7 @@ func to_dict(p_project_dir: String) -> Dictionary:
 		"sample": PathUtil.to_portable(sample_path, p_project_dir),
 		"root_key": root_key,
 		"one_shot": one_shot,
+		"release": snappedf(release, 0.001),
 		"volume": snappedf(volume, 0.001),
 		"pan": snappedf(pan, 0.001),
 		"muted": muted,
@@ -44,6 +47,7 @@ static func from_dict(d: Dictionary, p_project_dir: String) -> ChannelData:
 	c.sample_path = PathUtil.resolve(str(d.get("sample", "")), p_project_dir)
 	c.root_key = int(d.get("root_key", 60))
 	c.one_shot = bool(d.get("one_shot", true))
+	c.release = float(d.get("release", DEFAULT_RELEASE))
 	c.volume = float(d.get("volume", 0.8))
 	c.pan = float(d.get("pan", 0.0))
 	c.muted = bool(d.get("muted", false))
