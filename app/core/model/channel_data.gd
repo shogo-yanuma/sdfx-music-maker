@@ -1,8 +1,9 @@
 class_name ChannelData
 extends RefCounted
-## チャンネルラックの 1 行（＝ 1 つの楽器）。現状はサンプラーのみ。
+## チャンネルラックの 1 行（＝ 1 つの楽器）。サンプラーかシンセ。
 
 const TYPE_SAMPLER := "sampler"
+const TYPE_SYNTH := "synth"
 const DEFAULT_RELEASE := 0.005
 
 var id := 0
@@ -18,6 +19,11 @@ var pan := 0.0 # -1..1
 var muted := false
 var solo := false
 var mixer_track := 0
+var synth := {} ## シンセのとき: パラメータ名 -> 値（SynthCatalog）。書き換えるときは丸ごと差し替える（Undo のため）
+
+
+func is_synth() -> bool:
+	return type == TYPE_SYNTH
 
 
 func to_dict(p_project_dir: String) -> Dictionary:
@@ -35,7 +41,15 @@ func to_dict(p_project_dir: String) -> Dictionary:
 		"muted": muted,
 		"solo": solo,
 		"mixer_track": mixer_track,
+		"synth": _snapped_synth() if is_synth() else {},
 	}
+
+
+func _snapped_synth() -> Dictionary:
+	var d := {}
+	for k in synth:
+		d[k] = snappedf(synth[k], 0.0001)
+	return d
 
 
 static func from_dict(d: Dictionary, p_project_dir: String) -> ChannelData:
@@ -53,4 +67,6 @@ static func from_dict(d: Dictionary, p_project_dir: String) -> ChannelData:
 	c.muted = bool(d.get("muted", false))
 	c.solo = bool(d.get("solo", false))
 	c.mixer_track = int(d.get("mixer_track", 0))
+	if c.is_synth():
+		c.synth = SynthCatalog.sanitize(d.get("synth", {}))
 	return c

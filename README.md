@@ -29,11 +29,12 @@ app/
 ├── audio/        エンジン周りの GDScript（キット定義など）
 ├── core/         画面に依存しないロジック
 │   ├── model/    SongProject / ChannelData / PatternData / NoteData / ClipData / MixerTrackData / EffectData
-│   ├── effect_catalog.gd     エフェクトの種類とパラメータ定義（エンジンから取得）
+│   ├── effect_catalog.gd     エフェクトの種類とパラメータ定義（エンジンから取得）・値の表示
+│   ├── synth_catalog.gd      シンセのパラメータ定義（エンジンから取得）とプリセット
 │   ├── sequence_compiler.gd  プロジェクト → エンジン用イベント列
 │   └── path_util.gd          保存時の相対パス変換
 ├── scenes/main/  メイン画面（レイアウト・メニュー・ファイル操作）
-└── ui/           transport_bar / channel_rack / piano_roll / playlist / mixer / browser / common(テーマ・ノブ・ダイアログ)
+└── ui/           transport_bar / channel_rack / piano_roll / playlist / mixer / synth / browser / common(テーマ・ノブ・パラメータ・ダイアログ)
 bin/              GDExtension の .gdextension と、ビルドした DLL（DLL は git 管理外）
 gdextension/
 ├── CMakeLists.txt
@@ -41,6 +42,7 @@ gdextension/
 └── src/
     ├── engine_core.*        Godot 非依存のエンジン本体（シーケンサー・ボイス・ミキサー）
     ├── effects.*            ミキサーのエフェクト（Godot 非依存）
+    ├── synth.*              減算シンセ（Godot 非依存）
     ├── sfx_engine_stream.*  AudioStream として Godot に公開するラッパー
     └── wav_loader.*         WAV デコーダ
 samples/          同梱音源。各フォルダの samples.cfg に原音の鍵盤・ワンショット・リリースを書く
@@ -57,13 +59,13 @@ docs/             計画と設計メモ
 | 新規 / 開く / 保存 / 名前を付けて保存 | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S |
 | 最近使ったプロジェクト（5 件） | ファイル → 最近使ったプロジェクト |
 | 元に戻す / やり直し | Ctrl+Z / Ctrl+Y（Ctrl+Shift+Z） |
-| プレイリスト / チャンネルラック / ピアノロール / ブラウザ / ミキサー | F5 / F6 / F7 / F8 / F9 |
+| プレイリスト / チャンネルラック / ピアノロール / ブラウザ / ミキサー / シンセ | F5 / F6 / F7 / F8 / F9 / F10 |
 | ステップ入力 / 削除 | 左クリック・ドラッグ / 右クリック・ドラッグ |
 | ステップのベロシティ | Alt+ホイール |
 | ミュート / ソロ | LED をクリック / 右クリック |
 | ノブ（パン・音量） | 上下ドラッグ（Ctrl で細かく）、ホイール、ダブルクリックで既定値 |
 | チャンネルの操作 | チャンネル名を右クリック（名前・設定・サンプル差し替え・色・複製・移動・削除） |
-| チャンネル追加 | ブラウザ／エクスプローラーから WAV をドロップ、または「＋ チャンネルを追加」 |
+| チャンネル追加 | 「＋ チャンネルを追加」→ サンプル（WAV）かシンセのプリセット。WAV はブラウザ／エクスプローラーからドロップでも |
 | サンプル差し替え | WAV をチャンネル名の上にドロップ |
 
 ### プレイリスト（F5 で表示切り替え）
@@ -90,6 +92,15 @@ docs/             計画と設計メモ
 | 名前・色・チャンネルの割り当て | 名前をダブルクリック / 右クリックメニュー |
 | エフェクト | トラックを選ぶと右に表示。「+ エフェクトを追加」、☑ で有効/無効、▲▼ で順番、× で外す |
 | チャンネルの送り先 | チャンネルラックのトラック番号をクリックして一覧から選ぶ（M = マスター）。近道: ホイール・上下ドラッグ、Ctrl+L で空いているトラックへ |
+
+### シンセ（F10。シンセのチャンネルを選ぶと編集できる）
+
+| 操作 | 入力 |
+|---|---|
+| 音色を作る | 見出し（オシレーター・フィルター・EG・LFO など）ごとのつまみ。つまみはドラッグ・ホイール・ダブルクリックで既定値 |
+| プリセット | 「プリセット ▼」（Supersaw Lead / Wobble Bass / Reese Bass / Pluck / Pad / Sub Bass / Chip Square） |
+| 試聴 | C2〜C5・和音のボタン |
+| ワブルベース | LFO の「→ 周波数」を上げ、「速さ」で 1/8 や 1/16 を選ぶ（「拍に合わせる」なら曲の拍とそろう） |
 
 ### ピアノロール（F7。チャンネル名の右クリック →「ピアノロールで開く」でも）
 
@@ -141,6 +152,13 @@ engine.get_effect_catalog()                              # 種類とパラメー
 ```
 
 `set_track_effects` は同じ id・同じ種類のエフェクトを作り直さないので、パラメータを変えても残響などが途切れない。
+
+```gdscript
+# シンセ（id はサンプルと同じ空間。load_sample で同じ id を使うとサンプラーに置き換わる）
+engine.set_synth(7, {"osc1_wave": 0, "osc1_unison": 7, "cutoff": 3000.0})   # 無ければ作る
+engine.set_synth_param(7, "cutoff", 800.0)                                  # 再生中に変えてよい
+engine.get_synth_catalog()                                                  # パラメータの定義（group で見出し）
+```
 
 ## 外部アセット
 

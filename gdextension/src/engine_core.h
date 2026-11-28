@@ -5,6 +5,7 @@
 // シーケンス差し替え・コマンド投入・サンプル登録だけを行う。
 
 #include "effects.h"
+#include "synth.h"
 
 #include <atomic>
 #include <cmath>
@@ -28,7 +29,12 @@ struct SampleData {
 };
 
 using SamplePtr = std::shared_ptr<const SampleData>;
-using SampleTable = std::unordered_map<int32_t, SamplePtr>;
+// 楽器。サンプラー（sample）かシンセ（synth）のどちらか一方を持つ
+struct Instrument {
+	SamplePtr sample;
+	SynthPtr synth;
+};
+using SampleTable = std::unordered_map<int32_t, Instrument>;
 
 struct NoteEvent {
 	int64_t tick = 0;
@@ -89,6 +95,7 @@ public:
 	int get_ppq() const { return ppq.load(); }
 
 	void set_sample(int32_t p_id, SamplePtr p_sample); // nullptr で削除
+	void set_synth(int32_t p_id, SynthPtr p_synth); // nullptr で削除（同じ id のサンプルも消える）
 	void set_sequence(std::vector<NoteEvent> p_events);
 	void set_loop(int64_t p_start, int64_t p_end, bool p_enabled);
 
@@ -113,6 +120,8 @@ private:
 	struct Voice {
 		bool active = false;
 		SamplePtr sample;
+		SynthPtr synth; // シンセのときだけ（sample は空）
+		SynthVoice sv;
 		double pos = 0.0; // サンプル内の再生位置（フレーム）
 		double step = 1.0; // 1 出力フレームあたりの進み
 		float gain_l = 1.0f;
@@ -125,6 +134,13 @@ private:
 		uint64_t serial = 0; // ボイススチール用の発音順
 		int32_t channel = 0;
 		int32_t track = 0;
+		// シンセ用: このブロックで発音するノート（trigger で予約し、描画のときに note_on する）
+		bool pending_note_on = false;
+		int note_on_offset = 0;
+		int pending_key = 60;
+		bool pending_legato = false;
+		int gate_from = 0; // gate_remaining を数え始めるブロック内の位置
+		uint32_t seed = 1;
 	};
 
 	struct Track {
@@ -143,9 +159,17 @@ private:
 	void mix_tracks(float *p_out, int p_frames);
 
 	void apply_commands();
+	Voice *alloc_voice();
+	void trigger_synth(const NoteEvent &p_note, const SynthPtr &p_synth, int p_offset, double p_ticks_per_frame);
 	void trigger(const NoteEvent &p_note, int p_offset, double p_ticks_per_frame);
 	void render_voices(int p_frames);
 	bool track_has_signal[MAX_TRACKS] = {};
+	void render_synth_voice(Voice &v, int p_frames);
+	float synth_tmp_l[CHUNK] = {};
+	float synth_tmp_r[CHUNK] = {};
+	SynthContext synth_ctx;
+	double free_beats = 0.0;
+	uint32_t synth_seed = 0x9e3779b9u;
 	// 位置は整数フレームで進め、tick とは「基準点（anchor）＋ 経過フレーム × tpf」で対応させる。
 	// tick を浮動小数で積算すると誤差で発音位置が ±1 フレーム揺れるため。
 	double tick_at(int64_t p_frame) const { return anchor_tick + (double)(p_frame - anchor_frame) * anchor_tpf; }

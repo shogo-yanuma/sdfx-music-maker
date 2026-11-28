@@ -23,6 +23,7 @@ struct ParamInfo {
 	int steps = 0; // > 0 なら離散値（min..max を steps 段階）。選択式の表示にも使う
 	bool log = false; // つまみを対数で動かす
 	std::vector<std::string> choices; // 選択式の表示名（steps と同数）
+	std::string group; // 画面でまとめる見出し（シンセ用。エフェクトでは空）
 };
 
 struct EffectInfo {

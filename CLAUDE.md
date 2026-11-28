@@ -37,6 +37,8 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_playlist` | プレイリストの配置・移動・長さ・複製・削除・範囲選択・開始位置・ループ範囲・トラックのミュート・SONG 再生 |
 | `test_mixer_engine` | エンジン単体のミキサー（振り分け・音量・パン・メーター）と各エフェクト・サイドチェイン |
 | `test_mixer` | ミキサー画面の操作・Undo・再生中のメーター・保存と読み込み |
+| `test_synth_engine` | エンジン単体のシンセ（音程・リリース・フィルター・ユニゾン・LFO 同期・モノとグライド） |
+| `test_synth` | シンセのチャンネルの追加・つまみと Undo・プリセット・再生・保存 |
 | `test_ui_main` | メイン画面を組み立て、ステップのドラッグ・ノブ・ドロップ・ソロ・ベロシティ → Undo |
 
 - テストは最後に `RESULT: PASS` / `FAIL` を出す。出力物は `tests/out/`（git 管理外）。
@@ -67,6 +69,9 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 - 色は `AppTheme` の定数を使う。
 - 音量・エフェクトは**エンジン内のミキサー**で処理する（書き出しと同じ音にするため）。Godot の AudioBus には何も挿さない。
   エフェクトのつまみはドラッグ中 `preview_effect_param()`、離したら `set_effect_param(..., p_old)`。
+- シンセの音色（`ChannelData.synth`）や Undo に渡す辞書・配列は**その場で書き換えない**。複製して差し替える
+  （Undo の履歴が同じ辞書を参照しているため。実際にプレビューで履歴が壊れかけた）。
+- シンセのパラメータ定義は C++ の `synth_params()`、プリセットは `SynthCatalog.PRESETS`（既定値からの差分）。
 - エフェクトの種類・パラメータの定義は C++ の `effect_catalog()` が正本。GDScript は `EffectCatalog` 経由で読む。
   エフェクトを足すときは `effects.cpp` のカタログと `create_effect()` に追加し、`test_mixer_engine` に検証を足す。
 - 同梱サンプルを足すときは `tools/import_samples.py`（16bit 化・無音カット・正規化）を通し、

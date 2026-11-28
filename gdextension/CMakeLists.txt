@@ -9,6 +9,7 @@ add_library(sfx_engine SHARED
     src/register_types.cpp
     src/engine_core.cpp
     src/effects.cpp
+    src/synth.cpp
     src/wav_loader.cpp
     src/sfx_engine_stream.cpp
 )

@@ -31,10 +31,24 @@ EngineCore::EngineCore() {
 // メインスレッド側
 // ------------------------------------------------------------
 
+void EngineCore::set_synth(int32_t p_id, SynthPtr p_synth) {
+	auto table = std::make_shared<SampleTable>(*main_samples);
+	if (p_synth) {
+		(*table)[p_id] = Instrument{ nullptr, std::move(p_synth) };
+	} else {
+		table->erase(p_id);
+	}
+	main_samples = table;
+
+	std::lock_guard<std::mutex> lock(shared_mutex);
+	retired_samples.reset();
+	pending_samples = table;
+}
+
 void EngineCore::set_sample(int32_t p_id, SamplePtr p_sample) {
 	auto table = std::make_shared<SampleTable>(*main_samples);
 	if (p_sample) {
-		(*table)[p_id] = std::move(p_sample);
+		(*table)[p_id] = Instrument{ std::move(p_sample), nullptr };
 	} else {
 		table->erase(p_id);
 	}
@@ -148,10 +162,18 @@ void EngineCore::apply_commands() {
 
 void EngineCore::trigger(const NoteEvent &p_note, int p_offset, double p_ticks_per_frame) {
 	auto it = samples->find(p_note.sample_id);
-	if (it == samples->end() || !it->second || it->second->frames() == 0) {
+	if (it == samples->end()) {
 		return;
 	}
-	const SamplePtr &smp = it->second;
+	const Instrument &inst = it->second;
+	if (inst.synth) {
+		trigger_synth(p_note, inst.synth, p_offset, p_ticks_per_frame);
+		return;
+	}
+	if (!inst.sample || inst.sample->frames() == 0) {
+		return;
+	}
+	const SamplePtr &smp = inst.sample;
 
 	// 空きボイスを探す。無ければ一番古いものを奪う
 	Voice *target = nullptr;
@@ -172,6 +194,7 @@ void EngineCore::trigger(const NoteEvent &p_note, int p_offset, double p_ticks_p
 	Voice &v = *target;
 	v.active = true;
 	v.sample = smp;
+	v.synth.reset();
 	v.pos = 0.0;
 	v.step = smp->rate / mix_rate.load() * std::pow(2.0, (p_note.key - smp->root_key) / 12.0);
 	// velocity にはチャンネル音量も掛けて渡されるので、1 を超えてもよい
@@ -191,6 +214,131 @@ void EngineCore::trigger(const NoteEvent &p_note, int p_offset, double p_ticks_p
 	v.serial = ++voice_serial;
 	v.channel = p_note.channel;
 	v.track = std::clamp(p_note.track, 0, MAX_TRACKS - 1);
+}
+
+EngineCore::Voice *EngineCore::alloc_voice() {
+	Voice *oldest = &voices[0];
+	for (Voice &v : voices) {
+		if (!v.active) {
+			return &v;
+		}
+		if (v.serial < oldest->serial) {
+			oldest = &v;
+		}
+	}
+	return oldest;
+}
+
+void EngineCore::trigger_synth(const NoteEvent &p_note, const SynthPtr &p_synth, int p_offset, double p_ticks_per_frame) {
+	const double rate = mix_rate.load();
+	const bool mono = p_synth->get(SP_MONO) >= 0.5f;
+	// ゲート長。長さ 0（試聴など）は 0.3 秒
+	const int64_t gate = p_note.length > 0
+			? std::max<int64_t>(1, (int64_t)std::llround(p_note.length / p_ticks_per_frame))
+			: (int64_t)(0.3 * rate);
+	const float vel = std::clamp(p_note.velocity, 0.0f, 4.0f);
+	const float pan = std::clamp(p_note.pan, -1.0f, 1.0f);
+
+	Voice *target = nullptr;
+	bool legato = false;
+	if (mono) {
+		// 同じチャンネルで鳴っている声があれば、それを引き継ぐ（グライド・レガート）
+		for (Voice &v : voices) {
+			if (v.active && v.synth == p_synth && v.channel == p_note.channel && v.release_step <= 0.0f) {
+				if (!target || v.serial > target->serial) {
+					target = &v;
+				}
+			}
+		}
+		if (target) {
+			legato = !target->sv.is_released() && !target->sv.is_finished();
+			// ほかに同じチャンネルの声が残っていれば離す
+			for (Voice &v : voices) {
+				if (&v != target && v.active && v.synth == p_synth && v.channel == p_note.channel) {
+					v.sv.note_off();
+					v.gate_remaining = -1;
+				}
+			}
+		}
+	}
+	const bool continuing = target != nullptr;
+	if (!target) {
+		target = alloc_voice();
+	}
+	Voice &v = *target;
+	if (!continuing) {
+		v.sample.reset();
+		v.synth = p_synth;
+		v.sv = SynthVoice();
+		v.release_gain = 1.0f;
+		v.release_step = 0.0f;
+		v.start_offset = p_offset;
+	}
+	v.active = true;
+	v.gain_l = vel * std::min(1.0f, 1.0f - pan);
+	v.gain_r = vel * std::min(1.0f, 1.0f + pan);
+	v.note_on_offset = p_offset;
+	v.pending_key = p_note.key;
+	v.pending_legato = legato;
+	v.pending_note_on = true;
+	v.gate_remaining = gate;
+	v.gate_from = p_offset;
+	v.serial = ++voice_serial;
+	v.channel = p_note.channel;
+	v.track = std::clamp(p_note.track, 0, MAX_TRACKS - 1);
+	synth_seed = synth_seed * 1664525u + 1013904223u;
+	v.seed = synth_seed;
+}
+
+void EngineCore::render_synth_voice(Voice &v, int p_frames) {
+	SynthPatch &patch = *v.synth;
+	std::fill(synth_tmp_l, synth_tmp_l + p_frames, 0.0f);
+	std::fill(synth_tmp_r, synth_tmp_r + p_frames, 0.0f);
+	int from = v.start_offset;
+	if (v.pending_note_on) {
+		// 引き継いだ声は、新しいノートの位置までは前の音程のまま鳴らす
+		if (v.note_on_offset > from && !v.sv.is_finished()) {
+			v.sv.render(patch, synth_tmp_l, synth_tmp_r, from, v.note_on_offset, v.gain_l, v.gain_r, synth_ctx);
+		}
+		from = std::max(from, v.note_on_offset);
+		v.sv.note_on(patch, v.pending_key, synth_ctx.rate, v.seed, v.pending_legato);
+		v.pending_note_on = false;
+	}
+	// ゲートが切れる位置で note_off する
+	int to_gate = p_frames;
+	if (v.gate_remaining >= 0) {
+		const int64_t gate_end = (int64_t)std::max(from, v.gate_from) + v.gate_remaining;
+		if (gate_end < p_frames) {
+			to_gate = (int)std::max<int64_t>(from, gate_end);
+		}
+	}
+	v.sv.render(patch, synth_tmp_l, synth_tmp_r, from, to_gate, v.gain_l, v.gain_r, synth_ctx);
+	if (to_gate < p_frames) {
+		v.sv.note_off();
+		v.gate_remaining = -1;
+		v.sv.render(patch, synth_tmp_l, synth_tmp_r, to_gate, p_frames, v.gain_l, v.gain_r, synth_ctx);
+	} else if (v.gate_remaining >= 0) {
+		v.gate_remaining = std::max<int64_t>(0, v.gate_remaining - ((int64_t)p_frames - std::max(from, v.gate_from)));
+	}
+	v.gate_from = 0;
+
+	float *out_l = buf_l(v.track);
+	float *out_r = buf_r(v.track);
+	for (int f = v.start_offset; f < p_frames; ++f) {
+		const float g = v.release_gain;
+		if (v.release_step > 0.0f) {
+			v.release_gain -= v.release_step;
+			if (v.release_gain <= 0.0f) {
+				v.active = false;
+				break;
+			}
+		}
+		out_l[f] += synth_tmp_l[f] * g;
+		out_r[f] += synth_tmp_r[f] * g;
+	}
+	if (v.sv.is_finished()) {
+		v.active = false;
+	}
 }
 
 void EngineCore::reanchor(int64_t p_frame, double p_tick, double p_tpf) {
@@ -216,6 +364,15 @@ void EngineCore::render_voices(int p_frames) {
 	int active = 0;
 	for (Voice &v : voices) {
 		if (!v.active) {
+			continue;
+		}
+		if (v.synth) {
+			track_has_signal[v.track] = true;
+			render_synth_voice(v, p_frames);
+			v.start_offset = 0;
+			if (v.active) {
+				++active;
+			}
 			continue;
 		}
 		const SampleData &s = *v.sample;
@@ -298,6 +455,15 @@ void EngineCore::render_chunk(float *p_out, int p_frames) {
 		}
 	}
 	apply_commands();
+
+	synth_ctx.rate = mix_rate.load();
+	synth_ctx.bpm = bpm.load();
+	synth_ctx.ppq = ppq.load();
+	synth_ctx.playing = playing.load();
+	synth_ctx.free_beats = free_beats;
+	free_beats += (double)p_frames * synth_ctx.bpm / 60.0 / synth_ctx.rate;
+	synth_ctx.block_tick = tick_at(frame_pos);
+	synth_ctx.ticks_per_frame = anchor_tpf;
 
 	if (playing.load() && sequence) {
 		const Sequence &seq = *sequence;

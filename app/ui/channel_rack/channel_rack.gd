@@ -8,8 +8,9 @@ extends VBoxContainer
 
 signal piano_roll_requested(channel: ChannelData)
 signal mixer_requested(track: int)
+signal synth_editor_requested(channel: ChannelData)
 
-enum ChannelMenu { PIANO_ROLL, MIXER, ROUTE_FREE, PREVIEW, RENAME, SETTINGS, REPLACE_SAMPLE, DUPLICATE, MOVE_UP, MOVE_DOWN, DELETE, COLOR_BASE = 100 }
+enum ChannelMenu { PIANO_ROLL, SYNTH, MIXER, ROUTE_FREE, PREVIEW, RENAME, SETTINGS, REPLACE_SAMPLE, DUPLICATE, MOVE_UP, MOVE_DOWN, DELETE, COLOR_BASE = 100 }
 enum PatternMenu { RENAME, DUPLICATE, DELETE }
 
 var _rows: VBoxContainer
@@ -42,12 +43,24 @@ func _ready() -> void:
 	_rows.add_theme_constant_override("separation", 4)
 	content.add_child(_rows)
 
-	var add := Button.new()
-	add.text = "＋ チャンネルを追加"
-	add.tooltip_text = "WAV ファイルを選んでチャンネルを追加（ブラウザやエクスプローラーからドラッグしても追加できます）"
+	var add := MenuButton.new()
+	add.name = "AddChannel"
+	add.text = "＋ チャンネルを追加 ▼"
+	add.flat = false
+	add.tooltip_text = "サンプル（WAV）かシンセのチャンネルを追加（WAV はブラウザやエクスプローラーからドラッグしても追加できます）"
 	add.focus_mode = Control.FOCUS_NONE
 	add.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	add.pressed.connect(func() -> void: _add_dialog.popup_centered_ratio(0.6))
+	var ap := add.get_popup()
+	ap.add_item("サンプル（WAV ファイル）を選ぶ...", 0)
+	ap.add_separator("シンセ")
+	var presets := SynthCatalog.preset_names()
+	for i in presets.size():
+		ap.add_item("シンセ: %s" % presets[i], 100 + i)
+	ap.id_pressed.connect(func(id: int) -> void:
+		if id == 0:
+			_add_dialog.popup_centered_ratio(0.6)
+		else:
+			add_synth(SynthCatalog.preset_names()[id - 100]))
 	content.add_child(add)
 
 	_build_menus_and_dialogs()
@@ -108,6 +121,7 @@ func _build_header() -> Control:
 func _build_menus_and_dialogs() -> void:
 	_channel_menu = PopupMenu.new()
 	_channel_menu.add_item("ピアノロールで開く", ChannelMenu.PIANO_ROLL)
+	_channel_menu.add_item("シンセを編集", ChannelMenu.SYNTH)
 	_channel_menu.add_item("ミキサーで表示", ChannelMenu.MIXER)
 	_channel_menu.add_item("空いているミキサートラックへ送る (Ctrl+L)", ChannelMenu.ROUTE_FREE)
 	_channel_menu.add_item("試聴", ChannelMenu.PREVIEW)
@@ -301,8 +315,9 @@ func _apply_channel_widgets(p_row: Control, p_ch: ChannelData) -> void:
 
 	var selected := p_ch.id == ProjectMgr.selected_channel_id
 	var name_button: Button = p_row.get_node("Name")
-	name_button.text = p_ch.name
-	name_button.tooltip_text = "%s\n%s\nクリック: 選択して試聴 / 右クリック: メニュー\nブラウザからドロップ: サンプル差し替え" % [p_ch.name, p_ch.sample_path]
+	name_button.text = ("♪ " if p_ch.is_synth() else "") + p_ch.name
+	var source := "シンセ（音色は「シンセ」タブで編集）" if p_ch.is_synth() else p_ch.sample_path
+	name_button.tooltip_text = "%s\n%s\nクリック: 選択して試聴 / 右クリック: メニュー\nブラウザからドロップ: サンプル差し替え" % [p_ch.name, source]
 	var nb := AppTheme.flat(AppTheme.PANEL_HEADER.lightened(0.12) if selected else AppTheme.PANEL_HEADER, 3, Vector4(10, 4, 8, 4))
 	nb.border_width_left = 4
 	nb.border_color = p_ch.color
@@ -337,6 +352,7 @@ func replace_sample(p_ch: ChannelData, p_path: String) -> void:
 		return
 	var values := SampleInfo.lookup(p_path)
 	values["sample_path"] = p_path
+	values["type"] = ChannelData.TYPE_SAMPLER # シンセに WAV をドロップしたらサンプラーに変わる
 	if p_ch.name == p_ch.sample_path.get_file().get_basename():
 		values["name"] = p_path.get_file().get_basename()
 	ProjectMgr.update_channel(p_ch, values, "サンプルの差し替え")
@@ -347,6 +363,7 @@ func _open_channel_menu(p_ch: ChannelData) -> void:
 	_menu_channel = p_ch
 	var index := ProjectMgr.project.channels.find(p_ch)
 	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.MOVE_UP), index <= 0)
+	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.SYNTH), not p_ch.is_synth())
 	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.MOVE_DOWN), index >= ProjectMgr.project.channels.size() - 1)
 	UiUtil.popup_at_mouse(_channel_menu, self)
 
@@ -361,6 +378,8 @@ func _on_channel_menu(p_id: int) -> void:
 	match p_id:
 		ChannelMenu.PIANO_ROLL:
 			piano_roll_requested.emit(ch)
+		ChannelMenu.SYNTH:
+			synth_editor_requested.emit(ch)
 		ChannelMenu.MIXER:
 			mixer_requested.emit(ch.mixer_track)
 		ChannelMenu.ROUTE_FREE:
@@ -371,7 +390,10 @@ func _on_channel_menu(p_id: int) -> void:
 			_text_dialog.ask("チャンネル名の変更", ch.name, func(t: String) -> void:
 				ProjectMgr.update_channel(ch, {"name": t}, "名前の変更"))
 		ChannelMenu.SETTINGS:
-			_settings_dialog.open(ch)
+			if ch.is_synth():
+				synth_editor_requested.emit(ch)
+			else:
+				_settings_dialog.open(ch)
 		ChannelMenu.REPLACE_SAMPLE:
 			_replace_dialog.popup_centered_ratio(0.6)
 		ChannelMenu.DUPLICATE:
@@ -428,3 +450,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		if ch:
 			_route_to_free_track(ch)
 			get_viewport().set_input_as_handled()
+
+
+## シンセのチャンネルを追加して、シンセの編集画面を開く
+func add_synth(p_preset: String) -> void:
+	var ch: ChannelData = ProjectMgr.add_synth_channel(p_preset if p_preset != "初期化" else "Synth", p_preset)
+	synth_editor_requested.emit(ch)
+	AudioEngine.preview_channel(ch, 60, ProjectMgr.project.ppq)

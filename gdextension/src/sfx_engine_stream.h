@@ -22,6 +22,8 @@ class SfxEngineStream : public AudioStream {
 	// エフェクトは GDScript 側の id で管理する（同じ id・種類なら作り直さず、状態を保つ）
 	std::unordered_map<int64_t, sfx::EffectPtr> effects_by_id;
 	std::vector<int64_t> track_effect_ids[sfx::EngineCore::MAX_TRACKS];
+	// シンセの音色はチャンネル id ごとに持ち続ける（つまみの変更は作り直さずに反映する）
+	std::unordered_map<int64_t, sfx::SynthPtr> synths;
 
 protected:
 	static void _bind_methods();
@@ -37,6 +39,11 @@ public:
 	// サンプル
 	bool load_sample(int p_id, const String &p_path, int p_root_key, bool p_one_shot, double p_release_sec);
 	void unload_sample(int p_id);
+
+	// シンセ（id はサンプルと同じ空間。同じ id のサンプルは置き換わる）
+	Array get_synth_catalog() const;
+	void set_synth(int p_id, const Dictionary &p_params);
+	void set_synth_param(int p_id, const String &p_name, float p_value);
 
 	// テンポ・シーケンス
 	void set_tempo(double p_bpm);

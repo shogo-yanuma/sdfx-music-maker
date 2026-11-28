@@ -8,7 +8,7 @@ var _routed: Label
 var _list: VBoxContainer
 var _add: MenuButton
 var _structure := [] # 今表示している [トラック番号, エフェクト id...]。変わったら作り直す
-var _widgets := {} # effect id -> { param name -> Knob | OptionButton, "_value:" + name -> Label, "_enabled" -> CheckBox }
+var _widgets := {} # effect id -> { param name -> ParamControl, "_enabled" -> CheckBox }
 
 
 func _ready() -> void:
@@ -76,13 +76,7 @@ func _refresh() -> void:
 			continue
 		(w["_enabled"] as CheckBox).set_pressed_no_signal(e.enabled)
 		for pi in EffectCatalog.info(e.type).params:
-			var v: float = e.params.get(pi.name, pi.default)
-			var ctl = w.get(pi.name)
-			if ctl is Knob:
-				ctl.set_value_no_signal(EffectCatalog.value_to_norm(pi, v))
-			elif ctl is OptionButton:
-				ctl.select(clampi(roundi(v - float(pi.min)), 0, ctl.item_count - 1))
-			(w["_value:" + pi.name] as Label).text = EffectCatalog.format_value(pi, v)
+			(w[pi.name] as ParamControl).set_value_no_signal(e.params.get(pi.name, pi.default))
 
 
 func _update_header() -> void:
@@ -164,46 +158,9 @@ func _make_slot(p_effect: EffectData, p_slot: int, p_count: int) -> Control:
 
 
 func _make_param(p_effect: EffectData, p_info: Dictionary, r_widgets: Dictionary) -> Control:
-	var box := VBoxContainer.new()
-	box.custom_minimum_size = Vector2(76, 0)
-	box.add_theme_constant_override("separation", 1)
-	var title := Label.new()
-	title.text = p_info.label
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 11)
-	title.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
-	box.add_child(title)
-	var value_label := Label.new()
-	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	value_label.add_theme_font_size_override("font_size", 11)
 	var pname: String = p_info.name
-
-	var choices: PackedStringArray = p_info.get("choices", PackedStringArray())
-	if not choices.is_empty():
-		var ob := OptionButton.new()
-		ob.focus_mode = Control.FOCUS_NONE
-		ob.add_theme_font_size_override("font_size", 12)
-		for i in choices.size():
-			ob.add_item(choices[i], i)
-		ob.item_selected.connect(func(i: int) -> void:
-			ProjectMgr.set_effect_param(p_effect, pname, float(p_info.min) + i))
-		box.add_child(ob)
-		r_widgets[pname] = ob
-	else:
-		var k := Knob.new(p_info.label, 0.0, 1.0, EffectCatalog.value_to_norm(p_info, p_info.default))
-		k.custom_minimum_size = Vector2(36, 36)
-		k.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		k.format_value = func(n: float) -> String:
-			return EffectCatalog.format_value(p_info, EffectCatalog.norm_to_value(p_info, n))
-		k.value_changed.connect(func(n: float) -> void:
-			var val := EffectCatalog.norm_to_value(p_info, n)
-			value_label.text = EffectCatalog.format_value(p_info, val)
-			ProjectMgr.preview_effect_param(p_effect, pname, val))
-		k.edit_committed.connect(func(old_n: float, new_n: float) -> void:
-			ProjectMgr.set_effect_param(p_effect, pname,
-				EffectCatalog.norm_to_value(p_info, new_n), EffectCatalog.norm_to_value(p_info, old_n)))
-		box.add_child(k)
-		r_widgets[pname] = k
-	box.add_child(value_label)
-	r_widgets["_value:" + pname] = value_label
-	return box
+	var pc := ParamControl.new(p_info, float(p_effect.params.get(pname, p_info.default)))
+	pc.previewed.connect(func(v: float) -> void: ProjectMgr.preview_effect_param(p_effect, pname, v))
+	pc.committed.connect(func(v: float, old: float) -> void: ProjectMgr.set_effect_param(p_effect, pname, v, old))
+	r_widgets[pname] = pc
+	return pc

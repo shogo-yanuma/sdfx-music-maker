@@ -12,6 +12,8 @@ signal selected_channel_changed
 signal selected_mixer_track_changed
 ## エフェクトのつまみをドラッグ中（Undo 未登録）に値が変わった。AudioEngine がすぐエンジンへ送る
 signal effect_param_previewed(effect: EffectData, param: String, value: float)
+## シンセのつまみをドラッグ中（Undo 未登録）に値が変わった
+signal synth_param_previewed(channel: ChannelData, param: String, value: float)
 
 const KIND_TEMPO := &"tempo"
 const KIND_CHANNELS := &"channels"
@@ -712,3 +714,73 @@ func route_channel_to_free_track(p_channel: ChannelData) -> int:
 		set_channel_mixer_track(p_channel, i)
 		select_mixer_track(i)
 	return i
+
+
+# ------------------------------------------------------------
+# シンセ
+# ------------------------------------------------------------
+
+## シンセのチャンネルを追加して選択する。空いているミキサートラックがあれば、そこへ送る
+func add_synth_channel(p_name: String, p_preset := SynthCatalog.DEFAULT_PRESET, p_index := -1) -> ChannelData:
+	var ch := ChannelData.new()
+	ch.id = project.new_id()
+	ch.name = p_name
+	ch.type = ChannelData.TYPE_SYNTH
+	ch.one_shot = false
+	ch.synth = SynthCatalog.preset_params(p_preset)
+	ch.color = AppTheme.CHANNEL_COLORS[project.channels.size() % AppTheme.CHANNEL_COLORS.size()]
+	var index := p_index if p_index >= 0 else project.channels.size()
+	var prev_selected := selected_channel_id
+	# 空いているインサートへ送り、名前と色を引き継がせる（追加と同じ Undo にまとめる）
+	var track := free_mixer_track()
+	var t: MixerTrackData = project.mixer_track(track) if track > 0 else null
+	var old_name := t.name if t else ""
+	var old_color := t.color if t else Color()
+	UndoMgr.perform("シンセの追加 (%s)" % p_name,
+		func() -> void:
+			if t:
+				ch.mixer_track = track
+				t.name = ch.name
+				t.color = ch.color
+			_insert_channel(ch, index)
+			project_changed.emit(KIND_MIXER)
+			select_channel(ch.id),
+		func() -> void:
+			_erase_channel(ch)
+			if t:
+				t.name = old_name
+				t.color = old_color
+			project_changed.emit(KIND_MIXER)
+			select_channel(prev_selected))
+	return ch
+
+
+## Undo を登録せずにシンセのパラメータを反映する（つまみのドラッグ中）。最後に set_synth_param(..., p_old) で確定する
+func preview_synth_param(p_channel: ChannelData, p_param: String, p_value: float) -> void:
+	# 辞書は Undo の履歴からも参照されているので、その場で書き換えずに複製して差し替える
+	var d := p_channel.synth.duplicate()
+	d[p_param] = p_value
+	p_channel.synth = d
+	synth_param_previewed.emit(p_channel, p_param, p_value)
+
+
+## シンセのパラメータを変える。preview_synth_param() で反映済みなら変更前の値を p_old に渡す
+func set_synth_param(p_channel: ChannelData, p_param: String, p_value: float, p_old := NAN) -> void:
+	var old_value: float = p_old if not is_nan(p_old) else float(p_channel.synth.get(p_param, p_value))
+	var new_dict := p_channel.synth.duplicate()
+	new_dict[p_param] = p_value
+	var old_dict := p_channel.synth.duplicate()
+	old_dict[p_param] = old_value
+	if old_dict == new_dict:
+		return
+	var label: String = SynthCatalog.param_info(p_param).get("label", p_param)
+	var group: String = SynthCatalog.param_info(p_param).get("group", "")
+	var action := "%s %s" % [group, label]
+	if is_nan(p_old):
+		update_channel(p_channel, {"synth": new_dict}, action)
+	else:
+		update_channel(p_channel, {"synth": new_dict}, action, {"synth": old_dict})
+
+
+func apply_synth_preset(p_channel: ChannelData, p_preset: String) -> void:
+	update_channel(p_channel, {"synth": SynthCatalog.preset_params(p_preset)}, "プリセット「%s」" % p_preset)

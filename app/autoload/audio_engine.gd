@@ -37,6 +37,8 @@ func _ready() -> void:
 	ProjectMgr.current_pattern_changed.connect(_rebuild_sequence)
 	ProjectMgr.effect_param_previewed.connect(func(e: EffectData, p_name: String, v: float) -> void:
 		stream.set_effect_param(e.id, p_name, v))
+	ProjectMgr.synth_param_previewed.connect(func(ch: ChannelData, p_name: String, v: float) -> void:
+		stream.set_synth_param(ch.id, p_name, v))
 	_on_project_replaced()
 
 
@@ -154,6 +156,11 @@ func _sync_samples() -> void:
 	var alive := {}
 	for ch in ProjectMgr.project.channels:
 		alive[ch.id] = true
+		if ch.is_synth():
+			# 音色のオブジェクトはエンジン側で持ち続けるので、毎回まとめて値を送ってよい
+			stream.set_synth(ch.id, ch.synth)
+			_loaded[ch.id] = ["synth"]
+			continue
 		var key := [ch.sample_path, ch.root_key, ch.one_shot, ch.release]
 		if _loaded.get(ch.id) == key:
 			continue

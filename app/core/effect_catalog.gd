@@ -68,6 +68,14 @@ static func format_value(p_info: Dictionary, p_value: float) -> String:
 			return "%.3f 拍" % p_value
 		":1":
 			return "%.1f:1" % p_value
+		"oct":
+			return "%+d oct" % roundi(p_value) if int(p_info.get("steps", 0)) > 1 else "%+.2f oct" % p_value
+		"半音":
+			return "%+d 半音" % roundi(p_value) if int(p_info.get("steps", 0)) > 1 else "%.1f 半音" % p_value
+		"cent":
+			return "%+d cent" % roundi(p_value)
+		"声":
+			return "%d 声" % roundi(p_value)
 		_:
 			return "%d%%" % roundi(p_value * 100.0)
 

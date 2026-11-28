@@ -20,6 +20,9 @@ SfxEngineStream::SfxEngineStream() {
 void SfxEngineStream::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("load_sample", "id", "path", "root_key", "one_shot", "release_sec"), &SfxEngineStream::load_sample, DEFVAL(60), DEFVAL(true), DEFVAL(0.005));
 	ClassDB::bind_method(D_METHOD("unload_sample", "id"), &SfxEngineStream::unload_sample);
+	ClassDB::bind_method(D_METHOD("get_synth_catalog"), &SfxEngineStream::get_synth_catalog);
+	ClassDB::bind_method(D_METHOD("set_synth", "id", "params"), &SfxEngineStream::set_synth);
+	ClassDB::bind_method(D_METHOD("set_synth_param", "id", "name", "value"), &SfxEngineStream::set_synth_param);
 
 	ClassDB::bind_method(D_METHOD("set_tempo", "bpm"), &SfxEngineStream::set_tempo);
 	ClassDB::bind_method(D_METHOD("get_tempo"), &SfxEngineStream::get_tempo);
@@ -80,12 +83,68 @@ bool SfxEngineStream::load_sample(int p_id, const String &p_path, int p_root_key
 	smp->root_key = p_root_key;
 	smp->one_shot = p_one_shot;
 	smp->release_sec = p_release_sec;
+	synths.erase(p_id);
 	core->set_sample(p_id, smp);
 	return true;
 }
 
 void SfxEngineStream::unload_sample(int p_id) {
+	synths.erase(p_id);
 	core->set_sample(p_id, nullptr);
+}
+
+static Dictionary param_to_dict(const sfx::ParamInfo &pi) {
+	Dictionary pd;
+	pd["name"] = String::utf8(pi.name.c_str());
+	pd["label"] = String::utf8(pi.label.c_str());
+	pd["min"] = pi.min;
+	pd["max"] = pi.max;
+	pd["default"] = pi.def;
+	pd["unit"] = String::utf8(pi.unit.c_str());
+	pd["steps"] = pi.steps;
+	pd["log"] = pi.log;
+	pd["group"] = String::utf8(pi.group.c_str());
+	PackedStringArray choices;
+	for (const std::string &c : pi.choices) {
+		choices.push_back(String::utf8(c.c_str()));
+	}
+	pd["choices"] = choices;
+	return pd;
+}
+
+Array SfxEngineStream::get_synth_catalog() const {
+	Array out;
+	for (const sfx::ParamInfo &pi : sfx::synth_params()) {
+		out.push_back(param_to_dict(pi));
+	}
+	return out;
+}
+
+void SfxEngineStream::set_synth(int p_id, const Dictionary &p_params) {
+	sfx::SynthPtr patch;
+	auto it = synths.find(p_id);
+	const bool created = it == synths.end();
+	if (created) {
+		patch = std::make_shared<sfx::SynthPatch>();
+		synths[p_id] = patch;
+	} else {
+		patch = it->second;
+	}
+	Array keys = p_params.keys();
+	for (int64_t k = 0; k < keys.size(); ++k) {
+		const String key = keys[k];
+		patch->set_param(sfx::synth_param_index(key.utf8().get_data()), (float)(double)p_params[key]);
+	}
+	if (created) {
+		core->set_synth(p_id, patch);
+	}
+}
+
+void SfxEngineStream::set_synth_param(int p_id, const String &p_name, float p_value) {
+	auto it = synths.find(p_id);
+	if (it != synths.end()) {
+		it->second->set_param(sfx::synth_param_index(p_name.utf8().get_data()), p_value);
+	}
 }
 
 void SfxEngineStream::set_tempo(double p_bpm) {
@@ -184,21 +243,7 @@ Array SfxEngineStream::get_effect_catalog() const {
 		d["label"] = String::utf8(e.label.c_str());
 		Array params;
 		for (const sfx::ParamInfo &pi : e.params) {
-			Dictionary pd;
-			pd["name"] = String::utf8(pi.name.c_str());
-			pd["label"] = String::utf8(pi.label.c_str());
-			pd["min"] = pi.min;
-			pd["max"] = pi.max;
-			pd["default"] = pi.def;
-			pd["unit"] = String::utf8(pi.unit.c_str());
-			pd["steps"] = pi.steps;
-			pd["log"] = pi.log;
-			PackedStringArray choices;
-			for (const std::string &c : pi.choices) {
-				choices.push_back(String::utf8(c.c_str()));
-			}
-			pd["choices"] = choices;
-			params.push_back(pd);
+			params.push_back(param_to_dict(pi));
 		}
 		d["params"] = params;
 		out.push_back(d);
