@@ -26,7 +26,8 @@ app/
 │   ├── undo_mgr.gd      Undo/Redo の履歴（UndoRedo のラッパー）
 │   ├── project_mgr.gd   編集中のプロジェクト。編集・保存・読み込みの窓口
 │   ├── audio_engine.gd  SfxEngineStream とトランスポート。プロジェクトの変更を音に反映
-│   └── live_input.gd    鍵盤での演奏と録音（MIDI キーボード・PC キーボード）
+│   ├── live_input.gd    鍵盤での演奏と録音（MIDI キーボード・PC キーボード）
+│   └── mcp_server.gd    MCP サーバー（127.0.0.1 の HTTP。AI から操作する）
 ├── audio/        エンジン周りの GDScript（キット定義など）
 ├── core/         画面に依存しないロジック
 │   ├── model/    SongProject / ChannelData / PatternData / NoteData / ClipData / MixerTrackData / EffectData
@@ -40,6 +41,7 @@ app/
 │   ├── midi_importer.gd      MIDI → チャンネル・パターン・クリップの組み立て
 │   ├── sequence_compiler.gd  プロジェクト → エンジン用イベント列
 │   └── path_util.gd          保存時の相対パス変換
+├── mcp/          MCP のツール（McpTools: AI から呼べる操作の定義と実行）
 ├── scenes/main/  メイン画面（レイアウト・メニュー・ファイル操作）
 └── ui/           transport_bar / channel_rack / piano_roll / playlist / mixer / synth / automation / export / midi / browser / common
 bin/              GDExtension の .gdextension と、ビルドした DLL（DLL は git 管理外）
@@ -138,6 +140,19 @@ docs/             計画と設計メモ
   選択中のチャンネルにまとめる。
 - 曲を 4〜64 小節ごとのパターンに分け、**中身が同じ区間は同じパターンを使い回す**。プレイリストの空いているトラックに並べる。
 - テンポを MIDI に合わせるかを選べる。読み込み全体が 1 回の「元に戻す」。
+
+### AI から操作する（MCP。ツール → MCP サーバー）
+
+1. アプリの「ツール」→「MCP サーバー（Claude などの AI から操作）」をオンにする（次回からも自動で起動）。
+2. 「ツール」→「Claude Code への登録コマンドをコピー」で出るコマンドを、ターミナルで 1 回だけ実行する:
+   `claude mcp add --transport http --scope user sdfx-music-maker http://127.0.0.1:47820/mcp`（どのフォルダからでも使える）
+3. Claude Code から「Wobble Bass で 2 小節のベースを作って」などと頼むと、アプリの画面で曲が組み上がっていく。
+
+- 127.0.0.1（この PC）からだけ接続できる。ブラウザから他のサイト経由で呼ばれないよう、Origin も確かめる。
+- AI の操作も普通の編集と同じく **Ctrl+Z で戻せる**（ステータスバーに AI が呼んだ操作が出る）。
+- ツール: 曲の取得・部品の一覧、テンポ、チャンネル（シンセ / サンプル）、シンセの音色、パターン、ノート（音名・16 分単位でも書ける）、
+  プレイリストのクリップとトラック、ミキサー・エフェクト、オートメーション（実際の単位で指定・あとから曲線や周期を変更・繰り返し）、再生・停止、Undo / Redo、
+  保存、OGG / WAV・SDFX への書き出し、MIDI の読み込み。
 
 ### SDFX に書き出し（Ctrl+E）
 

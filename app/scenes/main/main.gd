@@ -16,6 +16,7 @@ enum MenuId {
 	CLEAR_RECENT,
 	UNDO, REDO,
 	VIEW_PLAYLIST, VIEW_CHANNEL_RACK, VIEW_PIANO_ROLL, VIEW_MIXER, VIEW_SYNTH, VIEW_AUTOMATION, VIEW_BROWSER,
+	MCP_TOGGLE, MCP_COPY_COMMAND,
 }
 
 const TAB_CHANNEL_RACK := 0
@@ -28,6 +29,7 @@ var _file_menu: PopupMenu
 var _recent_menu: PopupMenu
 var _edit_menu: PopupMenu
 var _view_menu: PopupMenu
+var _tools_menu: PopupMenu
 var _browser: Control
 var _playlist: Control
 var _bottom_tabs: TabContainer
@@ -51,6 +53,8 @@ func _ready() -> void:
 	ProjectMgr.project_replaced.connect(_update_title)
 	ProjectMgr.dirty_changed.connect(func(_d: bool) -> void: _update_title())
 	UndoMgr.history_changed.connect(_update_edit_menu)
+	McpServer.tool_called.connect(func(name: String, ok: bool) -> void:
+		set_status("AI（MCP）: %s %s" % [name, "" if ok else "（失敗）"]))
 	_update_title()
 	_update_edit_menu()
 	set_status("Space: 再生/停止   F5: プレイリスト   F6: チャンネルラック   F7: ピアノロール   F9: ミキサー   F10: シンセ   F11: オートメーション")
@@ -166,6 +170,12 @@ func _build_menu_bar() -> Control:
 	_add_item(_view_menu, "ミキサー", MenuId.VIEW_MIXER, KEY_F9)
 	_add_item(_view_menu, "シンセ", MenuId.VIEW_SYNTH, KEY_F10)
 	_add_item(_view_menu, "オートメーション", MenuId.VIEW_AUTOMATION, KEY_F11)
+
+	_tools_menu = _add_menu(bar, "ツール")
+	_tools_menu.add_check_item("MCP サーバー（Claude などの AI から操作）", MenuId.MCP_TOGGLE)
+	_tools_menu.set_item_tooltip(0, "オンにすると、この PC の AI ツールから曲を編集できるようになります（127.0.0.1 のみ）")
+	_tools_menu.add_item("Claude Code への登録コマンドをコピー", MenuId.MCP_COPY_COMMAND)
+	_tools_menu.about_to_popup.connect(_refresh_tools_menu)
 	return wrap
 
 
@@ -248,6 +258,17 @@ func _on_menu(p_id: int) -> void:
 			save()
 		MenuId.SAVE_AS:
 			_show_file_dialog(MenuId.SAVE_AS)
+		MenuId.MCP_TOGGLE:
+			McpServer.set_enabled(not McpServer.is_running())
+			if McpServer.is_running():
+				set_status("MCP サーバーを起動しました: %s（ツール →「登録コマンドをコピー」で Claude Code に登録できます）" % McpServer.url())
+			elif not McpServer.error.is_empty():
+				_show_error(McpServer.error)
+			else:
+				set_status("MCP サーバーを止めました")
+		MenuId.MCP_COPY_COMMAND:
+			DisplayServer.clipboard_set(McpServer.claude_command())
+			set_status("コピーしました: %s" % McpServer.claude_command())
 		MenuId.IMPORT_MIDI:
 			midi_dialog.pick_file()
 		MenuId.EXPORT_SDFX:
@@ -342,6 +363,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	elif key.keycode == KEY_SPACE and not key.ctrl_pressed:
 		AudioEngine.toggle_play()
 		get_viewport().set_input_as_handled()
+
+
+func _refresh_tools_menu() -> void:
+	var i := _tools_menu.get_item_index(MenuId.MCP_TOGGLE)
+	_tools_menu.set_item_checked(i, McpServer.is_running())
+	_tools_menu.set_item_text(i, "MCP サーバー（Claude などの AI から操作）" + ("  — %s" % McpServer.url() if McpServer.is_running() else ""))
 
 
 func _update_edit_menu() -> void:

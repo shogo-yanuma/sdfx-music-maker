@@ -20,6 +20,7 @@ UndoMgr="*res://app/autoload/undo_mgr.gd"
 ProjectMgr="*res://app/autoload/project_mgr.gd"
 AudioEngine="*res://app/autoload/audio_engine.gd"
 LiveInput="*res://app/autoload/live_input.gd"
+McpServer="*res://app/autoload/mcp_server.gd"
 
 [display]
 
