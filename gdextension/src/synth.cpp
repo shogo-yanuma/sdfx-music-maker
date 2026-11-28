@@ -312,6 +312,9 @@ void SynthVoice::render(const SynthPatch &P_, float *p_out_l, float *p_out_r, in
 	}
 	double sub_dt = 0.0;
 	float fg = 0, fa1 = 0, fa2 = 0, fa3 = 0;
+	// ローパス 24dB の 1 段目はレゾナンスなし（バターワース）。2 段とも共振させると山が掛け算になり、音量が 10 倍以上に跳ねる
+	constexpr float K_FLAT = 1.41421356f;
+	float fb1 = 0, fb2 = 0, fb3 = 0;
 	float lfo = 0.0f;
 
 	for (int i = p_from; i < p_to; ++i) {
@@ -372,18 +375,30 @@ void SynthVoice::render(const SynthPatch &P_, float *p_out_l, float *p_out_r, in
 			fa1 = 1.0f / (1.0f + fg * (fg + k));
 			fa2 = fg * fa1;
 			fa3 = fg * fa2;
+			fb1 = 1.0f / (1.0f + fg * (fg + K_FLAT));
+			fb2 = fg * fb1;
+			fb3 = fg * fb2;
 		}
 		const int stages = fmode == 3 ? 2 : 1;
 		float io[2] = { l, r };
 		for (int st = 0; st < stages; ++st) {
+			const bool flat = stages == 2 && st == 0;
+			const float c1 = flat ? fb1 : fa1, c2 = flat ? fb2 : fa2, c3 = flat ? fb3 : fa3;
 			for (int ch = 0; ch < 2; ++ch) {
 				const float v0 = io[ch];
 				const float v3 = v0 - ic2[st][ch];
-				const float v1 = fa1 * ic1[st][ch] + fa2 * v3;
-				const float v2 = ic2[st][ch] + fa2 * ic1[st][ch] + fa3 * v3;
+				const float v1 = c1 * ic1[st][ch] + c2 * v3;
+				const float v2 = ic2[st][ch] + c2 * ic1[st][ch] + c3 * v3;
 				ic1[st][ch] = 2.0f * v1 - ic1[st][ch];
 				ic2[st][ch] = 2.0f * v2 - ic2[st][ch];
 				io[ch] = (fmode == 0 || fmode == 3) ? v2 : (fmode == 1 ? v0 - k * v1 - v2 : v1);
+			}
+		}
+		// 強いレゾナンスの山だけを丸める（振幅 1 までは素通し、最大 2）
+		for (int ch = 0; ch < 2; ++ch) {
+			const float ax = std::fabs(io[ch]);
+			if (ax > 1.0f) {
+				io[ch] = std::copysign(2.0f - 1.0f / ax, io[ch]);
 			}
 		}
 

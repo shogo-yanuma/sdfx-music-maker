@@ -660,6 +660,10 @@ void EngineCore::mix_tracks(float *p_out, int p_frames) {
 	ProcessContext ctx;
 	ctx.rate = mix_rate.load();
 	ctx.bpm = bpm.load();
+	ctx.playing = playing.load();
+	ctx.tick = synth_ctx.block_tick; // ブロックの先頭の位置
+	ctx.ticks_per_frame = anchor_tpf;
+	ctx.ppq = ppq.load();
 	ctx.key_l = key_l_ptr;
 	ctx.key_r = key_r_ptr;
 	ctx.track_count = MAX_TRACKS;

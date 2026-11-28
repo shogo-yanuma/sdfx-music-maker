@@ -39,6 +39,11 @@ const EffectInfo *find_effect_info(const std::string &p_type);
 struct ProcessContext {
 	double rate = 44100.0;
 	double bpm = 120.0;
+	// 曲の位置（トランスゲートなど拍に合わせるエフェクト用）。playing でないときは自分で拍を数える
+	bool playing = false;
+	double tick = 0.0; // このブロックの先頭の tick
+	double ticks_per_frame = 0.0;
+	int ppq = 96;
 	// サイドチェイン用。各ミキサートラックのエフェクト前の信号（track_count 本）
 	const float *const *key_l = nullptr;
 	const float *const *key_r = nullptr;

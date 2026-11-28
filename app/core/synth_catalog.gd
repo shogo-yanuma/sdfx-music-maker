@@ -50,6 +50,49 @@ const PRESETS := {
 		"osc1_wave": 1, "osc1_level": 0.8, "spread": 0.0, "cutoff": 20000.0,
 		"amp_attack": 0.5, "amp_decay": 200.0, "amp_sustain": 0.7, "amp_release": 40.0, "volume": 0.4,
 	},
+	# フューチャーベースの和音（コンプのサイドチェインやトランスゲートと合わせると定番の「うねる和音」になる）
+	"Future Bass Chord": {
+		"osc1_wave": 0, "osc1_unison": 7, "osc1_detune": 0.5, "osc1_level": 0.75,
+		"osc2_wave": 1, "osc2_unison": 3, "osc2_detune": 0.25, "osc2_level": 0.3,
+		"spread": 1.0, "cutoff": 5000.0, "resonance": 0.1,
+		"amp_attack": 5.0, "amp_decay": 600.0, "amp_sustain": 0.7, "amp_release": 400.0, "volume": 0.4,
+	},
+	# グロウル（唸るベース）: バンドパスを 16 分のノコギリ LFO で揺らす
+	"Growl Bass": {
+		"osc1_wave": 0, "osc1_octave": -1, "osc1_level": 0.8,
+		"osc2_wave": 1, "osc2_octave": -1, "osc2_fine": 10.0, "osc2_level": 0.6,
+		"sub_level": 0.5, "spread": 0.2, "mono": 1,
+		"filter_mode": 2, "cutoff": 700.0, "resonance": 0.6,
+		"lfo_wave": 2, "lfo_rate": 4, "lfo_cutoff": 2.5, "lfo_retrig": 0,
+		"amp_attack": 1.0, "amp_sustain": 1.0, "amp_release": 60.0, "volume": 0.55,
+	},
+	# フーバー: 太いデチューンのノコギリをグライドさせる（レイブ・ハードコア系）
+	"Hoover": {
+		"osc1_wave": 0, "osc1_octave": -1, "osc1_unison": 7, "osc1_detune": 0.8, "osc1_level": 0.8,
+		"osc2_wave": 0, "osc2_unison": 3, "osc2_detune": 0.5, "osc2_level": 0.5,
+		"spread": 1.0, "mono": 1, "glide": 120.0, "cutoff": 4500.0, "resonance": 0.15,
+		"lfo_wave": 0, "lfo_rate": 4, "lfo_pitch": 0.3, "lfo_retrig": 0,
+		"amp_attack": 3.0, "amp_sustain": 1.0, "amp_release": 200.0, "volume": 0.45,
+	},
+	# ブラス系のスタブ（短く刻む和音）
+	"Brass Stab": {
+		"osc1_wave": 0, "osc1_unison": 3, "osc1_detune": 0.25, "osc1_level": 0.8,
+		"osc2_wave": 0, "osc2_fine": 7.0, "osc2_level": 0.6,
+		"cutoff": 600.0, "resonance": 0.15, "filter_env": 3.5, "fenv_attack": 15.0, "fenv_decay": 250.0, "fenv_sustain": 0.3,
+		"amp_attack": 5.0, "amp_decay": 300.0, "amp_sustain": 0.7, "amp_release": 120.0, "volume": 0.5,
+	},
+	# アルペジオ向けの短いプラック
+	"Arp Pluck": {
+		"osc1_wave": 1, "osc1_level": 0.7, "osc2_wave": 0, "osc2_octave": 1, "osc2_level": 0.35,
+		"spread": 0.4, "cutoff": 500.0, "resonance": 0.3, "filter_env": 5.0, "fenv_decay": 90.0, "fenv_sustain": 0.0,
+		"amp_attack": 0.3, "amp_decay": 180.0, "amp_sustain": 0.0, "amp_release": 80.0, "volume": 0.55,
+	},
+	# ノイズのライザー: フィルターの周波数をオートメーションで上げていくとビルドアップの「シューッ」になる
+	"Noise Riser": {
+		"osc1_wave": 4, "osc1_level": 0.7, "spread": 1.0,
+		"filter_mode": 1, "cutoff": 600.0, "resonance": 0.35,
+		"amp_attack": 2000.0, "amp_sustain": 1.0, "amp_release": 800.0, "volume": 0.35,
+	},
 }
 
 static var _params: Array = []

@@ -132,6 +132,14 @@
 - 開発用の DLL も最適化してビルドするようにした（RelWithDebInfo）。2 分のシンセ曲の書き出しが 13 秒 → 4 秒。
 - テスト: `test_export`（KSH の書式・描画・OGG/WAV の読み戻し・譜面を残すこと・ソロ・書き出し画面）を追加。
 
+## フェーズ11 以降の追加
+
+- 起動時に前回のプロジェクト（最近使った一覧の先頭）を開く。無い・読めないときは新規。
+- 音作りの拡充: エフェクトにコーラス・フランジャー・フェイザー・ビットクラッシャー・トランスゲート（ProcessContext に曲の位置を渡して拍に同期）。
+  シンセのプリセットに Future Bass Chord / Growl Bass / Hoover / Brass Stab / Arp Pluck / Noise Riser。
+- 修正: シンセのローパス 24dB で 2 段ともレゾナンスを掛けていて、Wobble Bass のピークが 7 倍（約 +17dB）になっていた。
+  1 段目をバターワースにし、振幅 1 を超える山だけを丸めるようにした。プリセットが鳴る・発散しないことを test_synth_engine で確認。
+
 ## フェーズ11の結果
 
 - アプリ内蔵の MCP サーバー（`McpServer` autoload）: 127.0.0.1 の TCPServer で HTTP を受け、POST /mcp の JSON-RPC

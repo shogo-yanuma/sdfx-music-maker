@@ -76,6 +76,8 @@ static func format_value(p_info: Dictionary, p_value: float) -> String:
 			return "%+d cent" % roundi(p_value)
 		"声":
 			return "%d 声" % roundi(p_value)
+		"bit":
+			return "%d bit" % roundi(p_value)
 		_:
 			return "%d%%" % roundi(p_value * 100.0)
 

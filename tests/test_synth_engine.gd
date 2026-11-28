@@ -22,6 +22,7 @@ func _initialize() -> void:
 	_test_live_param_and_replace()
 	_test_preview_ends()
 	_test_live_notes()
+	_test_presets_sound()
 	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
 	quit(1 if _failed > 0 else 0)
 
@@ -204,3 +205,24 @@ func _test_live_notes() -> void:
 	e.all_notes_off()
 	e.render_offline(RATE / 4, RATE)
 	_check(e.get_active_voice_count() == 0, "all_notes_off で止まる")
+
+
+func _test_presets_sound() -> void:
+	print("[presets] どのプリセットも鳴り、発散しない")
+	for name in SynthCatalog.preset_names():
+		var e := SfxEngineStream.new()
+		e.set_tempo(BPM)
+		e.set_ppq(PPQ)
+		e.set_synth(ID, SynthCatalog.preset_params(name))
+		e.set_sequence([{"tick": 0, "length": PPQ * 2, "sample": ID, "key": 48, "channel": 1}])
+		e.transport_play()
+		var f := e.render_offline(RATE, RATE)
+		var pk := 0.0
+		var bad := false
+		for v in f:
+			if is_nan(v.x) or is_nan(v.y):
+				bad = true
+				break
+			pk = maxf(pk, maxf(absf(v.x), absf(v.y)))
+		var r := _rms(f, 0, RATE)
+		_check(not bad and r > 0.003 and pk < 1.5, "%s (rms %.3f, peak %.2f)" % [name, r, pk])

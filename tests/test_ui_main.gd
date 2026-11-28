@@ -137,6 +137,23 @@ func _run() -> void:
 	_check(not Array(AppSettings.recent_projects()).has(missing), "存在しないファイルは一覧から外れる")
 	main._error_dialog.hide()
 
+	print("[startup] 起動時に前回のプロジェクトを開く")
+	var last := ProjectSettings.globalize_path("res://tests/out/startup_last.sfxproj")
+	pm.project.bpm = 133.0
+	pm.save_project(last)
+	pm.new_project()
+	_check(main.open_last_project() == last and is_equal_approx(pm.project.bpm, 133.0) and not pm.is_dirty(), "最後に保存したプロジェクトを開く")
+	DirAccess.remove_absolute(last)
+	pm.new_project()
+	_check(main.open_last_project() == "" and pm.file_path.is_empty(), "ファイルが無くなっていたら新規のまま")
+	var broken := ProjectSettings.globalize_path("res://tests/out/startup_broken.sfxproj")
+	var bf := FileAccess.open(broken, FileAccess.WRITE)
+	bf.store_string("{ broken")
+	bf.close()
+	AppSettings.add_recent_project(broken)
+	_check(main.open_last_project() == "" and pm.file_path.is_empty() and pm.project.channels.size() > 0, "読めないファイルなら新規")
+	DirAccess.remove_absolute(broken)
+
 	print("[title] ウィンドウタイトル")
 	pm.set_bpm(128.0)
 	await process_frame

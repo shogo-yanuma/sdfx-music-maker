@@ -107,6 +107,47 @@ std::vector<EffectInfo> build_catalog() {
 		param("mix", "ミックス", 0.0f, 1.0f, 1.0f, ""),
 	} });
 
+	c.push_back({ "chorus", "コーラス", {
+		param("rate", "速さ", 0.05f, 5.0f, 0.8f, "Hz", true),
+		param("depth", "深さ", 0.0f, 1.0f, 0.5f, ""),
+		param("delay", "ディレイ", 5.0f, 30.0f, 12.0f, "ms"),
+		param("width", "ステレオ幅", 0.0f, 1.0f, 1.0f, ""),
+		param("mix", "ミックス", 0.0f, 1.0f, 0.5f, ""),
+	} });
+
+	c.push_back({ "flanger", "フランジャー", {
+		param("rate", "速さ", 0.02f, 5.0f, 0.25f, "Hz", true),
+		param("depth", "深さ", 0.0f, 1.0f, 0.7f, ""),
+		param("feedback", "フィードバック", -0.95f, 0.95f, 0.6f, ""),
+		param("mix", "ミックス", 0.0f, 1.0f, 0.5f, ""),
+	} });
+
+	c.push_back({ "phaser", "フェイザー", {
+		param("rate", "速さ", 0.02f, 5.0f, 0.4f, "Hz", true),
+		param("depth", "深さ", 0.0f, 1.0f, 0.8f, ""),
+		param("feedback", "フィードバック", 0.0f, 0.9f, 0.5f, ""),
+		choice("stages", "段数", 0.0f, 1.0f, { "4", "8", "12" }),
+		param("mix", "ミックス", 0.0f, 1.0f, 0.5f, ""),
+	} });
+
+	{
+		ParamInfo bits = param("bits", "ビット数", 1.0f, 16.0f, 6.0f, "bit");
+		bits.steps = 16;
+		c.push_back({ "bitcrusher", "ビットクラッシャー", {
+			bits,
+			param("rate", "サンプルレート", 200.0f, 44100.0f, 8000.0f, "Hz", true),
+			param("mix", "ミックス", 0.0f, 1.0f, 1.0f, ""),
+			param("output", "出力", -24.0f, 6.0f, 0.0f, "dB"),
+		} });
+	}
+
+	c.push_back({ "trancegate", "トランスゲート", {
+		choice("rate", "刻み", 0.0f, 2.0f, { "1/4", "1/8", "1/16", "1/32", "1/8 3連", "1/16 3連", "付点 1/8" }),
+		param("duty", "長さ", 0.05f, 1.0f, 0.5f, ""),
+		param("smooth", "なめらかさ", 0.5f, 30.0f, 3.0f, "ms", true),
+		param("depth", "深さ", 0.0f, 1.0f, 1.0f, ""),
+	} });
+
 	c.push_back({ "limiter", "リミッター", {
 		param("gain", "入力ゲイン", 0.0f, 12.0f, 0.0f, "dB"),
 		param("ceiling", "シーリング", -12.0f, 0.0f, -0.3f, "dB"),
@@ -496,6 +537,222 @@ public:
 	}
 };
 
+// ------------------------------------------------------------
+// 変調ディレイ（コーラス・フランジャー共通）
+// ------------------------------------------------------------
+struct ModDelayLine {
+	std::vector<float> buf;
+	int64_t write = 0;
+
+	void init(size_t p_size) { buf.assign(p_size, 0.0f); }
+	void push(float p_x) {
+		buf[write] = p_x;
+		write = (write + 1) % (int64_t)buf.size();
+	}
+	// p_delay フレーム前（直前に push したものが 0）を線形補間で読む
+	float read(double p_delay) const {
+		const int64_t size = (int64_t)buf.size();
+		double rp = (double)(write - 1) - std::clamp(p_delay, 0.0, (double)size - 3.0);
+		while (rp < 0.0) {
+			rp += (double)size;
+		}
+		const int64_t i0 = (int64_t)rp;
+		const int64_t i1 = (i0 + 1) % size;
+		const float fr = (float)(rp - (double)i0);
+		return buf[i0] + (buf[i1] - buf[i0]) * fr;
+	}
+};
+
+constexpr double TAU = 6.283185307179586;
+
+// コーラス: 声を 2 つずつ（LFO の位相を半周ずらして）重ねる。右は width に応じて位相をずらす
+class ChorusFx : public Effect {
+	ModDelayLine line[2];
+	double phase = 0.0;
+
+public:
+	ChorusFx(const EffectInfo &p_info, double p_rate) :
+			Effect(p_info) {
+		const size_t n = (size_t)(std::max(p_rate, 48000.0) * 0.08) + 4;
+		line[0].init(n);
+		line[1].init(n);
+	}
+
+	void process(float *p_l, float *p_r, int p_frames, const ProcessContext &p_ctx) override {
+		const double rate = p_ctx.rate;
+		const double inc = p(0) / rate;
+		const double depth = p(1) * 0.006 * rate; // 最大 6ms 揺らす
+		const double base = p(2) * 0.001 * rate;
+		const double width = p(3) * 0.25; // 右の位相のずれ（周期の割合）
+		const float mix = p(4);
+		float *io[2] = { p_l, p_r };
+		for (int i = 0; i < p_frames; ++i) {
+			for (int ch = 0; ch < 2; ++ch) {
+				const float x = io[ch][i];
+				line[ch].push(x);
+				const double ph = phase + (ch == 1 ? width : 0.0);
+				const double d1 = base + depth * 0.5 * (1.0 + std::sin(TAU * ph));
+				const double d2 = base + depth * 0.5 * (1.0 + std::sin(TAU * (ph + 0.5)));
+				const float wet = 0.5f * (line[ch].read(d1) + line[ch].read(d2));
+				io[ch][i] = x * (1.0f - mix) + wet * mix;
+			}
+			phase += inc;
+			if (phase >= 1.0) {
+				phase -= 1.0;
+			}
+		}
+	}
+};
+
+// フランジャー: 0.2〜5ms の短いディレイを揺らしてフィードバックする（ジェット音）
+class FlangerFx : public Effect {
+	ModDelayLine line[2];
+	float fb_state[2] = {};
+	double phase = 0.0;
+
+public:
+	FlangerFx(const EffectInfo &p_info, double p_rate) :
+			Effect(p_info) {
+		const size_t n = (size_t)(std::max(p_rate, 48000.0) * 0.02) + 4;
+		line[0].init(n);
+		line[1].init(n);
+	}
+
+	void process(float *p_l, float *p_r, int p_frames, const ProcessContext &p_ctx) override {
+		const double rate = p_ctx.rate;
+		const double inc = p(0) / rate;
+		const double min_d = 0.0002 * rate;
+		const double range = p(1) * 0.0048 * rate;
+		const float fb = p(2);
+		const float mix = p(3);
+		float *io[2] = { p_l, p_r };
+		for (int i = 0; i < p_frames; ++i) {
+			for (int ch = 0; ch < 2; ++ch) {
+				const float x = io[ch][i];
+				const double ph = phase + (ch == 1 ? 0.25 : 0.0);
+				const double d = min_d + range * 0.5 * (1.0 + std::sin(TAU * ph));
+				line[ch].push(std::clamp(x + fb_state[ch] * fb, -4.0f, 4.0f));
+				const float wet = line[ch].read(d);
+				fb_state[ch] = wet;
+				io[ch][i] = x * (1.0f - mix) + wet * mix;
+			}
+			phase += inc;
+			if (phase >= 1.0) {
+				phase -= 1.0;
+			}
+		}
+	}
+};
+
+// フェイザー: 1 次オールパスを 4/8/12 段つなぎ、周波数を LFO で 200Hz〜6kHz に動かす
+class PhaserFx : public Effect {
+	static constexpr int MAX_STAGES = 12;
+	float x1[2][MAX_STAGES] = {}, y1[2][MAX_STAGES] = {};
+	float last[2] = {};
+	double phase = 0.0;
+
+public:
+	using Effect::Effect;
+
+	void process(float *p_l, float *p_r, int p_frames, const ProcessContext &p_ctx) override {
+		const double rate = p_ctx.rate;
+		const double inc = p(0) / rate;
+		const double depth = p(1);
+		const float fb = p(2);
+		const int stages = 4 * (1 + (int)std::lround(p(3)));
+		const float mix = p(4);
+		const double fmin = 200.0, fmax = std::min(6000.0, rate * 0.45);
+		float *io[2] = { p_l, p_r };
+		for (int i = 0; i < p_frames; ++i) {
+			for (int ch = 0; ch < 2; ++ch) {
+				const double ph = phase + (ch == 1 ? 0.25 : 0.0);
+				const double m = 0.5 * (1.0 + std::sin(TAU * ph)) * depth;
+				const double f = fmin * std::pow(fmax / fmin, m);
+				const double t = std::tan(3.14159265358979 * f / rate);
+				const float a = (float)((1.0 - t) / (1.0 + t));
+				const float x = io[ch][i];
+				float s = x + last[ch] * fb;
+				for (int k = 0; k < stages; ++k) {
+					const float y = -a * s + x1[ch][k] + a * y1[ch][k];
+					x1[ch][k] = s;
+					y1[ch][k] = y;
+					s = y;
+				}
+				last[ch] = s;
+				io[ch][i] = x * (1.0f - mix) + s * mix;
+			}
+			phase += inc;
+			if (phase >= 1.0) {
+				phase -= 1.0;
+			}
+		}
+	}
+};
+
+// ビットクラッシャー: 量子化（ビット数）とサンプルレートの間引き（直前の値を保つ）
+class BitcrusherFx : public Effect {
+	float hold[2] = {};
+	double acc = 1.0;
+
+public:
+	using Effect::Effect;
+
+	void process(float *p_l, float *p_r, int p_frames, const ProcessContext &p_ctx) override {
+		const int bits = std::clamp((int)std::lround(p(0)), 1, 16);
+		const float levels = (float)(1 << (bits - 1));
+		const double step = std::min(1.0, (double)p(1) / p_ctx.rate);
+		const float mix = p(2);
+		const float out = db_to_lin(p(3));
+		for (int i = 0; i < p_frames; ++i) {
+			acc += step;
+			if (acc >= 1.0) {
+				acc -= 1.0;
+				hold[0] = std::round(std::clamp(p_l[i], -1.0f, 1.0f) * levels) / levels;
+				hold[1] = std::round(std::clamp(p_r[i], -1.0f, 1.0f) * levels) / levels;
+			}
+			p_l[i] = (p_l[i] * (1.0f - mix) + hold[0] * mix) * out;
+			p_r[i] = (p_r[i] * (1.0f - mix) + hold[1] * mix) * out;
+		}
+	}
+};
+
+// トランスゲート: 曲の拍に合わせて音を刻む。再生中は曲の位置に合わせ、止まっているときは自分で数える
+class TranceGateFx : public Effect {
+	double free_beats = 0.0;
+	float env = 1.0f;
+
+public:
+	using Effect::Effect;
+
+	static double cycle_beats(int p_index) {
+		static const double BEATS[] = { 1.0, 0.5, 0.25, 0.125, 1.0 / 3.0, 1.0 / 6.0, 0.75 };
+		return BEATS[std::clamp(p_index, 0, 6)];
+	}
+
+	void process(float *p_l, float *p_r, int p_frames, const ProcessContext &p_ctx) override {
+		const double cycle = cycle_beats((int)std::lround(p(0)));
+		const double duty = p(1);
+		const float coef = follow_coef(p(2) * 0.001, p_ctx.rate);
+		const float depth = p(3);
+		const double beats_per_frame = p_ctx.bpm / 60.0 / p_ctx.rate;
+		const bool synced = p_ctx.playing && p_ctx.ticks_per_frame > 0.0;
+		const double start_beats = synced ? p_ctx.tick / (double)p_ctx.ppq : free_beats;
+		for (int i = 0; i < p_frames; ++i) {
+			const double b = start_beats + (double)i * beats_per_frame;
+			double ph = std::fmod(b / cycle, 1.0);
+			if (ph < 0.0) {
+				ph += 1.0;
+			}
+			const float target = ph < duty ? 1.0f : 0.0f;
+			env += (target - env) * coef;
+			const float g = 1.0f - depth * (1.0f - env);
+			p_l[i] *= g;
+			p_r[i] *= g;
+		}
+		free_beats = start_beats + (double)p_frames * beats_per_frame;
+	}
+};
+
 } // namespace
 
 const std::vector<EffectInfo> &effect_catalog() {
@@ -565,6 +822,21 @@ EffectPtr create_effect(const std::string &p_type, double p_rate) {
 	}
 	if (p_type == "distortion") {
 		return std::make_shared<DistortionFx>(*info);
+	}
+	if (p_type == "chorus") {
+		return std::make_shared<ChorusFx>(*info, p_rate);
+	}
+	if (p_type == "flanger") {
+		return std::make_shared<FlangerFx>(*info, p_rate);
+	}
+	if (p_type == "phaser") {
+		return std::make_shared<PhaserFx>(*info);
+	}
+	if (p_type == "bitcrusher") {
+		return std::make_shared<BitcrusherFx>(*info);
+	}
+	if (p_type == "trancegate") {
+		return std::make_shared<TranceGateFx>(*info);
 	}
 	if (p_type == "limiter") {
 		return std::make_shared<LimiterFx>(*info);

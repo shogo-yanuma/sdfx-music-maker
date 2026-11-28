@@ -27,6 +27,10 @@ func _initialize() -> void:
 	_test_sidechain()
 	_test_distortion()
 	_test_limiter()
+	_test_chorus()
+	_test_flanger_phaser()
+	_test_bitcrusher()
+	_test_trancegate()
 	_test_effect_state_kept()
 	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
 	quit(1 if _failed > 0 else 0)
@@ -117,7 +121,7 @@ func _test_catalog() -> void:
 	for d in e.get_effect_catalog():
 		types.append(d.type)
 		_check(not (d.params as Array).is_empty(), "%s にパラメータがある" % d.type)
-	for t in ["filter", "eq", "delay", "reverb", "compressor", "distortion", "limiter"]:
+	for t in ["filter", "eq", "delay", "reverb", "compressor", "distortion", "limiter", "chorus", "flanger", "phaser", "bitcrusher", "trancegate"]:
 		_check(types.has(t), "カタログに %s" % t)
 	_check(e.get_mixer_track_count() == 33, "トラック数 33（マスター＋32）")
 
@@ -292,6 +296,90 @@ func _test_limiter() -> void:
 	_check(pk <= 0.5013, "ピークがシーリング -6dB 以下 (%.4f)" % pk)
 	_check(_rms(f, RATE / 4, RATE / 2) > 0.3, "音は残っている")
 
+
+
+## 窓ごとの RMS の最大 / 最小（揺れの大きさ）
+func _rms_swing(f: PackedVector2Array, from: int, to: int, win: int) -> float:
+	var lo := INF
+	var hi := 0.0
+	var i := from
+	while i + win <= to:
+		var r := _rms(f, i, i + win)
+		lo = minf(lo, r)
+		hi = maxf(hi, r)
+		i += win
+	return hi / maxf(lo, 1e-6)
+
+
+func _test_chorus() -> void:
+	print("[chorus]")
+	var dry := _render_note(_new_engine(), SINE_1K, 1, RATE / 2)
+	var e := _new_engine()
+	e.set_track_effects(1, [_fx(1, "chorus", {"mix": 0.0})])
+	var f0 := _render_note(e, SINE_1K, 1, RATE / 2)
+	var same := true
+	for i in range(1000, 5000):
+		same = same and absf(f0[i].x - dry[i].x) < 1e-5
+	_check(same, "ミックス 0 なら元の音のまま")
+	e = _new_engine()
+	e.set_track_effects(1, [_fx(1, "chorus", {"mix": 1.0, "depth": 1.0, "rate": 2.0, "width": 1.0})])
+	var f := _render_note(e, SINE_1K, 1, RATE)
+	var diff := 0.0
+	for i in range(RATE / 4, RATE):
+		diff += absf(f[i].x - f[i].y)
+	_check(diff / (RATE * 0.75) > 0.02, "左右で違う音になる（広がる） (%.3f)" % (diff / (RATE * 0.75)))
+	_check(_rms(f, RATE / 4, RATE) > 0.1 and _peak(f) < 1.0, "音量は保たれる (rms %.2f)" % _rms(f, RATE / 4, RATE))
+
+
+func _test_flanger_phaser() -> void:
+	print("[flanger / phaser]")
+	var e := _new_engine()
+	e.set_track_effects(1, [_fx(1, "flanger", {"rate": 2.0, "depth": 1.0, "feedback": 0.7, "mix": 0.5})])
+	var f := _render_note(e, SINE_1K, 1, RATE)
+	var sw := _rms_swing(f, RATE / 4, RATE, 512)
+	_check(sw > 1.5, "フランジャー: 音量がうねる（%.1f 倍）" % sw)
+	_check(_peak(f) < 2.0, "フランジャー: 発散しない (%.2f)" % _peak(f))
+	e = _new_engine()
+	e.set_track_effects(1, [_fx(1, "phaser", {"rate": 2.0, "depth": 1.0, "feedback": 0.6, "mix": 0.5, "stages": 1})])
+	f = _render_note(e, SINE_1K, 1, RATE)
+	sw = _rms_swing(f, RATE / 4, RATE, 512)
+	_check(sw > 1.3, "フェイザー: 音量がうねる（%.1f 倍）" % sw)
+	_check(_peak(f) < 2.0, "フェイザー: 発散しない (%.2f)" % _peak(f))
+
+
+func _test_bitcrusher() -> void:
+	print("[bitcrusher]")
+	var e := _new_engine()
+	e.set_track_effects(1, [_fx(1, "bitcrusher", {"bits": 2, "rate": 44100.0, "mix": 1.0})])
+	var f := _render_note(e, SINE_LOUD, 1, RATE / 4)
+	var levels := {}
+	for i in range(1000, RATE / 4):
+		levels[snappedf(f[i].x, 0.001)] = true
+	_check(levels.size() <= 5, "2 ビットなら段階は 5 つ以下 (%d)" % levels.size())
+	e = _new_engine()
+	e.set_track_effects(1, [_fx(1, "bitcrusher", {"bits": 16, "rate": 1000.0, "mix": 1.0})])
+	f = _render_note(e, SINE_1K, 1, RATE / 2)
+	var changes := 0
+	for i in range(1001, RATE / 2):
+		if f[i].x != f[i - 1].x:
+			changes += 1
+	_check(changes <= 520 and changes > 100, "1000Hz に間引くと値の変わる回数が減る（0.5 秒で %d 回）" % changes)
+
+
+func _test_trancegate() -> void:
+	print("[trancegate]")
+	var e := _new_engine()
+	e.set_track_effects(1, [_fx(1, "trancegate", {"rate": 1, "duty": 0.5, "smooth": 0.5, "depth": 1.0})])
+	var f := _render_note(e, SINE_1K, 1, FRAMES_PER_BEAT * 2)
+	var eighth := FRAMES_PER_BEAT / 2
+	_check(_rms(f, 500, eighth / 2 - 500) > 0.2, "8 分の前半は鳴る (%.3f)" % _rms(f, 500, eighth / 2 - 500))
+	_check(_rms(f, eighth / 2 + 500, eighth - 500) < 0.005, "後半は止まる (%.4f)" % _rms(f, eighth / 2 + 500, eighth - 500))
+	_check(_rms(f, eighth + 500, eighth * 3 / 2 - 500) > 0.2, "次の 8 分でまた鳴る（曲の拍に合う）")
+	e = _new_engine()
+	e.set_track_effects(1, [_fx(1, "trancegate", {"rate": 1, "duty": 0.5, "smooth": 0.5, "depth": 0.5})])
+	f = _render_note(e, SINE_1K, 1, FRAMES_PER_BEAT)
+	var ratio := _rms(f, eighth / 2 + 500, eighth - 500) / _rms(f, 500, eighth / 2 - 500)
+	_check(absf(ratio - 0.5) < 0.05, "深さ 0.5 なら半分の音量 (%.2f)" % ratio)
 
 func _test_effect_state_kept() -> void:
 	print("[state] 同じ id で set_track_effects し直してもディレイの残りが続く")

@@ -58,6 +58,7 @@ func _ready() -> void:
 	_update_title()
 	_update_edit_menu()
 	set_status("Space: 再生/停止   F5: プレイリスト   F6: チャンネルラック   F7: ピアノロール   F9: ミキサー   F10: シンセ   F11: オートメーション")
+	open_last_project.call_deferred()
 
 
 # ------------------------------------------------------------
@@ -333,6 +334,25 @@ func _on_recent_menu(p_id: int) -> void:
 
 
 ## 最近使ったプロジェクトを開く。ファイルが無くなっていたら一覧から外す
+## 起動直後: 前回開いていた（最後に開いた・保存した）プロジェクトを開く。
+## 無くなっていたり読めなかったりしたら新規のまま。開いたファイルのパスを返す（開かなければ空）
+func open_last_project() -> String:
+	var recent := AppSettings.recent_projects()
+	if recent.is_empty():
+		return ""
+	var path := recent[0]
+	if not FileAccess.file_exists(path):
+		set_status("前回のプロジェクトが見つからないので、新規で始めました: " + path)
+		return ""
+	var err := ProjectMgr.open_project(path)
+	if not err.is_empty():
+		ProjectMgr.new_project()
+		set_status("前回のプロジェクトを開けなかったので、新規で始めました（%s）" % err)
+		return ""
+	set_status("前回のプロジェクトを開きました: " + path)
+	return path
+
+
 func open_recent(p_path: String) -> void:
 	if not FileAccess.file_exists(p_path):
 		AppSettings.remove_recent_project(p_path)
