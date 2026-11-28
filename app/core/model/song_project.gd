@@ -1,0 +1,181 @@
+class_name SongProject
+extends RefCounted
+## 1 曲分のデータ。`.sfxproj`（JSON）に保存する。
+## このクラスと配下のモデルは「データの入れ物」に徹し、変更通知や Undo は ProjectMgr 側で扱う。
+
+const FILE_FORMAT := "sfxproj"
+const FORMAT_VERSION := 1
+
+var title := "Untitled"
+var bpm := 120.0
+var beats_per_bar := 4
+var beat_unit := 4
+var ppq := 96
+var next_id := 1
+var channels: Array[ChannelData] = []
+var patterns: Array[PatternData] = []
+var clips: Array[ClipData] = []
+
+
+func new_id() -> int:
+	next_id += 1
+	return next_id - 1
+
+
+# ---- 時間 ----
+
+func ticks_per_beat() -> int:
+	return ppq * 4 / beat_unit
+
+
+func ticks_per_bar() -> int:
+	return ticks_per_beat() * beats_per_bar
+
+
+func ticks_per_step() -> int:
+	return ppq / 4 # 16 分音符
+
+
+## "小節:拍:tick"（1 始まり）。FL Studio の表示に合わせる
+func format_position(p_tick: float) -> String:
+	var t := maxi(0, int(p_tick))
+	var bar := t / ticks_per_bar()
+	var beat := (t % ticks_per_bar()) / ticks_per_beat()
+	var sub := t % ticks_per_beat()
+	return "%d:%d:%02d" % [bar + 1, beat + 1, sub]
+
+
+# ---- 検索 ----
+
+func find_channel(p_id: int) -> ChannelData:
+	for c in channels:
+		if c.id == p_id:
+			return c
+	return null
+
+
+func find_pattern(p_id: int) -> PatternData:
+	for p in patterns:
+		if p.id == p_id:
+			return p
+	return null
+
+
+## プレイリストの最後のクリップの終わり（小節単位に切り上げ）
+func song_length_ticks() -> int:
+	var end := 0
+	for c in clips:
+		end = maxi(end, c.start_tick + c.effective_length(self))
+	var bar := ticks_per_bar()
+	return maxi(bar, ceili(float(end) / bar) * bar)
+
+
+# ---- 保存形式 ----
+
+func to_dict(p_project_dir := "") -> Dictionary:
+	var ch := []
+	for c in channels:
+		ch.append(c.to_dict(p_project_dir))
+	var pa := []
+	for p in patterns:
+		pa.append(p.to_dict())
+	var cl := []
+	for c in clips:
+		cl.append(c.to_dict())
+	return {
+		"format": FILE_FORMAT,
+		"version": FORMAT_VERSION,
+		"title": title,
+		"bpm": bpm,
+		"time_signature": [beats_per_bar, beat_unit],
+		"ppq": ppq,
+		"next_id": next_id,
+		"channels": ch,
+		"patterns": pa,
+		"clips": cl,
+	}
+
+
+static func from_dict(d: Dictionary, p_project_dir := "") -> SongProject:
+	var p := SongProject.new()
+	p.title = str(d.get("title", "Untitled"))
+	p.bpm = float(d.get("bpm", 120.0))
+	var ts: Array = d.get("time_signature", [4, 4])
+	p.beats_per_bar = int(ts[0]) if ts.size() > 0 else 4
+	p.beat_unit = int(ts[1]) if ts.size() > 1 else 4
+	p.ppq = int(d.get("ppq", 96))
+	p.next_id = int(d.get("next_id", 1))
+	for cd in d.get("channels", []):
+		p.channels.append(ChannelData.from_dict(cd, p_project_dir))
+	for pd in d.get("patterns", []):
+		p.patterns.append(PatternData.from_dict(pd))
+	for cd in d.get("clips", []):
+		p.clips.append(ClipData.from_dict(cd))
+	return p
+
+
+func save_to_file(p_path: String) -> Error:
+	var f := FileAccess.open(p_path, FileAccess.WRITE)
+	if f == null:
+		return FileAccess.get_open_error()
+	f.store_string(JSON.stringify(to_dict(p_path.get_base_dir()), "\t", false))
+	f.close()
+	return OK
+
+
+## 読めなかったときは null を返し、理由を r_error[0] に入れる
+static func load_from_file(p_path: String, r_error: Array = []) -> SongProject:
+	var text := FileAccess.get_file_as_string(p_path)
+	if text.is_empty():
+		r_error.append("ファイルを読めませんでした: %s" % error_string(FileAccess.get_open_error()))
+		return null
+	var json := JSON.new()
+	if json.parse(text) != OK:
+		r_error.append("JSON の解析に失敗しました（%d 行目）: %s" % [json.get_error_line() + 1, json.get_error_message()])
+		return null
+	var d = json.data
+	if typeof(d) != TYPE_DICTIONARY or d.get("format") != FILE_FORMAT:
+		r_error.append("SDFX Music Maker のプロジェクトファイルではありません")
+		return null
+	if int(d.get("version", 0)) > FORMAT_VERSION:
+		r_error.append("新しいバージョンで保存されたファイルです（version %d）" % int(d.get("version")))
+		return null
+	return from_dict(d, p_path.get_base_dir())
+
+
+# ---- 新規作成 ----
+
+## 新規プロジェクト。同梱キットのチャンネルと、簡単なビートの入ったパターン 1 を用意する
+static func create_default() -> SongProject:
+	var p := SongProject.new()
+	var kit := [
+		# [名前, KitBasic の id, 色, one_shot, 音量]
+		["Kick", 0, Color(0.9, 0.45, 0.35), true, 0.9],
+		["Snare", 1, Color(0.9, 0.7, 0.35), true, 0.8],
+		["Clap", 2, Color(0.85, 0.8, 0.45), true, 0.6],
+		["Hat", 3, Color(0.5, 0.8, 0.55), true, 0.5],
+		["Open Hat", 4, Color(0.45, 0.75, 0.75), true, 0.4],
+		["Pluck", 7, Color(0.6, 0.6, 0.95), false, 0.7],
+	]
+	for k in kit:
+		var c := ChannelData.new()
+		c.id = p.new_id()
+		c.name = k[0]
+		c.color = k[2]
+		c.sample_path = KitBasic.DIR + KitBasic.SAMPLES[k[1]][0]
+		c.root_key = KitBasic.SAMPLES[k[1]][1]
+		c.one_shot = k[3]
+		c.volume = k[4]
+		p.channels.append(c)
+
+	var pat := PatternData.new()
+	pat.id = p.new_id()
+	pat.name = "Pattern 1"
+	var step := p.ticks_per_step()
+	var beat := {0: [0, 4, 8, 12], 1: [4, 12], 3: [0, 2, 4, 6, 8, 10, 12, 14]}
+	for ch_index in beat:
+		for s in beat[ch_index]:
+			pat.notes.append(NoteData.create(p.channels[ch_index].id, s * step, step))
+	p.patterns.append(pat)
+	p.clips.append(ClipData.create(0, 0, pat.id))
+	return p

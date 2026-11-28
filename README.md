@@ -1,0 +1,88 @@
+# SDFX Music Maker
+
+自作リズムゲーム **SoundFreaX** 用の楽曲制作を主目的とした、デスクトップ向け DAW。
+単独の DAW としても使えるよう、SDFX2 本体とは別アプリとして作る。
+
+- Engine: **Godot 4.7**（UI・データは GDScript）
+- 音声エンジン: **C++ GDExtension**（`gdextension/`、godot-cpp を submodule で同梱）
+- 操作感の目標: FL Studio（モバイル版を含む）のパターン → プレイリストの流れ
+
+## セットアップ
+
+```bash
+git clone --recursive <repo>        # 既に clone 済みなら: git submodule update --init
+python tools/gen_kit_basic.py       # 検証用ドラムキットを合成（samples/kit_basic/）
+tools/build_engine.sh               # 音声エンジンをビルド → bin/*.dll
+```
+
+必要なもの: Visual Studio 2022 以降の C++ ツール、CMake 3.17+、Python 3。
+DLL が無い状態で Godot エディタを開くと `SfxEngineStream` が見つからないエラーになる。
+
+## ディレクトリ構成
+
+```
+app/
+├── autoload/     シングルトン
+│   ├── undo_mgr.gd      Undo/Redo の履歴（UndoRedo のラッパー）
+│   ├── project_mgr.gd   編集中のプロジェクト。編集・保存・読み込みの窓口
+│   └── audio_engine.gd  SfxEngineStream とトランスポート。プロジェクトの変更を音に反映
+├── audio/        エンジン周りの GDScript（キット定義など）
+├── core/         画面に依存しないロジック
+│   ├── model/    SongProject / ChannelData / PatternData / NoteData / ClipData
+│   ├── sequence_compiler.gd  プロジェクト → エンジン用イベント列
+│   └── path_util.gd          保存時の相対パス変換
+├── scenes/main/  メイン画面（レイアウト・メニュー・ファイル操作）
+└── ui/           transport_bar / channel_rack / browser / common(テーマ)
+bin/              GDExtension の .gdextension と、ビルドした DLL（DLL は git 管理外）
+gdextension/
+├── CMakeLists.txt
+├── godot-cpp/    submodule（Godot 4.7 の API 定義を同梱した master を固定）
+└── src/
+    ├── engine_core.*        Godot 非依存のエンジン本体（シーケンサー・ボイス・ミックス）
+    ├── sfx_engine_stream.*  AudioStream として Godot に公開するラッパー
+    └── wav_loader.*         WAV デコーダ
+samples/          同梱音源
+tests/            ヘッドレスで回す検証スクリプト（tools/run_tests.sh で一括実行）
+tools/            ビルド・素材生成スクリプト
+docs/             計画と設計メモ
+```
+
+## 操作（現時点）
+
+| 操作 | キー |
+|---|---|
+| 再生 / 停止 | Space |
+| 新規 / 開く / 保存 / 名前を付けて保存 | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S |
+| 元に戻す / やり直し | Ctrl+Z / Ctrl+Y（Ctrl+Shift+Z） |
+| プレイリスト / チャンネルラック / ピアノロール / ブラウザ / ミキサー | F5 / F6 / F7 / F8 / F9 |
+| ステップ入力 / 削除 | 左クリック・ドラッグ / 右クリック・ドラッグ |
+
+## プロジェクトファイル（.sfxproj）
+
+JSON。`format: "sfxproj"` と `version` を持ち、新しい version のファイルは読み込みを拒否する。
+音源のパスは `res://`（同梱）、`./`（プロジェクトと同じフォルダ以下）、絶対パスのいずれか。
+
+## 音声エンジンの使い方（GDScript）
+
+```gdscript
+var engine := SfxEngineStream.new()
+engine.load_sample(0, "res://samples/kit_basic/kick.wav", 60, true)  # id, path, 原音の鍵盤, one_shot
+engine.set_tempo(120.0)
+engine.set_ppq(96)
+engine.set_sequence([{"tick": 0, "sample": 0}, {"tick": 96, "sample": 0}])
+engine.set_loop(0, 384, true)
+
+var player := AudioStreamPlayer.new()
+player.stream = engine
+add_child(player)
+player.play()              # ストリームは常時再生しておく
+engine.transport_play()    # 再生・停止はエンジン側のトランスポートで行う
+```
+
+イベントの Dictionary: `tick`, `length`（tick）, `sample`, `key`（MIDI 番号）, `velocity`, `pan`, `channel`。
+
+## 外部アセット
+
+| アセット | 出典 | ライセンス |
+|---|---|---|
+| `samples/kit_basic/*` | `tools/gen_kit_basic.py` で合成（自作） | CC0 |

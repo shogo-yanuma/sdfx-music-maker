@@ -1,0 +1,199 @@
+#include "sfx_engine_stream.h"
+#include "wav_loader.h"
+
+#include <godot_cpp/classes/audio_frame.hpp>
+#include <godot_cpp/classes/audio_server.hpp>
+#include <godot_cpp/classes/file_access.hpp>
+#include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
+
+#include <vector>
+
+namespace godot {
+
+SfxEngineStream::SfxEngineStream() {
+	core = std::make_shared<sfx::EngineCore>();
+}
+
+void SfxEngineStream::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("load_sample", "id", "path", "root_key", "one_shot"), &SfxEngineStream::load_sample, DEFVAL(60), DEFVAL(true));
+	ClassDB::bind_method(D_METHOD("unload_sample", "id"), &SfxEngineStream::unload_sample);
+
+	ClassDB::bind_method(D_METHOD("set_tempo", "bpm"), &SfxEngineStream::set_tempo);
+	ClassDB::bind_method(D_METHOD("get_tempo"), &SfxEngineStream::get_tempo);
+	ClassDB::bind_method(D_METHOD("set_ppq", "ppq"), &SfxEngineStream::set_ppq);
+	ClassDB::bind_method(D_METHOD("get_ppq"), &SfxEngineStream::get_ppq);
+	ClassDB::bind_method(D_METHOD("set_sequence", "events"), &SfxEngineStream::set_sequence);
+	ClassDB::bind_method(D_METHOD("set_loop", "start_tick", "end_tick", "enabled"), &SfxEngineStream::set_loop);
+
+	ClassDB::bind_method(D_METHOD("transport_play"), &SfxEngineStream::transport_play);
+	ClassDB::bind_method(D_METHOD("transport_stop"), &SfxEngineStream::transport_stop);
+	ClassDB::bind_method(D_METHOD("transport_seek", "tick"), &SfxEngineStream::transport_seek);
+	ClassDB::bind_method(D_METHOD("is_transport_playing"), &SfxEngineStream::is_transport_playing);
+	ClassDB::bind_method(D_METHOD("get_position_tick"), &SfxEngineStream::get_position_tick);
+
+	ClassDB::bind_method(D_METHOD("preview_note", "sample_id", "key", "velocity", "length_ticks"), &SfxEngineStream::preview_note, DEFVAL(60), DEFVAL(1.0), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("all_notes_off"), &SfxEngineStream::all_notes_off);
+	ClassDB::bind_method(D_METHOD("get_active_voice_count"), &SfxEngineStream::get_active_voice_count);
+
+	ClassDB::bind_method(D_METHOD("render_offline", "frames", "mix_rate"), &SfxEngineStream::render_offline, DEFVAL(44100.0));
+
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "tempo"), "set_tempo", "get_tempo");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "ppq"), "set_ppq", "get_ppq");
+}
+
+Ref<AudioStreamPlayback> SfxEngineStream::_instantiate_playback() const {
+	core->set_mix_rate(AudioServer::get_singleton()->get_mix_rate());
+	Ref<SfxEngineStreamPlayback> pb;
+	pb.instantiate();
+	pb->set_core(core);
+	return pb;
+}
+
+String SfxEngineStream::_get_stream_name() const {
+	return "SfxEngineStream";
+}
+
+bool SfxEngineStream::load_sample(int p_id, const String &p_path, int p_root_key, bool p_one_shot) {
+	PackedByteArray bytes = FileAccess::get_file_as_bytes(p_path);
+	if (bytes.is_empty()) {
+		UtilityFunctions::push_error("SfxEngineStream: cannot read ", p_path);
+		return false;
+	}
+	auto smp = std::make_shared<sfx::SampleData>();
+	std::string err;
+	if (!sfx::decode_wav(bytes.ptr(), (size_t)bytes.size(), *smp, err)) {
+		UtilityFunctions::push_error("SfxEngineStream: ", p_path, ": ", String(err.c_str()));
+		return false;
+	}
+	smp->root_key = p_root_key;
+	smp->one_shot = p_one_shot;
+	core->set_sample(p_id, smp);
+	return true;
+}
+
+void SfxEngineStream::unload_sample(int p_id) {
+	core->set_sample(p_id, nullptr);
+}
+
+void SfxEngineStream::set_tempo(double p_bpm) {
+	core->set_tempo(p_bpm);
+}
+
+double SfxEngineStream::get_tempo() const {
+	return core->get_tempo();
+}
+
+void SfxEngineStream::set_ppq(int p_ppq) {
+	core->set_ppq(p_ppq);
+}
+
+int SfxEngineStream::get_ppq() const {
+	return core->get_ppq();
+}
+
+// events: Array[Dictionary] { tick, length, sample, key, velocity, pan, channel }
+void SfxEngineStream::set_sequence(const Array &p_events) {
+	std::vector<sfx::NoteEvent> events;
+	events.reserve(p_events.size());
+	for (int64_t i = 0; i < p_events.size(); ++i) {
+		Dictionary d = p_events[i];
+		sfx::NoteEvent e;
+		e.tick = (int64_t)d.get("tick", 0);
+		e.length = (int64_t)d.get("length", 0);
+		e.sample_id = (int32_t)(int64_t)d.get("sample", 0);
+		e.key = (int32_t)(int64_t)d.get("key", 60);
+		e.velocity = (float)(double)d.get("velocity", 1.0);
+		e.pan = (float)(double)d.get("pan", 0.0);
+		e.channel = (int32_t)(int64_t)d.get("channel", 0);
+		events.push_back(e);
+	}
+	core->set_sequence(std::move(events));
+}
+
+void SfxEngineStream::set_loop(int64_t p_start_tick, int64_t p_end_tick, bool p_enabled) {
+	core->set_loop(p_start_tick, p_end_tick, p_enabled);
+}
+
+void SfxEngineStream::transport_play() {
+	sfx::Command c;
+	c.type = sfx::CommandType::PLAY;
+	core->push_command(c);
+}
+
+void SfxEngineStream::transport_stop() {
+	sfx::Command c;
+	c.type = sfx::CommandType::STOP;
+	core->push_command(c);
+}
+
+void SfxEngineStream::transport_seek(double p_tick) {
+	sfx::Command c;
+	c.type = sfx::CommandType::SEEK;
+	c.tick = p_tick;
+	core->push_command(c);
+}
+
+bool SfxEngineStream::is_transport_playing() const {
+	return core->is_playing();
+}
+
+double SfxEngineStream::get_position_tick() const {
+	return core->get_position_tick();
+}
+
+void SfxEngineStream::preview_note(int p_sample_id, int p_key, float p_velocity, int64_t p_length_ticks) {
+	sfx::Command c;
+	c.type = sfx::CommandType::PREVIEW;
+	c.note.sample_id = p_sample_id;
+	c.note.key = p_key;
+	c.note.velocity = p_velocity;
+	c.note.length = p_length_ticks;
+	core->push_command(c);
+}
+
+void SfxEngineStream::all_notes_off() {
+	sfx::Command c;
+	c.type = sfx::CommandType::ALL_NOTES_OFF;
+	core->push_command(c);
+}
+
+int SfxEngineStream::get_active_voice_count() const {
+	return core->get_active_voice_count();
+}
+
+PackedVector2Array SfxEngineStream::render_offline(int p_frames, double p_mix_rate) {
+	PackedVector2Array out;
+	if (p_frames <= 0) {
+		return out;
+	}
+	core->set_mix_rate(p_mix_rate);
+	out.resize(p_frames);
+	constexpr int BLOCK = 512;
+	std::vector<float> buf(BLOCK * 2);
+	Vector2 *w = out.ptrw();
+	for (int done = 0; done < p_frames; done += BLOCK) {
+		const int n = std::min(BLOCK, p_frames - done);
+		core->render(buf.data(), n);
+		for (int i = 0; i < n; ++i) {
+			w[done + i] = Vector2(buf[i * 2], buf[i * 2 + 1]);
+		}
+	}
+	return out;
+}
+
+int32_t SfxEngineStreamPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int32_t p_frames) {
+	if (!active || !core) {
+		for (int i = 0; i < p_frames; ++i) {
+			p_buffer[i].left = 0.0f;
+			p_buffer[i].right = 0.0f;
+		}
+		return p_frames;
+	}
+	static_assert(sizeof(AudioFrame) == sizeof(float) * 2, "AudioFrame layout");
+	core->render(reinterpret_cast<float *>(p_buffer), p_frames);
+	return p_frames;
+}
+
+} // namespace godot

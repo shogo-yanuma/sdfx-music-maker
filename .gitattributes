@@ -1,0 +1,7 @@
+# 改行は LF に統一（Godot・スクリプトとも LF で問題ない）
+* text=auto eol=lf
+
+*.wav binary
+*.ogg binary
+*.png binary
+*.dll binary

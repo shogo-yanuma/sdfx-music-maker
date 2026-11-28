@@ -1,0 +1,13 @@
+# Godot
+.godot/
+*.tmp
+
+# GDExtension のビルド成果物
+gdextension/build/
+bin/*.dll
+bin/*.pdb
+bin/*.lib
+bin/*.exp
+
+# テスト出力
+tests/out/

@@ -1,0 +1,73 @@
+# CLAUDE.md
+
+SDFX Music Maker — SoundFreaX 用の楽曲を作るためのデスクトップ DAW（Godot 4.7 ＋ C++ GDExtension）。
+SDFX2 本体（`../sdfx2/sdfx-2-client`）とは別アプリ。曲の書き出し先として SDFX2 の曲フォルダ形式
+（`.ogg` ＋ KSH）に合わせる。
+
+| ファイル | 内容 |
+|---|---|
+| `README.md` | セットアップ・構成・エンジン API の概要 |
+| **`CLAUDE.md`（この文書）** | 毎回必要な環境・検証手順・落とし穴 |
+| `docs/plan.md` | 実装計画（フェーズ分け）と進捗 |
+| `docs/design_notes.md` | 保留中の判断・設計メモ |
+
+## 環境
+
+- Godot: `C:\Users\yanuma\tools\Godot_v4.7-stable_win64\`
+- C++: MSVC（VS 2022 / Build Tools 2026）＋ CMake。**SCons は入れていない**（godot-cpp は CMake でビルド）
+- godot-cpp: submodule。4.7 用ブランチが無いため master を固定し、`GODOTCPP_API_VERSION=4.7` で同梱 API を使う
+
+## ビルドと検証
+
+```bash
+GODOT=/c/Users/yanuma/tools/Godot_v4.7-stable_win64/Godot_v4.7-stable_win64_console.exe
+
+tools/build_engine.sh            # C++ を変えたら必ず
+tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り込み: tools/run_tests.sh project）
+"$GODOT" --path . -s res://tests/helpers/capture_scene.gd -- res://app/scenes/main/main.tscn res://tests/out/x.png  # 見た目
+```
+
+| テスト | 内容 |
+|---|---|
+| `test_engine_offline` | 発音位置・ループ・音程・ゲート・テンポ |
+| `test_engine_realtime` | AudioServer → AudioEffectRecord 経由の録音 |
+| `test_project` | モデルの往復・相対パス・シーケンス展開・Undo/Redo・保存と読み込み |
+| `test_ui_main` | メイン画面を組み立て、チャンネルラックのドラッグ入力 → Undo |
+
+- テストは最後に `RESULT: PASS` / `FAIL` を出す。出力物は `tests/out/`（git 管理外）。
+  補助スクリプトは `tests/helpers/` に置く（`test_` 始まりにすると run_tests.sh が拾ってしまう）。
+- `-s` のテストスクリプトは autoload より先にコンパイルされる。**autoload を参照する UI クラス
+  （StepRow など）を型注釈に書くとコンパイルエラーで止まり、終了もしない**。型を付けずに扱う。
+- 終了時の `1 ObjectDB instance was leaked` はヘッドレス終了時の定型警告で無視してよい。
+- Godot エディタでこのプロジェクトを開いていると、`--import` 時に DLL のコピー（`~sfx_engine...dll`）で
+  エラーが出ることがある。エディタ側が掴んでいるだけで、テストの結果には影響しない。
+- ヘッドレスでも Dummy ドライバがミックスするので、録音テストはヘッドレスで回る（44.1kHz）。
+  ウィンドウ付きだと WASAPI の 48kHz になる。**サンプルレートは固定で考えないこと**。
+- Godot エディタを開いたまま DLL を再ビルドすると、ファイルロックで失敗することがある。
+
+## アプリ側の約束ごと
+
+- UI はモデル（`app/core/model`）を直接書き換えない。**必ず `ProjectMgr` の編集メソッドを通す**
+  （Undo 登録と `project_changed` 通知をそこで行い、AudioEngine がそれを受けて音に反映する）。
+- ドラッグのような連続操作は `apply_notes_live()` でその場に反映し、離したときに
+  `edit_notes(..., p_already_applied=true)` で 1 つの Undo にまとめる。
+- `UndoRedo.MERGE_ENDS` は「同じ名前の直前の操作」とまとめる。対象が違う操作がまとまらないよう、
+  名前に対象（チャンネル名など）を含める。
+- 色は `AppTheme` の定数を使う。
+
+## 音声エンジンの約束ごと
+
+- `engine_core.*` は Godot に依存させない（将来のオフライン書き出しや単体テストのため）。
+- オーディオスレッド（`EngineCore::render`）では**ロック待ち・メモリ確保・解放をしない**。
+  共有データはポインタ差し替え＋`try_lock`、旧データは `retired_*` に預けてメインスレッドで解放する。
+- 再生位置は**整数フレーム＋テンポ基準点（anchor）**で数える。tick を浮動小数で積算すると
+  発音位置が ±1 フレーム揺れる（実際に起きた）。
+- `render_offline()` は同じエンジン状態を進めるので、リアルタイム再生中のストリームには呼ばない。
+- `AudioStream` には既に `get_bpm()` があるため、テンポは `set_tempo/get_tempo` という名前にしている。
+
+## Godot 4.7 / GDScript の引っかかりどころ
+
+- `-s` で動かす SceneTree スクリプトでは、`_initialize()` の時点で root がツリーに入っていない。
+  `AudioStreamPlayer.play()` などは `call_deferred` する。
+- `AudioStreamPlayback._mix` の `rate_scale` は godot-cpp では `float`（`double` だと override にならない）。
+- `gdextension/.gdignore` を消さないこと。消すと Godot が CMake のビルド成果物（.obj）をインポートしようとする。

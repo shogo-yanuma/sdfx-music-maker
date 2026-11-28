@@ -1,0 +1,355 @@
+extends Control
+## メイン画面。メニュー・トランスポート・各パネルの配置と、ファイル操作・ショートカットを受け持つ。
+##
+## ┌ メニュー ─────────────────────────────┐
+## ├ トランスポート ───────────────────────┤
+## │ブラウザ│ プレイリスト                     │
+## │        ├────────────────────────┤
+## │        │ [チャンネルラック|ピアノロール|ミキサー] │
+## ├ ステータス ──────────────────────────┤
+
+const APP_NAME := "SDFX Music Maker"
+const FILE_FILTER := "*.sfxproj ; SDFX Music Maker プロジェクト"
+
+enum MenuId {
+	NEW, OPEN, SAVE, SAVE_AS, QUIT,
+	UNDO, REDO,
+	VIEW_PLAYLIST, VIEW_CHANNEL_RACK, VIEW_PIANO_ROLL, VIEW_MIXER, VIEW_BROWSER,
+}
+
+const TAB_CHANNEL_RACK := 0
+const TAB_PIANO_ROLL := 1
+const TAB_MIXER := 2
+
+var _file_menu: PopupMenu
+var _edit_menu: PopupMenu
+var _view_menu: PopupMenu
+var _browser: Control
+var _playlist: Control
+var _bottom_tabs: TabContainer
+var _status: Label
+var _file_dialog: FileDialog
+var _confirm: ConfirmationDialog
+var _error_dialog: AcceptDialog
+var _after_confirm: Callable # 未保存確認のあとに実行する処理
+var _file_dialog_mode := MenuId.OPEN
+
+
+func _ready() -> void:
+	get_tree().root.theme = AppTheme.build()
+	get_tree().auto_accept_quit = false
+	_build_layout()
+	_build_dialogs()
+
+	ProjectMgr.project_replaced.connect(_update_title)
+	ProjectMgr.dirty_changed.connect(func(_d: bool) -> void: _update_title())
+	UndoMgr.history_changed.connect(_update_edit_menu)
+	_update_title()
+	_update_edit_menu()
+	set_status("Space: 再生/停止   F5: プレイリスト   F6: チャンネルラック   F7: ピアノロール   F9: ミキサー")
+
+
+# ------------------------------------------------------------
+# レイアウト
+# ------------------------------------------------------------
+
+func _build_layout() -> void:
+	var bg := Panel.new()
+	bg.add_theme_stylebox_override("panel", AppTheme.flat(AppTheme.BG))
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+
+	var root := VBoxContainer.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_theme_constant_override("separation", 0)
+	add_child(root)
+
+	root.add_child(_build_menu_bar())
+	root.add_child(TransportBar.new())
+
+	var hsplit := HSplitContainer.new()
+	hsplit.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	hsplit.split_offset = 0
+	root.add_child(hsplit)
+
+	_browser = _wrap_panel(SampleBrowser.new())
+	_browser.custom_minimum_size = Vector2(220, 0)
+	hsplit.add_child(_browser)
+
+	var vsplit := VSplitContainer.new()
+	vsplit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hsplit.add_child(vsplit)
+
+	_playlist = _wrap_panel(_placeholder("プレイリスト", "パターンを時間軸に並べて曲を組み立てる画面です（フェーズ4で実装）。\nいまは SONG モードにすると、パターン 1 が 1 小節だけ置かれた状態で再生されます。"))
+	_playlist.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_playlist.custom_minimum_size = Vector2(0, 160)
+	vsplit.add_child(_playlist)
+
+	_bottom_tabs = TabContainer.new()
+	_bottom_tabs.custom_minimum_size = Vector2(0, 330)
+	_bottom_tabs.focus_mode = Control.FOCUS_NONE
+	vsplit.add_child(_bottom_tabs)
+	_add_tab(ChannelRack.new(), "チャンネルラック")
+	_add_tab(_placeholder("ピアノロール", "メロディやコードを打ち込む画面です（フェーズ3で実装）。"), "ピアノロール")
+	_add_tab(_placeholder("ミキサー", "音量・パン・エフェクトを調整する画面です（フェーズ5で実装）。"), "ミキサー")
+
+	var status_bar := PanelContainer.new()
+	status_bar.add_theme_stylebox_override("panel", AppTheme.flat(AppTheme.PANEL_DARK, 0, Vector4(10, 3, 10, 3)))
+	_status = Label.new()
+	_status.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
+	_status.add_theme_font_size_override("font_size", 12)
+	status_bar.add_child(_status)
+	root.add_child(status_bar)
+
+
+func _build_menu_bar() -> Control:
+	var wrap := PanelContainer.new()
+	wrap.add_theme_stylebox_override("panel", AppTheme.flat(AppTheme.PANEL_DARK, 0, Vector4(4, 0, 4, 0)))
+	var bar := MenuBar.new()
+	bar.flat = true
+	wrap.add_child(bar)
+
+	_file_menu = _add_menu(bar, "ファイル")
+	_add_item(_file_menu, "新規", MenuId.NEW, KEY_N, true)
+	_add_item(_file_menu, "開く...", MenuId.OPEN, KEY_O, true)
+	_file_menu.add_separator()
+	_add_item(_file_menu, "保存", MenuId.SAVE, KEY_S, true)
+	_add_item(_file_menu, "名前を付けて保存...", MenuId.SAVE_AS, KEY_S, true, true)
+	_file_menu.add_separator()
+	_add_item(_file_menu, "終了", MenuId.QUIT, KEY_Q, true)
+
+	_edit_menu = _add_menu(bar, "編集")
+	_add_item(_edit_menu, "元に戻す", MenuId.UNDO, KEY_Z, true)
+	_add_item(_edit_menu, "やり直し", MenuId.REDO, KEY_Y, true)
+
+	_view_menu = _add_menu(bar, "表示")
+	_add_item(_view_menu, "プレイリスト", MenuId.VIEW_PLAYLIST, KEY_F5)
+	_add_item(_view_menu, "チャンネルラック", MenuId.VIEW_CHANNEL_RACK, KEY_F6)
+	_add_item(_view_menu, "ピアノロール", MenuId.VIEW_PIANO_ROLL, KEY_F7)
+	_add_item(_view_menu, "ブラウザ", MenuId.VIEW_BROWSER, KEY_F8)
+	_add_item(_view_menu, "ミキサー", MenuId.VIEW_MIXER, KEY_F9)
+	return wrap
+
+
+func _add_menu(p_bar: MenuBar, p_title: String) -> PopupMenu:
+	var m := PopupMenu.new()
+	m.name = p_title
+	m.id_pressed.connect(_on_menu)
+	p_bar.add_child(m)
+	return m
+
+
+func _add_item(p_menu: PopupMenu, p_label: String, p_id: int, p_key: Key, p_ctrl := false, p_shift := false) -> void:
+	p_menu.add_item(p_label, p_id)
+	var ev := InputEventKey.new()
+	ev.keycode = p_key
+	ev.ctrl_pressed = p_ctrl
+	ev.shift_pressed = p_shift
+	var sc := Shortcut.new()
+	sc.events = [ev]
+	p_menu.set_item_shortcut(p_menu.get_item_index(p_id), sc, true)
+
+
+func _wrap_panel(p_content: Control) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", AppTheme.flat(AppTheme.PANEL, 0, Vector4(10, 8, 10, 8)))
+	p.add_child(p_content)
+	return p
+
+
+func _add_tab(p_content: Control, p_title: String) -> void:
+	var p := _wrap_panel(p_content)
+	p.name = p_title
+	_bottom_tabs.add_child(p)
+
+
+func _placeholder(p_title: String, p_text: String) -> Control:
+	var v := VBoxContainer.new()
+	var t := Label.new()
+	t.text = p_title
+	t.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
+	v.add_child(t)
+	var body := Label.new()
+	body.text = p_text
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	body.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	body.add_theme_color_override("font_color", Color(AppTheme.TEXT_DIM, 0.6))
+	v.add_child(body)
+	return v
+
+
+func _build_dialogs() -> void:
+	_file_dialog = FileDialog.new()
+	_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_file_dialog.use_native_dialog = true
+	_file_dialog.filters = PackedStringArray([FILE_FILTER])
+	_file_dialog.file_selected.connect(_on_file_selected)
+	_file_dialog.canceled.connect(func() -> void: _after_confirm = Callable())
+	add_child(_file_dialog)
+
+	_confirm = ConfirmationDialog.new()
+	_confirm.title = APP_NAME
+	_confirm.ok_button_text = "保存する"
+	_confirm.cancel_button_text = "キャンセル"
+	_confirm.add_button("保存しない", true, "discard")
+	_confirm.confirmed.connect(_on_confirm_save)
+	_confirm.custom_action.connect(_on_confirm_custom)
+	_confirm.canceled.connect(func() -> void: _after_confirm = Callable())
+	add_child(_confirm)
+
+	_error_dialog = AcceptDialog.new()
+	_error_dialog.title = APP_NAME
+	add_child(_error_dialog)
+
+
+# ------------------------------------------------------------
+# メニュー・ショートカット
+# ------------------------------------------------------------
+
+func _on_menu(p_id: int) -> void:
+	match p_id:
+		MenuId.NEW:
+			_confirm_discard(ProjectMgr.new_project)
+		MenuId.OPEN:
+			_confirm_discard(_show_file_dialog.bind(MenuId.OPEN))
+		MenuId.SAVE:
+			save()
+		MenuId.SAVE_AS:
+			_show_file_dialog(MenuId.SAVE_AS)
+		MenuId.QUIT:
+			_confirm_discard(get_tree().quit)
+		MenuId.UNDO:
+			var name := UndoMgr.undo()
+			set_status("元に戻す: " + name if not name.is_empty() else "元に戻せる操作はありません")
+		MenuId.REDO:
+			var name := UndoMgr.redo()
+			set_status("やり直し: " + name if not name.is_empty() else "やり直せる操作はありません")
+		MenuId.VIEW_PLAYLIST:
+			_playlist.visible = not _playlist.visible
+		MenuId.VIEW_BROWSER:
+			_browser.visible = not _browser.visible
+		MenuId.VIEW_CHANNEL_RACK:
+			_show_tab(TAB_CHANNEL_RACK)
+		MenuId.VIEW_PIANO_ROLL:
+			_show_tab(TAB_PIANO_ROLL)
+		MenuId.VIEW_MIXER:
+			_show_tab(TAB_MIXER)
+
+
+func _show_tab(p_index: int) -> void:
+	_bottom_tabs.visible = true
+	_bottom_tabs.current_tab = p_index
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	if key == null or not key.pressed or key.echo:
+		return
+	# Ctrl+Shift+Z もやり直しとして受け付ける
+	if key.keycode == KEY_Z and key.ctrl_pressed and key.shift_pressed:
+		_on_menu(MenuId.REDO)
+		get_viewport().set_input_as_handled()
+	elif key.keycode == KEY_SPACE and not key.ctrl_pressed:
+		AudioEngine.toggle_play()
+		get_viewport().set_input_as_handled()
+
+
+func _update_edit_menu() -> void:
+	_edit_menu.set_item_disabled(_edit_menu.get_item_index(MenuId.UNDO), not UndoMgr.has_undo())
+	_edit_menu.set_item_disabled(_edit_menu.get_item_index(MenuId.REDO), not UndoMgr.has_redo())
+
+
+func set_status(p_text: String) -> void:
+	_status.text = p_text
+
+
+func _update_title() -> void:
+	var t := "%s%s - %s" % [ProjectMgr.display_name(), " *" if ProjectMgr.is_dirty() else "", APP_NAME]
+	get_window().title = t
+
+
+# ------------------------------------------------------------
+# ファイル操作
+# ------------------------------------------------------------
+
+## 保存できたら true。保存先が未定ならダイアログを出して false を返す
+func save() -> bool:
+	if ProjectMgr.file_path.is_empty():
+		_show_file_dialog(MenuId.SAVE_AS)
+		return false
+	var err := ProjectMgr.save_project()
+	if err != OK:
+		_show_error("保存できませんでした: %s" % error_string(err))
+		return false
+	set_status("保存しました: " + ProjectMgr.file_path)
+	return true
+
+
+func _show_file_dialog(p_mode: MenuId) -> void:
+	_file_dialog_mode = p_mode
+	if p_mode == MenuId.OPEN:
+		_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+		_file_dialog.title = "プロジェクトを開く"
+	else:
+		_file_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+		_file_dialog.title = "名前を付けて保存"
+		_file_dialog.current_file = ProjectMgr.display_name()
+	_file_dialog.popup_centered_ratio(0.6)
+
+
+func _on_file_selected(p_path: String) -> void:
+	if _file_dialog_mode == MenuId.OPEN:
+		var err := ProjectMgr.open_project(p_path)
+		if not err.is_empty():
+			_show_error(err)
+		else:
+			set_status("開きました: " + p_path)
+	else:
+		var path := p_path if p_path.get_extension() == "sfxproj" else p_path + ".sfxproj"
+		var err := ProjectMgr.save_project(path)
+		if err != OK:
+			_show_error("保存できませんでした: %s" % error_string(err))
+		else:
+			set_status("保存しました: " + path)
+			if _after_confirm.is_valid():
+				var next := _after_confirm
+				_after_confirm = Callable()
+				next.call()
+
+
+func _show_error(p_text: String) -> void:
+	_error_dialog.dialog_text = p_text
+	_error_dialog.popup_centered()
+
+
+## 未保存の変更があれば確認してから p_then を実行する
+func _confirm_discard(p_then: Callable) -> void:
+	if not ProjectMgr.is_dirty():
+		p_then.call()
+		return
+	_after_confirm = p_then
+	_confirm.dialog_text = "%s への変更を保存しますか？" % ProjectMgr.display_name()
+	_confirm.popup_centered()
+
+
+func _on_confirm_save() -> void:
+	# 保存先が決まっていない場合は、ファイルダイアログで保存できた後に続きを実行する
+	if save() and _after_confirm.is_valid():
+		var next := _after_confirm
+		_after_confirm = Callable()
+		next.call()
+
+
+func _on_confirm_custom(p_action: StringName) -> void:
+	if p_action == &"discard":
+		_confirm.hide()
+		var next := _after_confirm
+		_after_confirm = Callable()
+		if next.is_valid():
+			next.call()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_confirm_discard(get_tree().quit)
