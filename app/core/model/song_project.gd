@@ -15,6 +15,10 @@ var next_id := 1
 var channels: Array[ChannelData] = []
 var patterns: Array[PatternData] = []
 var clips: Array[ClipData] = []
+var track_count := 16 ## プレイリストのトラック数
+var muted_tracks: Array[int] = []
+var loop_start := 0 ## ソングのループ範囲（tick）。loop_end <= loop_start ならループ範囲なし（曲全体）
+var loop_end := 0
 
 
 func new_id() -> int:
@@ -62,6 +66,14 @@ func find_pattern(p_id: int) -> PatternData:
 
 
 ## プレイリストの最後のクリップの終わり（小節単位に切り上げ）
+func has_song_loop() -> bool:
+	return loop_end > loop_start
+
+
+func is_track_muted(p_track: int) -> bool:
+	return muted_tracks.has(p_track)
+
+
 func song_length_ticks() -> int:
 	var end := 0
 	for c in clips:
@@ -93,6 +105,9 @@ func to_dict(p_project_dir := "") -> Dictionary:
 		"channels": ch,
 		"patterns": pa,
 		"clips": cl,
+		"tracks": track_count,
+		"muted_tracks": muted_tracks,
+		"song_loop": [loop_start, loop_end],
 	}
 
 
@@ -111,6 +126,13 @@ static func from_dict(d: Dictionary, p_project_dir := "") -> SongProject:
 		p.patterns.append(PatternData.from_dict(pd))
 	for cd in d.get("clips", []):
 		p.clips.append(ClipData.from_dict(cd))
+	p.track_count = maxi(1, int(d.get("tracks", 16)))
+	for t in d.get("muted_tracks", []):
+		p.muted_tracks.append(int(t))
+	var sl: Array = d.get("song_loop", [0, 0])
+	if sl.size() == 2:
+		p.loop_start = int(sl[0])
+		p.loop_end = int(sl[1])
 	return p
 
 

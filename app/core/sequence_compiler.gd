@@ -23,7 +23,7 @@ static func compile_song(p_project: SongProject) -> Array:
 	var channels := _channel_map(p_project)
 	for clip in p_project.clips:
 		var pat := p_project.find_pattern(clip.pattern_id)
-		if pat == null:
+		if pat == null or p_project.is_track_muted(clip.track):
 			continue
 		var clip_len := clip.effective_length(p_project)
 		for n in pat.notes:

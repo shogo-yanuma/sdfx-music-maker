@@ -6,6 +6,7 @@ enum PlayMode { PATTERN, SONG } ## FL Studio の PAT / SONG
 
 signal transport_changed(playing: bool)
 signal play_mode_changed(mode: PlayMode)
+signal song_start_changed(tick: int)
 
 const PREVIEW_SAMPLE_ID := 1_000_000 ## ブラウザでの試聴用
 
@@ -15,7 +16,10 @@ var play_mode := PlayMode.PATTERN
 var _player := AudioStreamPlayer.new()
 var _playing := false
 var _loaded := {} # channel_id -> 読み込んだときの設定（変化を検出するため）
-var _loop_length := 0
+var song_start_tick := 0 ## SONG モードで再生を始める位置（プレイリストのルーラーで指定）
+var _play_started_msec := 0
+var _loop_start := 0
+var _loop_end := 0
 var _preview_path := ""
 
 
@@ -48,18 +52,19 @@ func is_playing() -> bool:
 func play() -> void:
 	if _playing:
 		return
-	stream.transport_seek(0)
+	stream.transport_seek(_start_tick())
 	stream.transport_play()
+	_play_started_msec = Time.get_ticks_msec()
 	_playing = true
 	transport_changed.emit(true)
 
 
-## FL Studio と同じく、停止すると先頭に戻る
+## FL Studio と同じく、停止すると開始位置に戻る
 func stop() -> void:
 	if not _playing:
 		return
 	stream.transport_stop()
-	stream.transport_seek(0)
+	stream.transport_seek(_start_tick())
 	_playing = false
 	transport_changed.emit(false)
 
@@ -77,7 +82,7 @@ func set_play_mode(p_mode: PlayMode) -> void:
 	play_mode = p_mode
 	_rebuild_sequence()
 	if _playing:
-		stream.transport_seek(0)
+		stream.transport_seek(_start_tick())
 	play_mode_changed.emit(p_mode)
 
 
@@ -88,8 +93,11 @@ func get_display_tick() -> float:
 	var p := ProjectMgr.project
 	var ticks_per_sec := p.bpm * p.ppq / 60.0
 	var t := stream.get_position_tick() - AudioServer.get_output_latency() * ticks_per_sec
-	if t < 0.0 and _loop_length > 0:
-		t += _loop_length
+	# ループの先頭に戻った直後は、レイテンシ分だけループの終わり側を指す
+	# （再生を始めた直後はまだ一周していないので、戻さずに 0 側へ丸める）
+	var since_start := (Time.get_ticks_msec() - _play_started_msec) / 1000.0
+	if t < _loop_start and _loop_end > _loop_start and since_start > AudioServer.get_output_latency() + 0.05:
+		t += _loop_end - _loop_start
 	return maxf(0.0, t)
 
 
@@ -118,6 +126,7 @@ func preview_file(p_path: String) -> void:
 
 func _on_project_replaced() -> void:
 	stop()
+	song_start_tick = 0
 	for id in _loaded:
 		stream.unload_sample(id)
 	_loaded.clear()
@@ -154,15 +163,38 @@ func _sync_samples() -> void:
 			_loaded.erase(id)
 
 
+## 再生中・停止中を問わず、SONG モードの開始位置を決める。再生中ならそこへ飛ぶ
+func set_song_start(p_tick: int) -> void:
+	song_start_tick = maxi(0, p_tick)
+	if _playing and play_mode == PlayMode.SONG:
+		stream.transport_seek(song_start_tick)
+	song_start_changed.emit(song_start_tick)
+
+
+func _start_tick() -> int:
+	return song_start_tick if play_mode == PlayMode.SONG else 0
+
+
+## 現在のループ範囲 [start, end)（テスト・表示用）
+func loop_range() -> Vector2i:
+	return Vector2i(_loop_start, _loop_end)
+
+
 func _rebuild_sequence() -> void:
 	var p := ProjectMgr.project
 	var events: Array
 	if play_mode == PlayMode.SONG:
 		events = SequenceCompiler.compile_song(p)
-		_loop_length = p.song_length_ticks()
+		if p.has_song_loop():
+			_loop_start = p.loop_start
+			_loop_end = p.loop_end
+		else:
+			_loop_start = 0
+			_loop_end = p.song_length_ticks()
 	else:
 		var pat := ProjectMgr.current_pattern()
 		events = SequenceCompiler.compile_pattern(p, pat)
-		_loop_length = pat.length_ticks(p) if pat else p.ticks_per_bar()
+		_loop_start = 0
+		_loop_end = pat.length_ticks(p) if pat else p.ticks_per_bar()
 	stream.set_sequence(events)
-	stream.set_loop(0, _loop_length, true)
+	stream.set_loop(_loop_start, _loop_end, true)

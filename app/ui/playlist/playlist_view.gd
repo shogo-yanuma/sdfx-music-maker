@@ -1,0 +1,543 @@
+class_name PlaylistView
+extends Control
+## プレイリストの描画と操作。パターンのクリップをトラックに並べて曲を組み立てる。
+##
+## ┌トラック名┬ ルーラー（小節番号・ループ範囲・開始位置）┐
+## │Track 1 ● │ クリップ                                  │
+##
+## 操作（FL Studio に合わせている）
+##   左クリック（空き）   : 選択中のパターンを置く（そのままドラッグで移動）
+##   左ドラッグ（クリップ）: 移動（別のトラックへも）。右端をつかむと長さ変更。Shift+ドラッグで複製
+##   クリップをクリック   : そのパターンを選択（チャンネルラック・ピアノロールで編集できる）
+##   右クリック/ドラッグ  : 削除
+##   Ctrl+ドラッグ        : 範囲選択（Ctrl+クリックで選択の追加・解除）
+##   ルーラーをクリック   : 再生開始位置（再生中ならそこへ移動）
+##   ルーラーをドラッグ   : ループ範囲。右クリックで解除
+##   トラック名の ●       : トラックのミュート
+##   ホイール / Shift+ホイール / Ctrl+ホイール / 中ボタンドラッグ : 縦 / 横スクロール / 横ズーム / スクロール
+##   Delete / Ctrl+A / Esc : 削除 / 全選択 / 選択解除
+
+signal view_changed
+
+enum Drag { NONE, MOVE, RESIZE, SELECT_BOX, ERASE, PAN, RULER }
+
+const HEADER_W := 120.0
+const RULER_H := 24.0
+const TRACK_H := 46.0
+const CLIP_HEADER_H := 14.0
+const RESIZE_GRIP := 6.0
+const MIN_ZOOM := 0.03
+const MAX_ZOOM := 2.0
+
+var zoom_x := 0.25 # 1 tick あたりの px（4/4・PPQ 96 で 1 小節 = 96px）
+var scroll_x := 0.0
+var scroll_y := 0.0
+var snap_ticks := 384
+var follow_playhead := true
+
+var selection: Array[ClipData] = []
+
+var _drag := Drag.NONE
+var _press_pos := Vector2.ZERO
+var _anchor: ClipData
+var _drag_clips: Array[ClipData] = []
+var _drag_old: Array = []
+var _creating: Array[ClipData] = []
+var _erased: Array[ClipData] = []
+var _box_end := Vector2.ZERO
+var _box_base: Array[ClipData] = []
+var _font: Font
+
+
+func _ready() -> void:
+	clip_contents = true
+	focus_mode = Control.FOCUS_CLICK
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	_font = get_theme_default_font()
+	ProjectMgr.project_changed.connect(func(_k: StringName) -> void: _on_content_changed())
+	ProjectMgr.project_replaced.connect(func() -> void:
+		selection.clear()
+		set_scroll(0, 0))
+	ProjectMgr.current_pattern_changed.connect(queue_redraw)
+	AudioEngine.song_start_changed.connect(func(_t: int) -> void: queue_redraw())
+	AudioEngine.play_mode_changed.connect(func(_m: int) -> void: queue_redraw())
+	resized.connect(func() -> void:
+		_clamp_scroll()
+		view_changed.emit())
+
+
+func _on_content_changed() -> void:
+	var clips := ProjectMgr.project.clips
+	selection = selection.filter(func(c: ClipData) -> bool: return clips.has(c))
+	_clamp_scroll()
+	view_changed.emit()
+	queue_redraw()
+
+
+# ------------------------------------------------------------
+# 座標
+# ------------------------------------------------------------
+
+func grid_rect() -> Rect2:
+	return Rect2(HEADER_W, RULER_H, maxf(0.0, size.x - HEADER_W), maxf(0.0, size.y - RULER_H))
+
+
+func tick_to_x(p_tick: float) -> float:
+	return HEADER_W + p_tick * zoom_x - scroll_x
+
+
+func x_to_tick(p_x: float) -> float:
+	return (p_x - HEADER_W + scroll_x) / zoom_x
+
+
+func track_to_y(p_track: int) -> float:
+	return RULER_H + p_track * TRACK_H - scroll_y
+
+
+func y_to_track(p_y: float) -> int:
+	return maxi(0, floori((p_y - RULER_H + scroll_y) / TRACK_H))
+
+
+func clip_rect(p_clip: ClipData) -> Rect2:
+	return Rect2(tick_to_x(p_clip.start_tick), track_to_y(p_clip.track) + 1,
+		maxf(4.0, p_clip.effective_length(ProjectMgr.project) * zoom_x), TRACK_H - 2)
+
+
+func visible_track_count() -> int:
+	return maxi(ProjectMgr.project.track_count, ceili(grid_rect().size.y / TRACK_H))
+
+
+func content_width() -> float:
+	var p := ProjectMgr.project
+	return maxi(p.song_length_ticks() + p.ticks_per_bar() * 8, p.ticks_per_bar() * 64) * zoom_x
+
+
+func content_height() -> float:
+	return (ProjectMgr.project.track_count + 1) * TRACK_H
+
+
+func snap(p_tick: float) -> int:
+	return floori(p_tick / snap_ticks) * snap_ticks if snap_ticks > 1 else roundi(p_tick)
+
+
+func snap_round(p_tick: float) -> int:
+	return roundi(p_tick / snap_ticks) * snap_ticks if snap_ticks > 1 else roundi(p_tick)
+
+
+func set_scroll(p_x: float, p_y: float) -> void:
+	scroll_x = p_x
+	scroll_y = p_y
+	_clamp_scroll()
+	view_changed.emit()
+	queue_redraw()
+
+
+func _clamp_scroll() -> void:
+	var g := grid_rect()
+	scroll_x = clampf(scroll_x, 0.0, maxf(0.0, content_width() - g.size.x))
+	scroll_y = clampf(scroll_y, 0.0, maxf(0.0, content_height() - g.size.y))
+
+
+func clip_at(p_pos: Vector2) -> ClipData:
+	var clips := ProjectMgr.project.clips
+	for i in range(clips.size() - 1, -1, -1):
+		if clip_rect(clips[i]).has_point(p_pos):
+			return clips[i]
+	return null
+
+
+func _led_rect(p_track: int) -> Rect2:
+	return Rect2(HEADER_W - 24, track_to_y(p_track) + TRACK_H * 0.5 - 7, 14, 14)
+
+
+# ------------------------------------------------------------
+# 描画
+# ------------------------------------------------------------
+
+func _process(_delta: float) -> void:
+	if AudioEngine.is_playing() and AudioEngine.play_mode == AudioEngine.PlayMode.SONG and is_visible_in_tree():
+		if follow_playhead and _drag == Drag.NONE:
+			# 再生位置が画面の右端に近づいたら、左寄りに来るようにスクロールする
+			var x := tick_to_x(AudioEngine.get_display_tick())
+			var g := grid_rect()
+			if x > g.end.x - 30 or x < g.position.x:
+				set_scroll(scroll_x + (x - g.position.x) - g.size.x * 0.15, scroll_y)
+		queue_redraw()
+
+
+func _draw() -> void:
+	var g := grid_rect()
+	var p := ProjectMgr.project
+	draw_rect(Rect2(Vector2.ZERO, size), AppTheme.PANEL_DARK)
+
+	# トラックの行
+	for tr in visible_track_count():
+		var y := track_to_y(tr)
+		if y > size.y or y + TRACK_H < RULER_H:
+			continue
+		var c := Color(0.19, 0.2, 0.23) if tr % 2 == 0 else Color(0.17, 0.18, 0.21)
+		if p.is_track_muted(tr):
+			c = c.darkened(0.35)
+		draw_rect(Rect2(g.position.x, y, g.size.x, TRACK_H), c)
+		draw_line(Vector2(g.position.x, y + TRACK_H), Vector2(g.end.x, y + TRACK_H), Color(0, 0, 0, 0.35))
+
+	# ループ範囲
+	if p.has_song_loop():
+		var lx := tick_to_x(p.loop_start)
+		var rx := tick_to_x(p.loop_end)
+		draw_rect(Rect2(lx, g.position.y, rx - lx, g.size.y), Color(AppTheme.ACCENT, 0.06))
+
+	# 縦線（拍は幅が十分なときだけ）
+	var beat := p.ticks_per_beat()
+	var bar := p.ticks_per_bar()
+	var draw_beats := beat * zoom_x >= 10.0
+	var step := beat if draw_beats else bar
+	var t := maxi(0, floori(x_to_tick(g.position.x) / step) * step)
+	while tick_to_x(t) <= g.end.x:
+		var x := tick_to_x(t)
+		draw_line(Vector2(x, g.position.y), Vector2(x, g.end.y), Color(1, 1, 1, 0.16 if t % bar == 0 else 0.05))
+		t += step
+
+	# クリップ
+	for clip in p.clips:
+		var r := clip_rect(clip)
+		if r.intersects(g):
+			_draw_clip(clip, r, p)
+
+	if _drag == Drag.SELECT_BOX:
+		var box := Rect2(_press_pos, _box_end - _press_pos).abs()
+		draw_rect(box, Color(AppTheme.ACCENT, 0.15))
+		draw_rect(box, AppTheme.ACCENT, false, 1.0)
+
+	_draw_playhead(g)
+	_draw_ruler(g)
+	_draw_headers(g)
+
+
+func _draw_clip(p_clip: ClipData, p_r: Rect2, p_project: SongProject) -> void:
+	var pat := p_project.find_pattern(p_clip.pattern_id)
+	var col := pat.color if pat else Color.GRAY
+	var muted := p_project.is_track_muted(p_clip.track)
+	var alpha := 0.4 if muted else 1.0
+	draw_rect(p_r, Color(col.darkened(0.6), alpha))
+	draw_rect(Rect2(p_r.position, Vector2(p_r.size.x, CLIP_HEADER_H)), Color(col.darkened(0.15), alpha))
+	if p_r.size.x > 20:
+		draw_string(_font, p_r.position + Vector2(4, CLIP_HEADER_H - 3), pat.name if pat else "?",
+			HORIZONTAL_ALIGNMENT_LEFT, p_r.size.x - 6, 11, Color(0, 0, 0, 0.85 * alpha))
+
+	# ノートの縮小表示（パターン内の音域を本体の高さに合わせる）
+	if pat and not pat.notes.is_empty():
+		var lo := 127
+		var hi := 0
+		for n in pat.notes:
+			lo = mini(lo, n.key)
+			hi = maxi(hi, n.key)
+		var body := Rect2(p_r.position.x, p_r.position.y + CLIP_HEADER_H + 2, p_r.size.x, p_r.size.y - CLIP_HEADER_H - 4)
+		var span := maxf(1.0, hi - lo)
+		var limit := p_clip.effective_length(p_project)
+		var pat_len := pat.length_ticks(p_project)
+		for n in pat.notes:
+			if n.tick >= limit or n.tick >= pat_len:
+				continue
+			var x := p_r.position.x + n.tick * zoom_x
+			var w := maxf(1.5, mini(n.length, limit - n.tick) * zoom_x)
+			var y := body.position.y + (1.0 - (n.key - lo) / span) * (body.size.y - 2)
+			draw_rect(Rect2(x, y, w, 2), Color(col.lightened(0.3), alpha))
+
+	var sel := selection.has(p_clip)
+	draw_rect(p_r, Color.WHITE if sel else Color(0, 0, 0, 0.6), false, 1.5 if sel else 1.0)
+
+
+func _draw_playhead(p_g: Rect2) -> void:
+	# 再生開始位置（停止中も表示）
+	var sx := tick_to_x(AudioEngine.song_start_tick)
+	if sx >= p_g.position.x and sx <= p_g.end.x:
+		draw_line(Vector2(sx, p_g.position.y), Vector2(sx, p_g.end.y), Color(AppTheme.PLAY, 0.35), 1.0)
+	if not AudioEngine.is_playing() or AudioEngine.play_mode != AudioEngine.PlayMode.SONG:
+		return
+	var x := tick_to_x(AudioEngine.get_display_tick())
+	if x >= p_g.position.x and x <= p_g.end.x:
+		draw_line(Vector2(x, RULER_H), Vector2(x, size.y), Color(1, 1, 1, 0.75), 1.5)
+
+
+func _draw_ruler(p_g: Rect2) -> void:
+	var p := ProjectMgr.project
+	draw_rect(Rect2(0, 0, size.x, RULER_H), AppTheme.PANEL_HEADER)
+	if p.has_song_loop():
+		var lx := tick_to_x(p.loop_start)
+		var rx := tick_to_x(p.loop_end)
+		draw_rect(Rect2(lx, 0, rx - lx, 6), AppTheme.ACCENT)
+	var bar := p.ticks_per_bar()
+	# 小節番号が詰まりすぎないよう、表示間隔を広げる
+	var every := 1
+	while bar * every * zoom_x < 28.0:
+		every *= 2
+	var b := maxi(0, floori(x_to_tick(p_g.position.x) / bar))
+	b -= b % every
+	while tick_to_x(b * bar) <= size.x:
+		var x := tick_to_x(b * bar)
+		if x >= p_g.position.x - 1:
+			draw_line(Vector2(x, 10), Vector2(x, RULER_H), AppTheme.TEXT_DIM)
+			draw_string(_font, Vector2(x + 4, 19), str(b + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, AppTheme.TEXT)
+		b += every
+	# 再生開始位置の三角
+	var sx := tick_to_x(AudioEngine.song_start_tick)
+	if sx >= p_g.position.x - 6:
+		draw_colored_polygon(PackedVector2Array([Vector2(sx - 6, 8), Vector2(sx + 6, 8), Vector2(sx, RULER_H - 2)]), AppTheme.PLAY)
+	if _drag == Drag.RULER and absf(_box_end.x - _press_pos.x) > 4.0:
+		var a := tick_to_x(snap_round(x_to_tick(minf(_press_pos.x, _box_end.x))))
+		var z := tick_to_x(snap_round(x_to_tick(maxf(_press_pos.x, _box_end.x))))
+		draw_rect(Rect2(a, 0, z - a, RULER_H), Color(AppTheme.ACCENT, 0.3))
+
+
+func _draw_headers(p_g: Rect2) -> void:
+	var p := ProjectMgr.project
+	draw_rect(Rect2(0, RULER_H, HEADER_W, p_g.size.y), AppTheme.PANEL_HEADER)
+	for tr in visible_track_count():
+		var y := track_to_y(tr)
+		if y > size.y or y + TRACK_H < RULER_H:
+			continue
+		draw_line(Vector2(0, y + TRACK_H), Vector2(HEADER_W, y + TRACK_H), AppTheme.BORDER)
+		var muted := p.is_track_muted(tr)
+		draw_string(_font, Vector2(10, y + TRACK_H * 0.5 + 5), "Track %d" % (tr + 1), HORIZONTAL_ALIGNMENT_LEFT, HEADER_W - 40, 13,
+			AppTheme.TEXT_DIM if muted else AppTheme.TEXT)
+		var led := _led_rect(tr)
+		draw_rect(led, AppTheme.LED_OFF if muted else AppTheme.LED_ON)
+	draw_rect(Rect2(0, 0, HEADER_W, RULER_H), AppTheme.PANEL_HEADER)
+	draw_line(Vector2(HEADER_W, 0), Vector2(HEADER_W, size.y), AppTheme.BORDER, 2.0)
+
+
+# ------------------------------------------------------------
+# 入力
+# ------------------------------------------------------------
+
+func _gui_input(event: InputEvent) -> void:
+	var mb := event as InputEventMouseButton
+	if mb:
+		_on_mouse_button(mb)
+		return
+	var mm := event as InputEventMouseMotion
+	if mm:
+		_on_mouse_motion(mm)
+		return
+	var key := event as InputEventKey
+	if key and key.pressed:
+		_on_key(key)
+
+
+func _on_mouse_button(mb: InputEventMouseButton) -> void:
+	if mb.pressed and mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
+		_on_wheel(mb)
+		accept_event()
+		return
+	if not mb.pressed:
+		_end_drag(mb.position)
+		accept_event()
+		return
+	grab_focus()
+	_press_pos = mb.position
+	_box_end = mb.position
+	if mb.button_index == MOUSE_BUTTON_MIDDLE:
+		_drag = Drag.PAN
+	elif mb.position.y < RULER_H:
+		if mb.position.x >= HEADER_W:
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				_drag = Drag.RULER
+			elif mb.button_index == MOUSE_BUTTON_RIGHT:
+				ProjectMgr.set_song_loop(0, 0)
+	elif mb.position.x < HEADER_W:
+		var tr := y_to_track(mb.position.y)
+		if mb.button_index == MOUSE_BUTTON_LEFT and _led_rect(tr).grow(4).has_point(mb.position):
+			ProjectMgr.set_track_muted(tr, not ProjectMgr.project.is_track_muted(tr))
+	elif mb.button_index == MOUSE_BUTTON_LEFT:
+		_on_grid_left_press(mb)
+	elif mb.button_index == MOUSE_BUTTON_RIGHT:
+		_drag = Drag.ERASE
+		_erased.clear()
+		_erase_at(mb.position)
+	accept_event()
+
+
+func _on_wheel(mb: InputEventMouseButton) -> void:
+	var dir := -1.0 if mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT] else 1.0
+	if mb.ctrl_pressed:
+		var tick_at_mouse := x_to_tick(mb.position.x)
+		zoom_x = clampf(zoom_x * (0.85 if dir > 0 else 1.0 / 0.85), MIN_ZOOM, MAX_ZOOM)
+		set_scroll(tick_at_mouse * zoom_x - (mb.position.x - HEADER_W), scroll_y)
+	elif mb.shift_pressed or mb.button_index in [MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
+		set_scroll(scroll_x + dir * 80.0, scroll_y)
+	else:
+		set_scroll(scroll_x, scroll_y + dir * TRACK_H)
+
+
+func _on_grid_left_press(mb: InputEventMouseButton) -> void:
+	var hit := clip_at(mb.position)
+	if mb.ctrl_pressed:
+		if hit:
+			if selection.has(hit):
+				selection.erase(hit)
+			else:
+				selection.append(hit)
+			queue_redraw()
+		else:
+			_drag = Drag.SELECT_BOX
+			_box_base = selection.duplicate() if mb.shift_pressed else _list()
+		return
+
+	_creating.clear()
+	if hit == null:
+		var pat := ProjectMgr.current_pattern()
+		if pat == null:
+			return
+		hit = ClipData.create(y_to_track(mb.position.y), maxi(0, snap(x_to_tick(mb.position.x))), pat.id)
+		ProjectMgr.apply_clips_live(_list(hit), _list())
+		_creating.append(hit)
+		selection = _list(hit)
+	else:
+		if not selection.has(hit):
+			selection = _list(hit)
+		# クリップをクリックしたら、そのパターンを編集対象にする（FL Studio と同じ）
+		ProjectMgr.select_pattern(hit.pattern_id)
+
+	if mb.shift_pressed and _creating.is_empty():
+		var copies: Array[ClipData] = []
+		for c in selection:
+			copies.append(ClipData.create(c.track, c.start_tick, c.pattern_id, c.length_ticks))
+		ProjectMgr.apply_clips_live(copies, _list())
+		hit = copies[selection.find(hit)]
+		selection = copies
+		_creating = copies.duplicate()
+
+	_anchor = hit
+	var r := clip_rect(hit)
+	_drag = Drag.RESIZE if mb.position.x >= r.end.x - RESIZE_GRIP and _creating.is_empty() else Drag.MOVE
+	_drag_clips = selection.duplicate()
+	_drag_old = _drag_clips.map(ProjectMgr.clip_state)
+	queue_redraw()
+
+
+func _on_mouse_motion(mm: InputEventMouseMotion) -> void:
+	match _drag:
+		Drag.NONE:
+			var hit := clip_at(mm.position) if mm.position.x >= HEADER_W and mm.position.y > RULER_H else null
+			mouse_default_cursor_shape = Control.CURSOR_HSIZE if hit and mm.position.x >= clip_rect(hit).end.x - RESIZE_GRIP else Control.CURSOR_ARROW
+		Drag.MOVE:
+			_drag_move(mm.position)
+		Drag.RESIZE:
+			_drag_resize(mm.position)
+		Drag.SELECT_BOX:
+			_box_end = mm.position
+			var box := Rect2(_press_pos, _box_end - _press_pos).abs()
+			var sel: Array[ClipData] = _box_base.duplicate()
+			for c in ProjectMgr.project.clips:
+				if box.intersects(clip_rect(c)) and not sel.has(c):
+					sel.append(c)
+			selection = sel
+			queue_redraw()
+		Drag.ERASE:
+			_erase_at(mm.position)
+		Drag.PAN:
+			set_scroll(scroll_x - mm.relative.x, scroll_y - mm.relative.y)
+		Drag.RULER:
+			_box_end = mm.position
+			queue_redraw()
+
+
+func _drag_move(p_pos: Vector2) -> void:
+	var a_old: Dictionary = _drag_old[_drag_clips.find(_anchor)]
+	var raw := x_to_tick(p_pos.x) - x_to_tick(_press_pos.x)
+	var dt: int = snap_round(a_old.start_tick + raw) - a_old.start_tick
+	var dtr := y_to_track(p_pos.y) - y_to_track(_press_pos.y)
+	for st in _drag_old:
+		dt = maxi(dt, -st.start_tick)
+		dtr = maxi(dtr, -st.track)
+	for i in _drag_clips.size():
+		_drag_clips[i].start_tick = _drag_old[i].start_tick + dt
+		_drag_clips[i].track = _drag_old[i].track + dtr
+	ProjectMgr.project.track_count = maxi(ProjectMgr.project.track_count, _anchor.track + 1)
+	ProjectMgr.notify_clips_changed()
+
+
+func _drag_resize(p_pos: Vector2) -> void:
+	var p := ProjectMgr.project
+	var a_len := _anchor_old_length()
+	var a_old: Dictionary = _drag_old[_drag_clips.find(_anchor)]
+	var raw := x_to_tick(p_pos.x) - x_to_tick(_press_pos.x)
+	var min_len := maxi(p.ticks_per_step(), snap_ticks)
+	var new_end: int = snap_round(a_old.start_tick + a_len + raw)
+	var dl := maxi(min_len, new_end - a_old.start_tick) - a_len
+	for i in _drag_clips.size():
+		var c := _drag_clips[i]
+		var old_len: int = _drag_old[i].length_ticks if _drag_old[i].length_ticks > 0 else _pattern_length(c)
+		c.length_ticks = maxi(min_len, old_len + dl)
+	ProjectMgr.notify_clips_changed()
+
+
+func _anchor_old_length() -> int:
+	var st: Dictionary = _drag_old[_drag_clips.find(_anchor)]
+	return st.length_ticks if st.length_ticks > 0 else _pattern_length(_anchor)
+
+
+func _pattern_length(p_clip: ClipData) -> int:
+	var pat := ProjectMgr.project.find_pattern(p_clip.pattern_id)
+	return pat.length_ticks(ProjectMgr.project) if pat else ProjectMgr.project.ticks_per_bar()
+
+
+func _erase_at(p_pos: Vector2) -> void:
+	var hit := clip_at(p_pos)
+	if hit == null:
+		return
+	ProjectMgr.apply_clips_live(_list(), _list(hit))
+	_erased.append(hit)
+	selection.erase(hit)
+
+
+func _end_drag(p_pos: Vector2) -> void:
+	match _drag:
+		Drag.MOVE, Drag.RESIZE:
+			if not _creating.is_empty():
+				ProjectMgr.edit_clips("クリップの配置" if _creating.size() == 1 else "クリップの複製", _creating.duplicate(), _list(), true)
+			else:
+				ProjectMgr.commit_clip_states("クリップの移動" if _drag == Drag.MOVE else "クリップの長さ",
+					_drag_clips.duplicate(), _drag_old.duplicate(), _drag_clips.map(ProjectMgr.clip_state))
+		Drag.ERASE:
+			if not _erased.is_empty():
+				ProjectMgr.edit_clips("クリップの削除", _list(), _erased.duplicate(), true)
+		Drag.RULER:
+			if absf(p_pos.x - _press_pos.x) <= 4.0:
+				AudioEngine.set_song_start(maxi(0, snap(x_to_tick(p_pos.x))))
+			else:
+				var a := maxi(0, snap_round(x_to_tick(minf(_press_pos.x, p_pos.x))))
+				var b := maxi(0, snap_round(x_to_tick(maxf(_press_pos.x, p_pos.x))))
+				ProjectMgr.set_song_loop(a, b)
+	_drag = Drag.NONE
+	_creating.clear()
+	_erased.clear()
+	_drag_clips.clear()
+	_drag_old.clear()
+	queue_redraw()
+
+
+func _on_key(key: InputEventKey) -> void:
+	match key.keycode:
+		KEY_DELETE, KEY_BACKSPACE:
+			if not selection.is_empty():
+				ProjectMgr.edit_clips("クリップの削除", _list(), selection.duplicate())
+				selection.clear()
+				accept_event()
+		KEY_A:
+			if key.ctrl_pressed:
+				selection = ProjectMgr.project.clips.duplicate()
+				queue_redraw()
+				accept_event()
+		KEY_ESCAPE:
+			selection.clear()
+			queue_redraw()
+			accept_event()
+
+
+func _list(p_clip: ClipData = null) -> Array[ClipData]:
+	var a: Array[ClipData] = []
+	if p_clip:
+		a.append(p_clip)
+	return a

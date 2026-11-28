@@ -34,6 +34,7 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_project` | モデルの往復・相対パス・シーケンス展開・Undo/Redo・保存と読み込み |
 | `test_edit_ops` | チャンネル・パターン・ベロシティ・ソロの編集操作と Undo |
 | `test_piano_roll` | ピアノロールの配置・移動・長さ・削除・複製・範囲選択・移調・ベロシティ・ズーム |
+| `test_playlist` | プレイリストの配置・移動・長さ・複製・削除・範囲選択・開始位置・ループ範囲・トラックのミュート・SONG 再生 |
 | `test_ui_main` | メイン画面を組み立て、ステップのドラッグ・ノブ・ドロップ・ソロ・ベロシティ → Undo |
 
 - テストは最後に `RESULT: PASS` / `FAIL` を出す。出力物は `tests/out/`（git 管理外）。
@@ -42,6 +43,8 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
   （StepRow など）を型注釈に書くとコンパイルエラーで止まり、終了もしない**。型を付けずに扱う。
 - autoload を使うテストは `_run` の先頭で `TestUtil.isolate_settings()` を呼ぶ。呼ばないと、保存・読み込みのテストが
   本物の user://settings.cfg（最近使ったプロジェクトなど）を書き換えてしまう。
+- ヘッドレスはフレームが非常に速く回り、Dummy ドライバのミックスの進みも不規則。再生位置を確かめるときは
+  フレーム数で待たず、条件が満たされるまで時間で待つ（test_playlist の `_wait_until`）。
 - 終了時の `1 ObjectDB instance was leaked` はヘッドレス終了時の定型警告で無視してよい。
 - Godot エディタでこのプロジェクトを開いていると、`--import` 時に DLL のコピー（`~sfx_engine...dll`）で
   エラーが出ることがある。エディタ側が掴んでいるだけで、テストの結果には影響しない。

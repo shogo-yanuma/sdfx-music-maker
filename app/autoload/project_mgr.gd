@@ -15,6 +15,7 @@ const KIND_CHANNELS := &"channels"
 const KIND_NOTES := &"notes"
 const KIND_PATTERNS := &"patterns"
 const KIND_CLIPS := &"clips"
+const KIND_SONG := &"song" ## ループ範囲・トラックのミュートなど、ソング全体の設定
 
 var project: SongProject
 var file_path := ""
@@ -112,6 +113,7 @@ func add_pattern() -> PatternData:
 	var pat := PatternData.new()
 	pat.id = project.new_id()
 	pat.name = "Pattern %d" % (project.patterns.size() + 1)
+	pat.color = AppTheme.CHANNEL_COLORS[(project.patterns.size() + 3) % AppTheme.CHANNEL_COLORS.size()]
 	var prev_selected := current_pattern_id
 	UndoMgr.perform("パターンの追加",
 		func() -> void:
@@ -440,3 +442,86 @@ func _apply_note_states(p_notes: Array[NoteData], p_states: Array) -> void:
 		n.length = st.length
 		n.velocity = st.velocity
 	project_changed.emit(KIND_NOTES)
+
+
+# ------------------------------------------------------------
+# プレイリスト（クリップ・ループ範囲・トラック）
+# ------------------------------------------------------------
+
+static func clip_state(p_clip: ClipData) -> Dictionary:
+	return {"track": p_clip.track, "start_tick": p_clip.start_tick, "length_ticks": p_clip.length_ticks}
+
+
+## クリップの追加・削除を 1 回の Undo にする。p_already_applied は apply_clips_live() で反映済みのとき
+func edit_clips(p_name: String, p_added: Array[ClipData], p_removed: Array[ClipData], p_already_applied := false) -> void:
+	if p_added.is_empty() and p_removed.is_empty():
+		return
+	UndoMgr.perform(p_name,
+		apply_clips_live.bind(p_added, p_removed),
+		apply_clips_live.bind(p_removed, p_added),
+		UndoRedo.MERGE_DISABLE, not p_already_applied)
+
+
+func apply_clips_live(p_add: Array[ClipData], p_remove: Array[ClipData]) -> void:
+	for c in p_remove:
+		project.clips.erase(c)
+	for c in p_add:
+		if not project.clips.has(c):
+			project.clips.append(c)
+		project.track_count = maxi(project.track_count, c.track + 1)
+	project_changed.emit(KIND_CLIPS)
+
+
+func notify_clips_changed() -> void:
+	project_changed.emit(KIND_CLIPS)
+
+
+## ドラッグで書き換え済みのクリップ（位置・トラック・長さ）を 1 回の Undo として確定する
+func commit_clip_states(p_name: String, p_clips: Array[ClipData], p_old: Array, p_new: Array) -> void:
+	if p_clips.is_empty() or p_old == p_new:
+		return
+	UndoMgr.perform(p_name,
+		_apply_clip_states.bind(p_clips, p_new),
+		_apply_clip_states.bind(p_clips, p_old),
+		UndoRedo.MERGE_DISABLE, false)
+
+
+func _apply_clip_states(p_clips: Array[ClipData], p_states: Array) -> void:
+	for i in p_clips.size():
+		var st: Dictionary = p_states[i]
+		p_clips[i].track = st.track
+		p_clips[i].start_tick = st.start_tick
+		p_clips[i].length_ticks = st.length_ticks
+	project_changed.emit(KIND_CLIPS)
+
+
+## ソングのループ範囲。p_end <= p_start で解除
+func set_song_loop(p_start: int, p_end: int) -> void:
+	if p_end <= p_start:
+		p_start = 0
+		p_end = 0
+	if p_start == project.loop_start and p_end == project.loop_end:
+		return
+	UndoMgr.perform("ループ範囲" if p_end > p_start else "ループ範囲の解除",
+		_apply_song_loop.bind(p_start, p_end), _apply_song_loop.bind(project.loop_start, project.loop_end))
+
+
+func _apply_song_loop(p_start: int, p_end: int) -> void:
+	project.loop_start = p_start
+	project.loop_end = p_end
+	project_changed.emit(KIND_SONG)
+
+
+func set_track_muted(p_track: int, p_muted: bool) -> void:
+	if project.is_track_muted(p_track) == p_muted:
+		return
+	UndoMgr.perform("トラック %d のミュート" % (p_track + 1) if p_muted else "トラック %d のミュート解除" % (p_track + 1),
+		_apply_track_muted.bind(p_track, p_muted), _apply_track_muted.bind(p_track, not p_muted))
+
+
+func _apply_track_muted(p_track: int, p_muted: bool) -> void:
+	if p_muted and not project.muted_tracks.has(p_track):
+		project.muted_tracks.append(p_track)
+	elif not p_muted:
+		project.muted_tracks.erase(p_track)
+	project_changed.emit(KIND_SONG)

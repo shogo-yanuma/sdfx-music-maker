@@ -83,7 +83,7 @@ func _build_layout() -> void:
 	vsplit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hsplit.add_child(vsplit)
 
-	_playlist = _wrap_panel(_placeholder("プレイリスト", "パターンを時間軸に並べて曲を組み立てる画面です（フェーズ4で実装）。\nいまは SONG モードにすると、パターン 1 が 1 小節だけ置かれた状態で再生されます。"))
+	_playlist = _wrap_panel(Playlist.new())
 	_playlist.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_playlist.custom_minimum_size = Vector2(0, 160)
 	vsplit.add_child(_playlist)
