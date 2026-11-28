@@ -32,7 +32,8 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_engine_offline` | 発音位置・ループ・音程・ゲート・テンポ |
 | `test_engine_realtime` | AudioServer → AudioEffectRecord 経由の録音 |
 | `test_project` | モデルの往復・相対パス・シーケンス展開・Undo/Redo・保存と読み込み |
-| `test_ui_main` | メイン画面を組み立て、チャンネルラックのドラッグ入力 → Undo |
+| `test_edit_ops` | チャンネル・パターン・ベロシティ・ソロの編集操作と Undo |
+| `test_ui_main` | メイン画面を組み立て、ステップのドラッグ・ノブ・ドロップ・ソロ・ベロシティ → Undo |
 
 - テストは最後に `RESULT: PASS` / `FAIL` を出す。出力物は `tests/out/`（git 管理外）。
   補助スクリプトは `tests/helpers/` に置く（`test_` 始まりにすると run_tests.sh が拾ってしまう）。
@@ -49,8 +50,10 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 
 - UI はモデル（`app/core/model`）を直接書き換えない。**必ず `ProjectMgr` の編集メソッドを通す**
   （Undo 登録と `project_changed` 通知をそこで行い、AudioEngine がそれを受けて音に反映する）。
-- ドラッグのような連続操作は `apply_notes_live()` でその場に反映し、離したときに
-  `edit_notes(..., p_already_applied=true)` で 1 つの Undo にまとめる。
+- ドラッグのような連続操作は、その場に反映する `apply_notes_live()` / `preview_channel_values()` を使い、
+  離したときに `edit_notes(..., p_already_applied=true)` / `update_channel(..., p_old)` で 1 つの Undo にまとめる。
+- ポップアップメニューは `UiUtil.popup_at_mouse()` で出す（サブウィンドウ埋め込みの有無で座標系が変わるため）。
+- 設定（PC ごと。ブラウザのフォルダなど）は `AppSettings`（user://settings.cfg）。プロジェクトに入れない。
 - `UndoRedo.MERGE_ENDS` は「同じ名前の直前の操作」とまとめる。対象が違う操作がまとまらないよう、
   名前に対象（チャンネル名など）を含める。
 - 色は `AppTheme` の定数を使う。

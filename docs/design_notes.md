@@ -28,5 +28,10 @@
 ## 音源の素材
 
 - `samples/kit_basic` は数式で合成したつなぎの音源。
+- 候補（2026-11-28 時点の調査。同梱前にライセンス本文を必ず確認する）
+  - VCSL（Versilian Community Sample Library）: CC0、WAV、打楽器を含む幅広い楽器。容量が大きいので一部だけ同梱する想定
+  - FreePats（Acoustic Grand Piano など）: CC0 と明記されたもの。SF2 版は由来が違うので注意
+  - Karoryfer Samples の一部（Swirly Drums など）、SM Drums（Public Domain）: 生ドラム。いずれも大容量
+  - MusicRadar の SampleRadar はロイヤリティフリーだが再配布不可なので同梱には使えない
 - アプリに同梱して配布するので、差し替えるフリー素材は**再配布できるライセンス（CC0 が望ましい）**であることを確認する。
 - OGG や FLAC の音源の読み込みは未対応（WAV のみ）。

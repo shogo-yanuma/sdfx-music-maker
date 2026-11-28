@@ -67,6 +67,66 @@ func _run() -> void:
 	engine.stop()
 	_check(not engine.is_playing(), "停止")
 
+	print("[knob] 音量ノブのドラッグは 1 回の Undo")
+	pm.new_project()
+	await process_frame
+	var rack = main.find_children("*", "ChannelRack", true, false)[0]
+	var row0 = rack._rows.get_child(0)
+	var ch0: ChannelData = row0.get_meta("channel")
+	var knob = row0.get_node("Volume")
+	var v0 := ch0.volume
+	_press(knob, MOUSE_BUTTON_LEFT, true, Vector2(14, 14))
+	for i in 5:
+		var mm := InputEventMouseMotion.new()
+		mm.relative = Vector2(0, 8) # 下へ = 小さく
+		knob._gui_input(mm)
+	_press(knob, MOUSE_BUTTON_LEFT, false, Vector2(14, 14))
+	_check(ch0.volume < v0 - 0.1, "ドラッグで音量が下がる (%.2f → %.2f)" % [v0, ch0.volume])
+	um.undo()
+	_check(is_equal_approx(ch0.volume, v0) and not um.has_undo(), "Undo 1 回でドラッグ前に戻る")
+
+	print("[drop] ブラウザからのドロップ")
+	var tom_path := "res://samples/kit_basic/tom.wav"
+	var data := {"type": "sample", "path": tom_path}
+	var count: int = pm.project.channels.size()
+	_check(rack._can_drop_data(Vector2.ZERO, data), "ラックはサンプルを受け付ける")
+	_check(not rack._can_drop_data(Vector2.ZERO, {"type": "other"}), "サンプル以外は受け付けない")
+	rack._drop_data(Vector2.ZERO, data)
+	await process_frame
+	_check(pm.project.channels.size() == count + 1 and pm.project.channels[-1].name == "tom", "空き場所へのドロップでチャンネル追加")
+	_check(rack._rows.get_child_count() == count + 1, "行も増える")
+	var snare: ChannelData = pm.project.channels[1]
+	rack.replace_sample(snare, "res://samples/kit_basic/rim.wav")
+	_check(snare.sample_path.ends_with("rim.wav"), "名前の上へのドロップでサンプル差し替え")
+	_check(snare.name == "Snare", "名前を付け替えていたチャンネルは名前を変えない")
+	var tom: ChannelData = pm.project.channels[-1]
+	rack.replace_sample(tom, "res://samples/kit_basic/clap.wav")
+	_check(tom.name == "clap", "サンプル名のままのチャンネルは名前も追従")
+
+	print("[led] 右クリックでソロ")
+	var led = rack._rows.get_child(2).get_node("Led")
+	var ch2: ChannelData = rack._rows.get_child(2).get_meta("channel")
+	var rmb := InputEventMouseButton.new()
+	rmb.button_index = MOUSE_BUTTON_RIGHT
+	rmb.pressed = true
+	led.gui_input.emit(rmb)
+	_check(ch2.solo, "ソロになる")
+
+	print("[velocity] Alt+ホイール")
+	var hat_row = rack._rows.get_child(3)
+	var hat_steps = hat_row.find_children("*", "StepRow", false, false)[0]
+	var hat: ChannelData = hat_row.get_meta("channel")
+	var note: NoteData = pm.current_pattern().find_note(hat.id, 0)
+	var vel := note.velocity
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel.pressed = true
+	wheel.alt_pressed = true
+	wheel.position = Vector2(hat_steps.CELL_W * 0.5, 17)
+	hat_steps._gui_input(wheel)
+	hat_steps._gui_input(wheel)
+	_check(is_equal_approx(note.velocity, vel - 0.1), "2 ノッチで 0.1 下がる")
+
 	print("[title] ウィンドウタイトル")
 	pm.set_bpm(128.0)
 	await process_frame
@@ -81,6 +141,14 @@ func _mouse(p_target: Control, p_button: MouseButton, p_pressed: bool, p_x: floa
 	ev.button_index = p_button
 	ev.pressed = p_pressed
 	ev.position = Vector2(p_x, 17.0)
+	p_target._gui_input(ev)
+
+
+func _press(p_target: Control, p_button: MouseButton, p_pressed: bool, p_pos: Vector2) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = p_button
+	ev.pressed = p_pressed
+	ev.position = p_pos
 	p_target._gui_input(ev)
 
 

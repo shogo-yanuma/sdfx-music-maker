@@ -8,6 +8,7 @@ signal project_replaced ## 新規作成・読み込みでプロジェクトご�
 signal project_changed(kind: StringName) ## KIND_* のどれが変わったか
 signal dirty_changed(dirty: bool)
 signal current_pattern_changed
+signal selected_channel_changed
 
 const KIND_TEMPO := &"tempo"
 const KIND_CHANNELS := &"channels"
@@ -18,6 +19,7 @@ const KIND_CLIPS := &"clips"
 var project: SongProject
 var file_path := ""
 var current_pattern_id := 0
+var selected_channel_id := 0
 
 var _saved_version := 0
 var _was_dirty := false
@@ -72,10 +74,12 @@ func _replace(p_project: SongProject, p_path: String) -> void:
 	project = p_project
 	file_path = p_path
 	current_pattern_id = project.patterns[0].id if project.patterns.size() > 0 else 0
+	selected_channel_id = project.channels[0].id if project.channels.size() > 0 else 0
 	UndoMgr.clear()
 	_saved_version = UndoMgr.get_version()
 	project_replaced.emit()
 	current_pattern_changed.emit()
+	selected_channel_changed.emit()
 	_update_dirty()
 
 
@@ -165,27 +169,232 @@ func apply_notes_live(p_pattern: PatternData, p_add: Array[NoteData], p_remove: 
 # チャンネル
 # ------------------------------------------------------------
 
-func set_channel_muted(p_channel: ChannelData, p_muted: bool) -> void:
-	if p_channel.muted == p_muted:
+## 選択中のチャンネル（ピアノロールで編集する対象。FL Studio の緑のランプ）
+func selected_channel() -> ChannelData:
+	return project.find_channel(selected_channel_id)
+
+
+func select_channel(p_id: int) -> void:
+	if p_id == selected_channel_id:
 		return
-	UndoMgr.perform("ミュートの切り替え" if p_muted else "ミュートの解除",
-		_apply_channel_prop.bind(p_channel, "muted", p_muted),
-		_apply_channel_prop.bind(p_channel, "muted", p_channel.muted))
+	selected_channel_id = p_id
+	selected_channel_changed.emit()
 
 
-func set_channel_volume(p_channel: ChannelData, p_volume: float) -> void:
-	# 名前にチャンネル名を含めるのは、別チャンネルの操作どうしが MERGE_ENDS でまとめられないようにするため
-	UndoMgr.perform("音量の変更 (%s)" % p_channel.name,
-		_apply_channel_prop.bind(p_channel, "volume", p_volume),
-		_apply_channel_prop.bind(p_channel, "volume", p_channel.volume), UndoRedo.MERGE_ENDS)
+## チャンネルのプロパティをまとめて変更する（Undo 1 回分）。
+## ノブのドラッグのように preview_channel_values() で反映済みの場合は、変更前の値を p_old に渡す。
+func update_channel(p_channel: ChannelData, p_values: Dictionary, p_name := "チャンネルの変更", p_old := {}) -> void:
+	var already := not p_old.is_empty()
+	var old := p_old.duplicate()
+	if not already:
+		for k in p_values:
+			old[k] = p_channel.get(k)
+	if old == p_values:
+		return
+	UndoMgr.perform("%s (%s)" % [p_name, p_channel.name],
+		_apply_channel_values.bind(p_channel, p_values),
+		_apply_channel_values.bind(p_channel, old),
+		UndoRedo.MERGE_DISABLE, not already)
 
 
-func set_channel_pan(p_channel: ChannelData, p_pan: float) -> void:
-	UndoMgr.perform("パンの変更 (%s)" % p_channel.name,
-		_apply_channel_prop.bind(p_channel, "pan", p_pan),
-		_apply_channel_prop.bind(p_channel, "pan", p_channel.pan), UndoRedo.MERGE_ENDS)
+## Undo を登録せずに反映する（ドラッグ中のプレビュー用）。最後に update_channel(..., p_old) で確定すること
+func preview_channel_values(p_channel: ChannelData, p_values: Dictionary) -> void:
+	_apply_channel_values(p_channel, p_values)
 
 
-func _apply_channel_prop(p_channel: ChannelData, p_prop: StringName, p_value: Variant) -> void:
-	p_channel.set(p_prop, p_value)
+func set_channel_muted(p_channel: ChannelData, p_muted: bool) -> void:
+	update_channel(p_channel, {"muted": p_muted}, "ミュート" if p_muted else "ミュート解除")
+
+
+func set_channel_solo(p_channel: ChannelData, p_solo: bool) -> void:
+	update_channel(p_channel, {"solo": p_solo}, "ソロ" if p_solo else "ソロ解除")
+
+
+func _apply_channel_values(p_channel: ChannelData, p_values: Dictionary) -> void:
+	for k in p_values:
+		p_channel.set(k, p_values[k])
 	project_changed.emit(KIND_CHANNELS)
+
+
+## サンプラーのチャンネルを追加して選択する。p_index < 0 なら末尾
+func add_channel(p_name: String, p_sample_path: String, p_index := -1) -> ChannelData:
+	var ch := ChannelData.new()
+	ch.id = project.new_id()
+	ch.name = p_name
+	ch.sample_path = p_sample_path
+	ch.color = AppTheme.CHANNEL_COLORS[project.channels.size() % AppTheme.CHANNEL_COLORS.size()]
+	var index := p_index if p_index >= 0 else project.channels.size()
+	var prev_selected := selected_channel_id
+	UndoMgr.perform("チャンネルの追加 (%s)" % p_name,
+		func() -> void:
+			_insert_channel(ch, index)
+			select_channel(ch.id),
+		func() -> void:
+			_erase_channel(ch)
+			select_channel(prev_selected))
+	return ch
+
+
+## チャンネルを削除する。全パターンからそのチャンネルのノートも消える（Undo で戻る）
+func remove_channel(p_channel: ChannelData) -> void:
+	var index := project.channels.find(p_channel)
+	if index < 0:
+		return
+	var removed := {} # PatternData -> Array[NoteData]
+	for pat in project.patterns:
+		var notes := pat.notes_for_channel(p_channel.id)
+		if not notes.is_empty():
+			removed[pat] = notes
+	var prev_selected := selected_channel_id
+	UndoMgr.perform("チャンネルの削除 (%s)" % p_channel.name,
+		func() -> void:
+			for pat in removed:
+				for n in removed[pat]:
+					pat.notes.erase(n)
+			_erase_channel(p_channel)
+			if selected_channel_id == p_channel.id:
+				var next: ChannelData = project.channels[mini(index, project.channels.size() - 1)] if project.channels.size() > 0 else null
+				select_channel(next.id if next else 0)
+			project_changed.emit(KIND_NOTES),
+		func() -> void:
+			_insert_channel(p_channel, index)
+			for pat in removed:
+				pat.notes.append_array(removed[pat])
+			select_channel(prev_selected)
+			project_changed.emit(KIND_NOTES))
+
+
+## 設定だけを複製する（ノートは複製しない。FL Studio の Clone と同じ）
+func duplicate_channel(p_channel: ChannelData) -> ChannelData:
+	var copy := ChannelData.from_dict(p_channel.to_dict(""), "")
+	copy.id = project.new_id()
+	copy.name = p_channel.name + " (2)"
+	var index := project.channels.find(p_channel) + 1
+	var prev_selected := selected_channel_id
+	UndoMgr.perform("チャンネルの複製 (%s)" % p_channel.name,
+		func() -> void:
+			_insert_channel(copy, index)
+			select_channel(copy.id),
+		func() -> void:
+			_erase_channel(copy)
+			select_channel(prev_selected))
+	return copy
+
+
+func move_channel(p_channel: ChannelData, p_delta: int) -> void:
+	var from := project.channels.find(p_channel)
+	var to := clampi(from + p_delta, 0, project.channels.size() - 1)
+	if from < 0 or from == to:
+		return
+	UndoMgr.perform("チャンネルの移動 (%s)" % p_channel.name,
+		_move_channel_raw.bind(p_channel, to), _move_channel_raw.bind(p_channel, from))
+
+
+func _insert_channel(p_channel: ChannelData, p_index: int) -> void:
+	project.channels.insert(clampi(p_index, 0, project.channels.size()), p_channel)
+	project_changed.emit(KIND_CHANNELS)
+
+
+func _erase_channel(p_channel: ChannelData) -> void:
+	project.channels.erase(p_channel)
+	project_changed.emit(KIND_CHANNELS)
+
+
+func _move_channel_raw(p_channel: ChannelData, p_index: int) -> void:
+	project.channels.erase(p_channel)
+	project.channels.insert(p_index, p_channel)
+	project_changed.emit(KIND_CHANNELS)
+
+
+# ------------------------------------------------------------
+# パターンの編集
+# ------------------------------------------------------------
+
+func rename_pattern(p_pattern: PatternData, p_name: String) -> void:
+	if p_name.is_empty() or p_name == p_pattern.name:
+		return
+	UndoMgr.perform("パターン名の変更",
+		_apply_pattern_values.bind(p_pattern, {"name": p_name}),
+		_apply_pattern_values.bind(p_pattern, {"name": p_pattern.name}))
+
+
+## パターンの長さ（小節）。範囲外になったノートは消さずに残す（鳴らないだけで、長さを戻せば復活する）
+func set_pattern_length(p_pattern: PatternData, p_bars: int) -> void:
+	p_bars = clampi(p_bars, 1, 64)
+	if p_bars == p_pattern.length_bars:
+		return
+	UndoMgr.perform("パターンの長さ (%s)" % p_pattern.name,
+		_apply_pattern_values.bind(p_pattern, {"length_bars": p_bars}),
+		_apply_pattern_values.bind(p_pattern, {"length_bars": p_pattern.length_bars}), UndoRedo.MERGE_ENDS)
+
+
+func duplicate_pattern(p_pattern: PatternData) -> PatternData:
+	var copy := PatternData.from_dict(p_pattern.to_dict())
+	copy.id = project.new_id()
+	copy.name = p_pattern.name + " (2)"
+	var index := project.patterns.find(p_pattern) + 1
+	var prev_selected := current_pattern_id
+	UndoMgr.perform("パターンの複製 (%s)" % p_pattern.name,
+		func() -> void:
+			project.patterns.insert(index, copy)
+			project_changed.emit(KIND_PATTERNS)
+			select_pattern(copy.id),
+		func() -> void:
+			project.patterns.erase(copy)
+			project_changed.emit(KIND_PATTERNS)
+			select_pattern(prev_selected))
+	return copy
+
+
+## パターンを削除する。プレイリスト上のそのパターンのクリップも消える。最後の 1 つは消せない
+func delete_pattern(p_pattern: PatternData) -> bool:
+	var index := project.patterns.find(p_pattern)
+	if index < 0 or project.patterns.size() <= 1:
+		return false
+	var clips: Array[ClipData] = []
+	for c in project.clips:
+		if c.pattern_id == p_pattern.id:
+			clips.append(c)
+	var prev_selected := current_pattern_id
+	UndoMgr.perform("パターンの削除 (%s)" % p_pattern.name,
+		func() -> void:
+			project.patterns.erase(p_pattern)
+			for c in clips:
+				project.clips.erase(c)
+			if current_pattern_id == p_pattern.id:
+				select_pattern(project.patterns[mini(index, project.patterns.size() - 1)].id)
+			project_changed.emit(KIND_PATTERNS)
+			project_changed.emit(KIND_CLIPS),
+		func() -> void:
+			project.patterns.insert(index, p_pattern)
+			project.clips.append_array(clips)
+			select_pattern(prev_selected)
+			project_changed.emit(KIND_PATTERNS)
+			project_changed.emit(KIND_CLIPS))
+	return true
+
+
+func _apply_pattern_values(p_pattern: PatternData, p_values: Dictionary) -> void:
+	for k in p_values:
+		p_pattern.set(k, p_values[k])
+	project_changed.emit(KIND_PATTERNS)
+
+
+# ------------------------------------------------------------
+# ベロシティ
+# ------------------------------------------------------------
+
+## 同じチャンネルへの連続したベロシティ変更は 1 回の Undo にまとまる
+func set_note_velocity(p_note: NoteData, p_velocity: float) -> void:
+	p_velocity = clampf(p_velocity, 0.0, 1.0)
+	if is_equal_approx(p_velocity, p_note.velocity):
+		return
+	var ch := project.find_channel(p_note.channel_id)
+	UndoMgr.perform("ベロシティ (%s)" % (ch.name if ch else "?"),
+		_apply_velocity.bind(p_note, p_velocity),
+		_apply_velocity.bind(p_note, p_note.velocity), UndoRedo.MERGE_ENDS)
+
+
+func _apply_velocity(p_note: NoteData, p_velocity: float) -> void:
+	p_note.velocity = p_velocity
+	project_changed.emit(KIND_NOTES)

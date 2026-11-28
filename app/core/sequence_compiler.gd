@@ -32,16 +32,19 @@ static func compile_song(p_project: SongProject) -> Array:
 	return events
 
 
+## 鳴らすチャンネルだけを返す。ソロが 1 つでもあればソロのチャンネルだけ、なければミュート以外
 static func _channel_map(p_project: SongProject) -> Dictionary:
+	var any_solo := p_project.channels.any(func(c: ChannelData) -> bool: return c.solo)
 	var m := {}
 	for c in p_project.channels:
-		m[c.id] = c
+		if (c.solo if any_solo else not c.muted):
+			m[c.id] = c
 	return m
 
 
 static func _append(r_events: Array, p_channels: Dictionary, p_note: NoteData, p_offset: int) -> void:
 	var ch: ChannelData = p_channels.get(p_note.channel_id)
-	if ch == null or ch.muted:
+	if ch == null:
 		return
 	r_events.append({
 		"tick": p_offset + p_note.tick,

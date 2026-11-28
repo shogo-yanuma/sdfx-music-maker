@@ -32,7 +32,7 @@ app/
 │   ├── sequence_compiler.gd  プロジェクト → エンジン用イベント列
 │   └── path_util.gd          保存時の相対パス変換
 ├── scenes/main/  メイン画面（レイアウト・メニュー・ファイル操作）
-└── ui/           transport_bar / channel_rack / browser / common(テーマ)
+└── ui/           transport_bar / channel_rack / browser / common(テーマ・ノブ・ダイアログ)
 bin/              GDExtension の .gdextension と、ビルドした DLL（DLL は git 管理外）
 gdextension/
 ├── CMakeLists.txt
@@ -56,6 +56,12 @@ docs/             計画と設計メモ
 | 元に戻す / やり直し | Ctrl+Z / Ctrl+Y（Ctrl+Shift+Z） |
 | プレイリスト / チャンネルラック / ピアノロール / ブラウザ / ミキサー | F5 / F6 / F7 / F8 / F9 |
 | ステップ入力 / 削除 | 左クリック・ドラッグ / 右クリック・ドラッグ |
+| ステップのベロシティ | Alt+ホイール |
+| ミュート / ソロ | LED をクリック / 右クリック |
+| ノブ（パン・音量） | 上下ドラッグ（Ctrl で細かく）、ホイール、ダブルクリックで既定値 |
+| チャンネルの操作 | チャンネル名を右クリック（名前・設定・サンプル差し替え・色・複製・移動・削除） |
+| チャンネル追加 | ブラウザ／エクスプローラーから WAV をドロップ、または「＋ チャンネルを追加」 |
+| サンプル差し替え | WAV をチャンネル名の上にドロップ |
 
 ## プロジェクトファイル（.sfxproj）
 

@@ -18,6 +18,14 @@ const STEP_OFF := Color(0.30, 0.31, 0.35)
 const STEP_OFF_ALT := Color(0.24, 0.26, 0.32) # 1 拍ごとに交互
 const STEP_ON := ACCENT
 const PLAYHEAD := Color(1.0, 1.0, 1.0, 0.18)
+const SOLO := Color(1.0, 0.85, 0.3)
+const SELECTED := Color(0.45, 0.95, 0.4) # 選択中チャンネルのランプ
+
+## 新しいチャンネルに順番に割り当てる色
+const CHANNEL_COLORS := [
+	Color(0.9, 0.45, 0.35), Color(0.9, 0.7, 0.35), Color(0.85, 0.8, 0.45), Color(0.5, 0.8, 0.55),
+	Color(0.45, 0.75, 0.75), Color(0.45, 0.6, 0.9), Color(0.6, 0.6, 0.95), Color(0.8, 0.5, 0.85),
+]
 
 
 static func build() -> Theme:

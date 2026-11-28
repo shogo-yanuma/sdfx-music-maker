@@ -1,57 +1,165 @@
 class_name SampleBrowser
 extends VBoxContainer
-## 左側のブラウザ。同梱サンプルを一覧し、クリックで試聴する。
-## チャンネルへのドラッグ＆ドロップやユーザーのフォルダの追加はフェーズ2で足す。
+## 左側のブラウザ。同梱サンプルとユーザーが追加したフォルダの WAV を一覧する。
+## クリックで試聴、チャンネルラックへドラッグでチャンネル追加／サンプル差し替え。
 
-const ROOTS := ["res://samples/"]
+const BUILTIN_ROOT := "res://samples/"
+const SAMPLE_EXTENSIONS := ["wav"]
+const MENU_REMOVE_FOLDER := 1
+const MENU_REFRESH := 2
 
 var _tree: Tree
+var _menu: PopupMenu
+var _dir_dialog: FileDialog
+var _menu_item: TreeItem
+
+
+## ドラッグデータがサンプルならそのパスを、違えば空文字を返す
+static func drag_path(p_data: Variant) -> String:
+	if p_data is Dictionary and p_data.get("type") == "sample":
+		return p_data.get("path", "")
+	return ""
+
+
+static func is_sample_file(p_path: String) -> bool:
+	return p_path.get_extension().to_lower() in SAMPLE_EXTENSIONS
 
 
 func _ready() -> void:
+	var header := HBoxContainer.new()
+	add_child(header)
 	var title := Label.new()
 	title.text = "ブラウザ"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
-	add_child(title)
+	header.add_child(title)
+	var add := Button.new()
+	add.text = "+ フォルダ"
+	add.tooltip_text = "WAV の入ったフォルダをブラウザに追加"
+	add.focus_mode = Control.FOCUS_NONE
+	add.pressed.connect(func() -> void: _dir_dialog.popup_centered_ratio(0.6))
+	header.add_child(add)
 
 	_tree = Tree.new()
 	_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_tree.hide_root = true
 	_tree.focus_mode = Control.FOCUS_CLICK
+	_tree.allow_rmb_select = true
 	# item_selected は同じ項目を再クリックしても来ないので、クリックごとに来る方を使う
-	_tree.item_mouse_selected.connect(func(_pos: Vector2, _button: int) -> void: _on_item_selected())
+	_tree.item_mouse_selected.connect(_on_item_clicked)
+	_tree.set_drag_forwarding(_get_tree_drag_data, Callable(), Callable())
 	add_child(_tree)
+
+	var hint := Label.new()
+	hint.text = "クリックで試聴 / ドラッグでチャンネルへ"
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.add_theme_color_override("font_color", Color(AppTheme.TEXT_DIM, 0.7))
+	add_child(hint)
+
+	_menu = PopupMenu.new()
+	_menu.id_pressed.connect(_on_menu)
+	add_child(_menu)
+
+	_dir_dialog = FileDialog.new()
+	_dir_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_dir_dialog.use_native_dialog = true
+	_dir_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+	_dir_dialog.title = "ブラウザに追加するフォルダ"
+	_dir_dialog.dir_selected.connect(add_folder)
+	add_child(_dir_dialog)
+
+	refresh()
+
+
+func add_folder(p_dir: String) -> void:
+	var folders := AppSettings.browser_folders()
+	if not folders.has(p_dir):
+		folders.append(p_dir)
+		AppSettings.set_browser_folders(folders)
+	refresh()
+
+
+func remove_folder(p_dir: String) -> void:
+	var folders := AppSettings.browser_folders()
+	var i := folders.find(p_dir)
+	if i >= 0:
+		folders.remove_at(i)
+		AppSettings.set_browser_folders(folders)
 	refresh()
 
 
 func refresh() -> void:
 	_tree.clear()
 	var root := _tree.create_item()
-	for r in ROOTS:
-		var item := _tree.create_item(root)
-		item.set_text(0, r.trim_suffix("/").get_file())
-		_scan(r, item)
+	_add_root(root, "同梱サンプル", BUILTIN_ROOT, false)
+	for dir in AppSettings.browser_folders():
+		_add_root(root, dir.get_file() if not dir.get_file().is_empty() else dir, dir, true)
 
 
-func _scan(p_dir: String, p_parent: TreeItem) -> void:
-	var dir := DirAccess.open(p_dir)
-	if dir == null:
+func _add_root(p_parent: TreeItem, p_label: String, p_dir: String, p_user: bool) -> void:
+	var item := _tree.create_item(p_parent)
+	item.set_text(0, p_label)
+	item.set_tooltip_text(0, p_dir)
+	item.set_custom_color(0, AppTheme.ACCENT if p_user else AppTheme.TEXT)
+	item.set_metadata(0, {"root": p_dir, "user": p_user})
+	if not DirAccess.dir_exists_absolute(p_dir):
+		item.set_text(0, p_label + "（見つかりません）")
 		return
-	var subdirs := dir.get_directories()
-	for d in subdirs:
+	_scan(p_dir, item, 0)
+
+
+func _scan(p_dir: String, p_parent: TreeItem, p_depth: int) -> void:
+	var dir := DirAccess.open(p_dir)
+	if dir == null or p_depth > 6:
+		return
+	for d in dir.get_directories():
+		if d.begins_with("."):
+			continue
 		var item := _tree.create_item(p_parent)
 		item.set_text(0, d)
-		item.collapsed = false
-		_scan(p_dir.path_join(d), item)
+		item.collapsed = p_depth >= 1
+		_scan(p_dir.path_join(d), item, p_depth + 1)
 	for f in dir.get_files():
-		if f.get_extension().to_lower() == "wav":
+		if is_sample_file(f):
 			var item := _tree.create_item(p_parent)
 			item.set_text(0, f.get_basename())
+			item.set_tooltip_text(0, p_dir.path_join(f))
 			item.set_metadata(0, p_dir.path_join(f))
 
 
-func _on_item_selected() -> void:
+func _on_item_clicked(_pos: Vector2, p_button: int) -> void:
 	var item := _tree.get_selected()
+	if item == null:
+		return
+	var meta = item.get_metadata(0)
+	if p_button == MOUSE_BUTTON_RIGHT:
+		_menu_item = item
+		_menu.clear()
+		_menu.add_item("一覧を更新", MENU_REFRESH)
+		if meta is Dictionary and meta.get("user", false):
+			_menu.add_item("ブラウザから外す", MENU_REMOVE_FOLDER)
+		UiUtil.popup_at_mouse(_menu, self)
+	elif meta is String:
+		AudioEngine.preview_file(meta)
+
+
+func _on_menu(p_id: int) -> void:
+	match p_id:
+		MENU_REFRESH:
+			refresh()
+		MENU_REMOVE_FOLDER:
+			var meta = _menu_item.get_metadata(0) if _menu_item else null
+			if meta is Dictionary:
+				remove_folder(meta.root)
+
+
+func _get_tree_drag_data(p_at: Vector2) -> Variant:
+	var item := _tree.get_item_at_position(p_at)
 	var path = item.get_metadata(0) if item else null
-	if path is String:
-		AudioEngine.preview_file(path)
+	if not path is String:
+		return null
+	var preview := Label.new()
+	preview.text = "♪ " + item.get_text(0)
+	preview.add_theme_color_override("font_color", AppTheme.ACCENT)
+	_tree.set_drag_preview(preview)
+	return {"type": "sample", "path": path}

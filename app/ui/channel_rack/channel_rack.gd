@@ -1,51 +1,168 @@
 class_name ChannelRack
 extends VBoxContainer
-## チャンネルラック。行ごとに [ミュート LED][チャンネル名][音量][ステップ] を並べる。
-## チャンネルの追加・削除やサンプルの差し替えはフェーズ2で足す。
+## チャンネルラック。
+##   ヘッダ: パターン名・長さ（小節）・パターンメニュー
+##   各行 : [ミュート LED][パン][音量][チャンネル名][ステップ][選択ランプ]
+##   下部 : チャンネル追加ボタン
+## ブラウザからのドロップ: チャンネル名の上ならサンプル差し替え、それ以外なら新しいチャンネル。
+
+enum ChannelMenu { PREVIEW, RENAME, SETTINGS, REPLACE_SAMPLE, DUPLICATE, MOVE_UP, MOVE_DOWN, DELETE, COLOR_BASE = 100 }
+enum PatternMenu { RENAME, DUPLICATE, DELETE }
 
 var _rows: VBoxContainer
-var _header: Label
+var _pattern_label: Label
+var _bars: SpinBox
+var _channel_menu: PopupMenu
+var _color_menu: PopupMenu
+var _pattern_menu: MenuButton
+var _settings_dialog: ChannelSettingsDialog
+var _text_dialog: TextInputDialog
+var _add_dialog: FileDialog
+var _replace_dialog: FileDialog
+var _menu_channel: ChannelData # 右クリックしたチャンネル
+var _row_ids: Array[int] = [] # 今並んでいる行のチャンネル ID（並びが変わったら作り直す）
+var _suppress := false
 
 
 func _ready() -> void:
 	add_theme_constant_override("separation", 6)
-
-	_header = Label.new()
-	_header.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
-	add_child(_header)
+	add_child(_build_header())
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(scroll)
+	var content := VBoxContainer.new()
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.add_child(content)
 	_rows = VBoxContainer.new()
 	_rows.add_theme_constant_override("separation", 4)
-	scroll.add_child(_rows)
+	content.add_child(_rows)
+
+	var add := Button.new()
+	add.text = "＋ チャンネルを追加"
+	add.tooltip_text = "WAV ファイルを選んでチャンネルを追加（ブラウザやエクスプローラーからドラッグしても追加できます）"
+	add.focus_mode = Control.FOCUS_NONE
+	add.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	add.pressed.connect(func() -> void: _add_dialog.popup_centered_ratio(0.6))
+	content.add_child(add)
+
+	_build_menus_and_dialogs()
 
 	ProjectMgr.project_replaced.connect(_rebuild)
 	ProjectMgr.current_pattern_changed.connect(_refresh_header)
+	ProjectMgr.selected_channel_changed.connect(_refresh_channel_widgets)
 	ProjectMgr.project_changed.connect(_on_project_changed)
 	_rebuild()
 
 
+# ------------------------------------------------------------
+# 組み立て
+# ------------------------------------------------------------
+
+func _build_header() -> Control:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 8)
+	_pattern_label = Label.new()
+	_pattern_label.add_theme_color_override("font_color", AppTheme.ACCENT)
+	h.add_child(_pattern_label)
+
+	_pattern_menu = MenuButton.new()
+	_pattern_menu.text = "▾"
+	_pattern_menu.tooltip_text = "パターンの操作"
+	_pattern_menu.flat = false
+	var pm := _pattern_menu.get_popup()
+	pm.add_item("名前の変更...", PatternMenu.RENAME)
+	pm.add_item("複製", PatternMenu.DUPLICATE)
+	pm.add_separator()
+	pm.add_item("削除", PatternMenu.DELETE)
+	pm.id_pressed.connect(_on_pattern_menu)
+	h.add_child(_pattern_menu)
+
+	var bars_label := Label.new()
+	bars_label.text = "  長さ"
+	bars_label.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
+	h.add_child(bars_label)
+	_bars = SpinBox.new()
+	_bars.min_value = 1
+	_bars.max_value = 64
+	_bars.suffix = "小節"
+	_bars.tooltip_text = "パターンの長さ"
+	_bars.value_changed.connect(func(v: float) -> void:
+		if not _suppress and ProjectMgr.current_pattern():
+			ProjectMgr.set_pattern_length(ProjectMgr.current_pattern(), int(v)))
+	_bars.get_line_edit().text_submitted.connect(func(_t: String) -> void: _bars.get_line_edit().release_focus())
+	h.add_child(_bars)
+
+	var hint := Label.new()
+	hint.text = "   左ドラッグ: 入力   右ドラッグ: 削除   Alt+ホイール: ベロシティ   LED 右クリック: ソロ"
+	hint.add_theme_color_override("font_color", Color(AppTheme.TEXT_DIM, 0.7))
+	hint.add_theme_font_size_override("font_size", 12)
+	h.add_child(hint)
+	return h
+
+
+func _build_menus_and_dialogs() -> void:
+	_channel_menu = PopupMenu.new()
+	_channel_menu.add_item("試聴", ChannelMenu.PREVIEW)
+	_channel_menu.add_separator()
+	_channel_menu.add_item("名前の変更...", ChannelMenu.RENAME)
+	_channel_menu.add_item("チャンネル設定...", ChannelMenu.SETTINGS)
+	_channel_menu.add_item("サンプルを差し替え...", ChannelMenu.REPLACE_SAMPLE)
+	_color_menu = PopupMenu.new()
+	_color_menu.name = "ColorMenu"
+	for i in AppTheme.CHANNEL_COLORS.size():
+		var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+		img.fill(AppTheme.CHANNEL_COLORS[i])
+		_color_menu.add_icon_item(ImageTexture.create_from_image(img), "色 %d" % (i + 1), ChannelMenu.COLOR_BASE + i)
+	_color_menu.id_pressed.connect(_on_channel_menu)
+	_channel_menu.add_child(_color_menu)
+	_channel_menu.add_submenu_node_item("色", _color_menu)
+	_channel_menu.add_separator()
+	_channel_menu.add_item("複製", ChannelMenu.DUPLICATE)
+	_channel_menu.add_item("上へ移動", ChannelMenu.MOVE_UP)
+	_channel_menu.add_item("下へ移動", ChannelMenu.MOVE_DOWN)
+	_channel_menu.add_separator()
+	_channel_menu.add_item("削除", ChannelMenu.DELETE)
+	_channel_menu.id_pressed.connect(_on_channel_menu)
+	add_child(_channel_menu)
+
+	_settings_dialog = ChannelSettingsDialog.new()
+	add_child(_settings_dialog)
+	_text_dialog = TextInputDialog.new()
+	add_child(_text_dialog)
+
+	_add_dialog = _make_wav_dialog(true)
+	_add_dialog.files_selected.connect(func(paths: PackedStringArray) -> void:
+		for p in paths:
+			add_channel_from_file(p))
+	add_child(_add_dialog)
+
+	_replace_dialog = _make_wav_dialog(false)
+	_replace_dialog.file_selected.connect(func(p: String) -> void:
+		if _menu_channel:
+			replace_sample(_menu_channel, p))
+	add_child(_replace_dialog)
+
+
+func _make_wav_dialog(p_multi: bool) -> FileDialog:
+	var d := FileDialog.new()
+	d.access = FileDialog.ACCESS_FILESYSTEM
+	d.use_native_dialog = true
+	d.file_mode = FileDialog.FILE_MODE_OPEN_FILES if p_multi else FileDialog.FILE_MODE_OPEN_FILE
+	d.filters = PackedStringArray(["*.wav ; WAV"])
+	return d
+
+
 func _rebuild() -> void:
 	for c in _rows.get_children():
+		_rows.remove_child(c)
 		c.queue_free()
+	_row_ids.clear()
 	for ch in ProjectMgr.project.channels:
 		_rows.add_child(_make_row(ch))
+		_row_ids.append(ch.id)
 	_refresh_header()
-
-
-func _refresh_header() -> void:
-	var pat := ProjectMgr.current_pattern()
-	_header.text = "%s   ・ 左クリック/ドラッグで入力、右クリックで削除、チャンネル名クリックで試聴" % (pat.name if pat else "-")
-
-
-func _on_project_changed(p_kind: StringName) -> void:
-	match p_kind:
-		ProjectMgr.KIND_CHANNELS:
-			_refresh_channel_widgets()
-		ProjectMgr.KIND_PATTERNS:
-			_refresh_header()
 
 
 func _make_row(p_ch: ChannelData) -> Control:
@@ -57,60 +174,215 @@ func _make_row(p_ch: ChannelData) -> Control:
 	led.name = "Led"
 	led.toggle_mode = true
 	led.focus_mode = Control.FOCUS_NONE
-	led.custom_minimum_size = Vector2(18, 34)
-	led.tooltip_text = "ミュート"
+	led.custom_minimum_size = Vector2(16, 34)
+	led.tooltip_text = "クリック: ミュート / 右クリック: ソロ"
 	led.toggled.connect(func(on: bool) -> void: ProjectMgr.set_channel_muted(p_ch, not on))
+	led.gui_input.connect(func(e: InputEvent) -> void:
+		var mb := e as InputEventMouseButton
+		if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
+			ProjectMgr.set_channel_solo(p_ch, not p_ch.solo)
+			led.accept_event())
 	row.add_child(led)
+
+	var pan := Knob.new("パン", -1.0, 1.0, 0.0, true)
+	pan.name = "Pan"
+	pan.format_value = func(v: float) -> String:
+		return "C" if absf(v) < 0.005 else ("L%d" % roundi(-v * 100) if v < 0 else "R%d" % roundi(v * 100))
+	_connect_knob(pan, p_ch, "pan", "パン")
+	row.add_child(pan)
+
+	var vol := Knob.new("音量", 0.0, 1.25, 0.8)
+	vol.name = "Volume"
+	vol.format_value = func(v: float) -> String: return "%d%%" % roundi(v * 100)
+	_connect_knob(vol, p_ch, "volume", "音量")
+	row.add_child(vol)
 
 	var name_button := Button.new()
 	name_button.name = "Name"
-	name_button.text = p_ch.name
 	name_button.focus_mode = Control.FOCUS_NONE
-	name_button.custom_minimum_size = Vector2(120, 34)
+	name_button.custom_minimum_size = Vector2(130, 34)
 	name_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	name_button.tooltip_text = p_ch.sample_path
-	name_button.pressed.connect(AudioEngine.preview_channel.bind(p_ch))
+	name_button.clip_text = true
+	name_button.pressed.connect(func() -> void:
+		ProjectMgr.select_channel(p_ch.id)
+		AudioEngine.preview_channel(p_ch))
+	name_button.gui_input.connect(func(e: InputEvent) -> void:
+		var mb := e as InputEventMouseButton
+		if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
+			_open_channel_menu(p_ch)
+			name_button.accept_event())
+	# チャンネル名へのドロップはサンプル差し替え
+	name_button.set_drag_forwarding(Callable(),
+		func(_at: Vector2, data: Variant) -> bool: return not SampleBrowser.drag_path(data).is_empty(),
+		func(_at: Vector2, data: Variant) -> void: replace_sample(p_ch, SampleBrowser.drag_path(data)))
 	row.add_child(name_button)
 
-	var vol := HSlider.new()
-	vol.name = "Volume"
-	vol.min_value = 0.0
-	vol.max_value = 1.25
-	vol.step = 0.01
-	vol.custom_minimum_size = Vector2(70, 34)
-	vol.focus_mode = Control.FOCUS_NONE
-	vol.tooltip_text = "音量"
-	vol.value_changed.connect(func(v: float) -> void:
-		if not is_equal_approx(v, p_ch.volume):
-			ProjectMgr.set_channel_volume(p_ch, v))
-	row.add_child(vol)
-
 	row.add_child(StepRow.new(p_ch))
+
+	var lamp := Button.new()
+	lamp.name = "Lamp"
+	lamp.focus_mode = Control.FOCUS_NONE
+	lamp.custom_minimum_size = Vector2(10, 34)
+	lamp.tooltip_text = "選択（ピアノロールで編集するチャンネル）"
+	lamp.pressed.connect(ProjectMgr.select_channel.bind(p_ch.id))
+	row.add_child(lamp)
+
 	_apply_channel_widgets(row, p_ch)
 	return row
 
 
+## ドラッグ中はその場で音に反映し、離したときに 1 回の Undo として確定する
+func _connect_knob(p_knob: Knob, p_ch: ChannelData, p_prop: String, p_label: String) -> void:
+	p_knob.value_changed.connect(func(v: float) -> void:
+		ProjectMgr.preview_channel_values(p_ch, {p_prop: v}))
+	p_knob.edit_committed.connect(func(old: float, new: float) -> void:
+		ProjectMgr.update_channel(p_ch, {p_prop: new}, p_label, {p_prop: old}))
+
+
+# ------------------------------------------------------------
+# 表示の更新
+# ------------------------------------------------------------
+
+func _on_project_changed(p_kind: StringName) -> void:
+	match p_kind:
+		ProjectMgr.KIND_CHANNELS:
+			var ids: Array[int] = []
+			for ch in ProjectMgr.project.channels:
+				ids.append(ch.id)
+			if ids != _row_ids:
+				_rebuild()
+			else:
+				_refresh_channel_widgets()
+		ProjectMgr.KIND_PATTERNS:
+			_refresh_header()
+
+
+func _refresh_header() -> void:
+	var pat := ProjectMgr.current_pattern()
+	_pattern_label.text = pat.name if pat else "-"
+	_suppress = true
+	_bars.value = pat.length_bars if pat else 1
+	_suppress = false
+	_pattern_menu.get_popup().set_item_disabled(
+		_pattern_menu.get_popup().get_item_index(PatternMenu.DELETE), ProjectMgr.project.patterns.size() <= 1)
+
+
 func _refresh_channel_widgets() -> void:
 	for row in _rows.get_children():
-		_apply_channel_widgets(row, row.get_meta("channel"))
+		if row.has_meta("channel"):
+			_apply_channel_widgets(row, row.get_meta("channel"))
 
 
 func _apply_channel_widgets(p_row: Control, p_ch: ChannelData) -> void:
+	var any_solo := ProjectMgr.project.channels.any(func(c: ChannelData) -> bool: return c.solo)
+	var audible := p_ch.solo if any_solo else not p_ch.muted
+
 	var led: Button = p_row.get_node("Led")
 	led.set_pressed_no_signal(not p_ch.muted)
-	var on_box := AppTheme.flat(AppTheme.LED_ON, 3)
-	var off_box := AppTheme.flat(AppTheme.LED_OFF, 3)
-	for s in ["normal", "hover", "focus"]:
-		led.add_theme_stylebox_override(s, off_box)
-	for s in ["pressed", "hover_pressed"]:
-		led.add_theme_stylebox_override(s, on_box)
+	var on_color := AppTheme.SOLO if p_ch.solo else AppTheme.LED_ON
+	_set_button_boxes(led, AppTheme.flat(AppTheme.LED_OFF, 3), AppTheme.flat(on_color, 3))
 
+	(p_row.get_node("Pan") as Knob).set_value_no_signal(p_ch.pan)
+	(p_row.get_node("Volume") as Knob).set_value_no_signal(p_ch.volume)
+
+	var selected := p_ch.id == ProjectMgr.selected_channel_id
 	var name_button: Button = p_row.get_node("Name")
-	var nb := AppTheme.flat(AppTheme.PANEL_HEADER, 3, Vector4(10, 4, 8, 4))
+	name_button.text = p_ch.name
+	name_button.tooltip_text = "%s\n%s\nクリック: 選択して試聴 / 右クリック: メニュー\nブラウザからドロップ: サンプル差し替え" % [p_ch.name, p_ch.sample_path]
+	var nb := AppTheme.flat(AppTheme.PANEL_HEADER.lightened(0.12) if selected else AppTheme.PANEL_HEADER, 3, Vector4(10, 4, 8, 4))
 	nb.border_width_left = 4
 	nb.border_color = p_ch.color
-	name_button.add_theme_stylebox_override("normal", nb)
-	name_button.modulate = Color(1, 1, 1, 0.45) if p_ch.muted else Color.WHITE
+	for s in ["normal", "hover", "pressed"]:
+		name_button.add_theme_stylebox_override(s, nb)
+	name_button.modulate = Color.WHITE if audible else Color(1, 1, 1, 0.45)
 
-	var vol: HSlider = p_row.get_node("Volume")
-	vol.set_value_no_signal(p_ch.volume)
+	var lamp: Button = p_row.get_node("Lamp")
+	var lamp_box := AppTheme.flat(AppTheme.SELECTED if selected else AppTheme.LED_OFF, 2)
+	_set_button_boxes(lamp, lamp_box, lamp_box)
+
+
+func _set_button_boxes(p_button: Button, p_off: StyleBox, p_on: StyleBox) -> void:
+	for s in ["normal", "hover", "focus"]:
+		p_button.add_theme_stylebox_override(s, p_off)
+	for s in ["pressed", "hover_pressed"]:
+		p_button.add_theme_stylebox_override(s, p_on)
+
+
+# ------------------------------------------------------------
+# 操作
+# ------------------------------------------------------------
+
+func add_channel_from_file(p_path: String) -> void:
+	if SampleBrowser.is_sample_file(p_path):
+		ProjectMgr.add_channel(p_path.get_file().get_basename(), p_path)
+
+
+## サンプルを差し替える。チャンネル名がサンプル名のままなら、名前も新しいサンプルに合わせる
+func replace_sample(p_ch: ChannelData, p_path: String) -> void:
+	if not SampleBrowser.is_sample_file(p_path):
+		return
+	var values := {"sample_path": p_path}
+	if p_ch.name == p_ch.sample_path.get_file().get_basename():
+		values["name"] = p_path.get_file().get_basename()
+	ProjectMgr.update_channel(p_ch, values, "サンプルの差し替え")
+	AudioEngine.preview_channel(p_ch)
+
+
+func _open_channel_menu(p_ch: ChannelData) -> void:
+	_menu_channel = p_ch
+	var index := ProjectMgr.project.channels.find(p_ch)
+	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.MOVE_UP), index <= 0)
+	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.MOVE_DOWN), index >= ProjectMgr.project.channels.size() - 1)
+	UiUtil.popup_at_mouse(_channel_menu, self)
+
+
+func _on_channel_menu(p_id: int) -> void:
+	var ch := _menu_channel
+	if ch == null:
+		return
+	if p_id >= ChannelMenu.COLOR_BASE:
+		ProjectMgr.update_channel(ch, {"color": AppTheme.CHANNEL_COLORS[p_id - ChannelMenu.COLOR_BASE]}, "色の変更")
+		return
+	match p_id:
+		ChannelMenu.PREVIEW:
+			AudioEngine.preview_channel(ch)
+		ChannelMenu.RENAME:
+			_text_dialog.ask("チャンネル名の変更", ch.name, func(t: String) -> void:
+				ProjectMgr.update_channel(ch, {"name": t}, "名前の変更"))
+		ChannelMenu.SETTINGS:
+			_settings_dialog.open(ch)
+		ChannelMenu.REPLACE_SAMPLE:
+			_replace_dialog.popup_centered_ratio(0.6)
+		ChannelMenu.DUPLICATE:
+			ProjectMgr.duplicate_channel(ch)
+		ChannelMenu.MOVE_UP:
+			ProjectMgr.move_channel(ch, -1)
+		ChannelMenu.MOVE_DOWN:
+			ProjectMgr.move_channel(ch, 1)
+		ChannelMenu.DELETE:
+			ProjectMgr.remove_channel(ch)
+
+
+func _on_pattern_menu(p_id: int) -> void:
+	var pat := ProjectMgr.current_pattern()
+	if pat == null:
+		return
+	match p_id:
+		PatternMenu.RENAME:
+			_text_dialog.ask("パターン名の変更", pat.name, func(t: String) -> void: ProjectMgr.rename_pattern(pat, t))
+		PatternMenu.DUPLICATE:
+			ProjectMgr.duplicate_pattern(pat)
+		PatternMenu.DELETE:
+			ProjectMgr.delete_pattern(pat)
+
+
+# ------------------------------------------------------------
+# ドロップ（チャンネル名以外の場所 → 新しいチャンネル）
+# ------------------------------------------------------------
+
+func _can_drop_data(_at: Vector2, data: Variant) -> bool:
+	return not SampleBrowser.drag_path(data).is_empty()
+
+
+func _drop_data(_at: Vector2, data: Variant) -> void:
+	add_channel_from_file(SampleBrowser.drag_path(data))

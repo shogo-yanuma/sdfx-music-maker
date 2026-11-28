@@ -2,6 +2,7 @@ class_name StepRow
 extends Control
 ## チャンネルラックの 1 行分のステップ（16 分音符のマス）。
 ## 左クリック/ドラッグで描く、右クリック/ドラッグで消す（FL Studio と同じ）。
+## Alt+ホイールで、そのマスのベロシティを変える（色の濃さで表示）。
 ## ドラッグ中の変更はその場で音に反映し、離した時点で 1 つの Undo にまとめる。
 
 const CELL_W := 26.0
@@ -75,10 +76,15 @@ func _draw() -> void:
 	var pat := ProjectMgr.current_pattern()
 	var step_ticks := ProjectMgr.project.ticks_per_step()
 	for s in step_count():
-		var on := pat != null and pat.find_note(channel.id, s * step_ticks) != null
+		var note := pat.find_note(channel.id, s * step_ticks) if pat else null
 		var base := AppTheme.STEP_OFF if (s / 4) % 2 == 0 else AppTheme.STEP_OFF_ALT
 		var rect := Rect2(_cell_x(s), 0, CELL_W, CELL_H)
-		draw_style_box(_box(AppTheme.STEP_ON if on else base), rect)
+		if note:
+			# ベロシティが小さいほど地の色に近づける（8 段階に丸めてスタイルを使い回す）
+			var v := snappedf(note.velocity, 0.125)
+			draw_style_box(_box(base.lerp(AppTheme.STEP_ON, 0.3 + 0.7 * v)), rect)
+		else:
+			draw_style_box(_box(base), rect)
 		if s == _playhead_step:
 			draw_style_box(_box(AppTheme.PLAYHEAD), rect)
 
@@ -91,6 +97,10 @@ func _box(p_color: Color) -> StyleBoxFlat:
 
 func _gui_input(event: InputEvent) -> void:
 	var mb := event as InputEventMouseButton
+	if mb and mb.pressed and mb.alt_pressed and (mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN):
+		if _adjust_velocity(_step_at(mb.position.x), 0.05 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else -0.05):
+			accept_event()
+		return
 	if mb and (mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_RIGHT):
 		if mb.pressed and not _dragging:
 			_begin_stroke(mb.button_index == MOUSE_BUTTON_LEFT, mb.position.x)
@@ -133,6 +143,18 @@ func _paint(p_step: int) -> void:
 		var remove: Array[NoteData] = [existing]
 		_removed.append(existing)
 		ProjectMgr.apply_notes_live(_pattern, none, remove)
+
+
+func _adjust_velocity(p_step: int, p_delta: float) -> bool:
+	var pat := ProjectMgr.current_pattern()
+	if pat == null or p_step < 0:
+		return false
+	var note := pat.find_note(channel.id, p_step * ProjectMgr.project.ticks_per_step())
+	if note == null:
+		return false
+	ProjectMgr.set_note_velocity(note, note.velocity + p_delta)
+	tooltip_text = "ベロシティ %d%%" % roundi(note.velocity * 100)
+	return true
 
 
 func _end_stroke() -> void:

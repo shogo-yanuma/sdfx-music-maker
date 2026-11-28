@@ -14,6 +14,7 @@ var one_shot := true
 var volume := 0.8 # 0..1.25
 var pan := 0.0 # -1..1
 var muted := false
+var solo := false
 var mixer_track := 0
 
 
@@ -29,6 +30,7 @@ func to_dict(p_project_dir: String) -> Dictionary:
 		"volume": snappedf(volume, 0.001),
 		"pan": snappedf(pan, 0.001),
 		"muted": muted,
+		"solo": solo,
 		"mixer_track": mixer_track,
 	}
 
@@ -45,5 +47,6 @@ static func from_dict(d: Dictionary, p_project_dir: String) -> ChannelData:
 	c.volume = float(d.get("volume", 0.8))
 	c.pan = float(d.get("pan", 0.0))
 	c.muted = bool(d.get("muted", false))
+	c.solo = bool(d.get("solo", false))
 	c.mixer_track = int(d.get("mixer_track", 0))
 	return c

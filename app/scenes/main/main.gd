@@ -41,6 +41,7 @@ func _ready() -> void:
 	_build_layout()
 	_build_dialogs()
 
+	get_window().files_dropped.connect(_on_files_dropped)
 	ProjectMgr.project_replaced.connect(_update_title)
 	ProjectMgr.dirty_changed.connect(func(_d: bool) -> void: _update_title())
 	UndoMgr.history_changed.connect(_update_edit_menu)
@@ -87,6 +88,8 @@ func _build_layout() -> void:
 
 	_bottom_tabs = TabContainer.new()
 	_bottom_tabs.custom_minimum_size = Vector2(0, 330)
+	_bottom_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vsplit.split_offset = -40 # 下（チャンネルラック）を少し広めに
 	_bottom_tabs.focus_mode = Control.FOCUS_NONE
 	vsplit.add_child(_bottom_tabs)
 	_add_tab(ChannelRack.new(), "チャンネルラック")
@@ -348,6 +351,27 @@ func _on_confirm_custom(p_action: StringName) -> void:
 		_after_confirm = Callable()
 		if next.is_valid():
 			next.call()
+
+
+## エクスプローラーからのドロップ。.sfxproj なら開き、WAV ならチャンネルとして追加する
+func _on_files_dropped(p_files: PackedStringArray) -> void:
+	for f in p_files:
+		if f.get_extension().to_lower() == "sfxproj":
+			_confirm_discard(func() -> void:
+				var err := ProjectMgr.open_project(f)
+				if not err.is_empty():
+					_show_error(err))
+			return
+	var added := 0
+	for f in p_files:
+		if SampleBrowser.is_sample_file(f):
+			ProjectMgr.add_channel(f.get_file().get_basename(), f)
+			added += 1
+	if added > 0:
+		_show_tab(TAB_CHANNEL_RACK)
+		set_status("%d 個のサンプルをチャンネルに追加しました" % added)
+	else:
+		set_status("対応していないファイルです（WAV と .sfxproj に対応）")
 
 
 func _notification(what: int) -> void:
