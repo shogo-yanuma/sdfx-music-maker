@@ -1,10 +1,10 @@
 class_name SampleBrowser
 extends VBoxContainer
-## 左側のブラウザ。同梱サンプルとユーザーが追加したフォルダの WAV を一覧する。
+## 左側のブラウザ。同梱サンプル・オーケストラ（SFZ のマルチサンプル楽器）・ユーザーが追加したフォルダの WAV / SFZ を一覧する。
 ## クリックで試聴、チャンネルラックへドラッグでチャンネル追加／サンプル差し替え。
 
 const BUILTIN_ROOT := "res://samples/"
-const SAMPLE_EXTENSIONS := ["wav"]
+const SAMPLE_EXTENSIONS := ["wav", "sfz"]
 const MENU_REMOVE_FOLDER := 1
 const MENU_REFRESH := 2
 
@@ -23,6 +23,13 @@ static func drag_path(p_data: Variant) -> String:
 
 static func is_sample_file(p_path: String) -> bool:
 	return p_path.get_extension().to_lower() in SAMPLE_EXTENSIONS
+
+
+## チャンネル名に使う表示名（同梱オーケストラは日本語の楽器名・奏法）
+static func display_name(p_path: String) -> String:
+	if SfzInstrument.is_sfz(p_path) and p_path.begins_with(SfzInstrument.VSCO_DIR):
+		return SfzInstrument.vsco_display_name(p_path)
+	return p_path.get_file().get_basename()
 
 
 func _ready() -> void:
@@ -92,6 +99,7 @@ func refresh() -> void:
 	_tree.clear()
 	var root := _tree.create_item()
 	_add_root(root, "同梱サンプル", BUILTIN_ROOT, false)
+	_add_orchestra(root)
 	for dir in AppSettings.browser_folders():
 		_add_root(root, dir.get_file() if not dir.get_file().is_empty() else dir, dir, true)
 
@@ -108,6 +116,34 @@ func _add_root(p_parent: TreeItem, p_label: String, p_dir: String, p_user: bool)
 	_scan(p_dir, item, 0)
 
 
+## 同梱オーケストラ（VSCO 2 CE）: 楽器の系統ごとに、SFZ の楽器だけを日本語名で並べる（元の WAV は見せない）
+func _add_orchestra(p_parent: TreeItem) -> void:
+	var cat := SfzInstrument.vsco_catalog()
+	if cat.is_empty():
+		return
+	var root := _tree.create_item(p_parent)
+	root.set_text(0, "オーケストラ（VSCO 2）")
+	root.set_tooltip_text(0, "生楽器のマルチサンプル音源（CC0）。音域・強さごとに録音を切り替えて鳴らします")
+	root.collapsed = true
+	for fam in cat:
+		var f := _tree.create_item(root)
+		f.set_text(0, fam[0])
+		f.collapsed = true
+		for inst in fam[1]:
+			var arts: Array = inst[1]
+			var parent := f
+			if arts.size() > 1 or arts[0][0] != "":
+				parent = _tree.create_item(f)
+				parent.set_text(0, inst[0])
+				parent.collapsed = true
+			for art in arts:
+				var item := _tree.create_item(parent)
+				# 奏法の名前が無いもの（ティンパニの普通の打音など）は「通常」
+				item.set_text(0, inst[0] if parent == f else (art[0] if art[0] != "" else "通常"))
+				item.set_tooltip_text(0, "%s\n%s\nクリック: 試聴 / チャンネルラックへドラッグ: チャンネルに追加" % [display_name(art[1]), art[1].get_file()])
+				item.set_metadata(0, art[1])
+
+
 func _scan(p_dir: String, p_parent: TreeItem, p_depth: int) -> void:
 	var dir := DirAccess.open(p_dir)
 	if dir == null or p_depth > 6:
@@ -115,6 +151,8 @@ func _scan(p_dir: String, p_parent: TreeItem, p_depth: int) -> void:
 	for d in dir.get_directories():
 		if d.begins_with("."):
 			continue
+		if p_dir.path_join(d) == SfzInstrument.VSCO_DIR:
+			continue # オーケストラは別の見出しで楽器ごとに出す
 		var item := _tree.create_item(p_parent)
 		item.set_text(0, d)
 		item.collapsed = p_depth >= 1
@@ -122,7 +160,7 @@ func _scan(p_dir: String, p_parent: TreeItem, p_depth: int) -> void:
 	for f in dir.get_files():
 		if is_sample_file(f):
 			var item := _tree.create_item(p_parent)
-			item.set_text(0, f.get_basename())
+			item.set_text(0, display_name(p_dir.path_join(f)))
 			item.set_tooltip_text(0, p_dir.path_join(f))
 			item.set_metadata(0, p_dir.path_join(f))
 

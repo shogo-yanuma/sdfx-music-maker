@@ -47,6 +47,7 @@ func _run() -> void:
 	_test_erase()
 	_test_duplicate()
 	_test_box_select_delete()
+	await _test_long_press()
 	_test_select_tool_clipboard()
 	_test_transpose()
 	_test_velocity_lane()
@@ -192,6 +193,31 @@ func _test_box_select_delete() -> void:
 	_key(KEY_ESCAPE)
 	_check(view.selection.is_empty(), "Esc で選択解除")
 
+
+
+func _test_long_press() -> void:
+	print("[long press] 描くツールで空きを長押し → その場だけ範囲選択")
+	view.set_tool(view.Tool.DRAW)
+	var before := _notes().size()
+	var hist: int = um.get_version()
+	_btn(MOUSE_BUTTON_LEFT, true, _pos(0, 62))
+	_check(_notes().size() == before + 1, "押した瞬間はいつも通りノートが置かれる")
+	await create_timer(0.55).timeout
+	_check(view._drag == view.Drag.SELECT_BOX and _notes().size() == before, "長押しで範囲選択に切り替わり、置いたノートは消える")
+	_move(_pos(70, 58))
+	_btn(MOUSE_BUTTON_LEFT, false, _pos(70, 58))
+	_check(view.selection.size() == 2 and _notes().size() == before, "囲んだ C4 の 2 つが選ばれる (%d)" % view.selection.size())
+	_check(um.get_version() == hist, "Undo の履歴は増えない（置いて消したノートは残らない）")
+	_check(view.tool == view.Tool.DRAW, "ツールは描くのまま（その場だけ）")
+	# 短いクリック・すぐ動かすドラッグは今まで通り
+	_btn(MOUSE_BUTTON_LEFT, true, _pos(0, 62))
+	_move(_pos(48, 62))
+	await create_timer(0.55).timeout
+	_check(view._drag == view.Drag.MOVE, "すぐ動かせば長押しにならない（ノートを動かすドラッグ）")
+	_btn(MOUSE_BUTTON_LEFT, false, _pos(48, 62))
+	_check(_notes().size() == before + 1, "置いたノートが残る")
+	um.undo()
+	_check(_notes().size() == before, "Undo")
 
 func _test_select_tool_clipboard() -> void:
 	print("[select] 選択ツールの範囲選択・まとめて移動・切り取り・コピー・貼り付け・複製")

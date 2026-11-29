@@ -19,7 +19,7 @@ namespace sfx {
 
 struct SampleData {
 	std::vector<float> left;
-	std::vector<float> right; // モノラル音源でも left と同じ内容を持つ
+	std::vector<float> right; // モノラル音源では空（left を両方に使う。メモリを半分にするため）
 	double rate = 44100.0;
 	int root_key = 60; // この鍵盤で原音の高さになる
 	bool one_shot = true; // true: ノート長に関係なく最後まで鳴らす（ドラム向け）
@@ -29,10 +29,30 @@ struct SampleData {
 };
 
 using SamplePtr = std::shared_ptr<const SampleData>;
-// 楽器。サンプラー（sample）かシンセ（synth）のどちらか一方を持つ
+
+// マルチサンプル（SFZ）の 1 区画: この鍵盤・ベロシティの範囲で、この録音を keycenter の高さとして鳴らす
+struct SampleZone {
+	SamplePtr sample;
+	int lokey = 0, hikey = 127;
+	int lovel = 0, hivel = 127; // 0..127
+	int keycenter = 60;
+	float gain = 1.0f; // volume（dB）を倍率にしたもの
+	float tune = 0.0f; // 半音（cent / 100）
+	int seq_length = 1, seq_position = 1; // ラウンドロビン（順番に切り替え）
+	float lorand = 0.0f, hirand = 1.0f; // ランダムに切り替え
+	double release_sec = 0.3;
+};
+
+struct MultiSampleData {
+	std::vector<SampleZone> zones;
+};
+using MultiPtr = std::shared_ptr<const MultiSampleData>;
+
+// 楽器。サンプラー（sample）・マルチサンプル（multi）・シンセ（synth）のどれか 1 つを持つ
 struct Instrument {
 	SamplePtr sample;
 	SynthPtr synth;
+	MultiPtr multi;
 };
 using SampleTable = std::unordered_map<int32_t, Instrument>;
 
@@ -45,6 +65,7 @@ struct NoteEvent {
 	float pan = 0.0f; // -1(左)..1(右)
 	int32_t channel = 0;
 	int32_t track = 0; // 出力先のミキサートラック（0 = マスター）
+	float layer_velocity = -1.0f; // マルチサンプルの層を選ぶベロシティ 0..1（負なら velocity を使う）
 	bool held = false; // 鍵盤の演奏: NOTE_OFF が来るまで鳴らし続ける（length は無視）
 };
 
@@ -141,6 +162,7 @@ public:
 
 	void set_sample(int32_t p_id, SamplePtr p_sample); // nullptr で削除
 	void set_synth(int32_t p_id, SynthPtr p_synth); // nullptr で削除（同じ id のサンプルも消える）
+	void set_multi(int32_t p_id, MultiPtr p_multi); // nullptr で削除
 	void set_sequence(std::vector<NoteEvent> p_events);
 	void set_loop(int64_t p_start, int64_t p_end, bool p_enabled);
 	// オートメーションを差し替える（再生中のみ効く）。p_slots はチャンネル id -> スロット
@@ -216,6 +238,9 @@ private:
 	}
 	void trigger_synth(const NoteEvent &p_note, const SynthPtr &p_synth, int p_offset, double p_ticks_per_frame);
 	void trigger(const NoteEvent &p_note, int p_offset, double p_ticks_per_frame);
+	void trigger_sample(const NoteEvent &p_note, const SamplePtr &p_sample, int p_root_key, float p_gain, float p_tune,
+			bool p_one_shot, double p_release_sec, int p_offset, double p_ticks_per_frame);
+	void trigger_multi(const NoteEvent &p_note, const MultiSampleData &p_multi, int p_offset, double p_ticks_per_frame);
 	void render_voices(int p_frames);
 	bool track_has_signal[MAX_TRACKS] = {};
 	void apply_automation(const Sequence &p_seq, double p_tick);
@@ -275,6 +300,8 @@ private:
 	std::atomic<bool> playing{ false };
 	std::atomic<double> position_tick{ 0.0 };
 	std::atomic<int> active_voice_count{ 0 };
+	uint32_t rr_counter[256] = {}; // マルチサンプルのラウンドロビン（楽器 id の下位 8 bit ごと）
+	uint32_t rand_state = 22222;
 	std::atomic<bool> metronome_on{ false };
 	std::atomic<int> beats_per_bar{ 4 };
 	std::atomic<int> ticks_per_beat{ 96 };

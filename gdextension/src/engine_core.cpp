@@ -36,7 +36,21 @@ EngineCore::EngineCore() {
 void EngineCore::set_synth(int32_t p_id, SynthPtr p_synth) {
 	auto table = std::make_shared<SampleTable>(*main_samples);
 	if (p_synth) {
-		(*table)[p_id] = Instrument{ nullptr, std::move(p_synth) };
+		(*table)[p_id] = Instrument{ nullptr, std::move(p_synth), nullptr };
+	} else {
+		table->erase(p_id);
+	}
+	main_samples = table;
+
+	std::lock_guard<std::mutex> lock(shared_mutex);
+	retired_samples.reset();
+	pending_samples = table;
+}
+
+void EngineCore::set_multi(int32_t p_id, MultiPtr p_multi) {
+	auto table = std::make_shared<SampleTable>(*main_samples);
+	if (p_multi) {
+		(*table)[p_id] = Instrument{ nullptr, nullptr, std::move(p_multi) };
 	} else {
 		table->erase(p_id);
 	}
@@ -50,7 +64,7 @@ void EngineCore::set_synth(int32_t p_id, SynthPtr p_synth) {
 void EngineCore::set_sample(int32_t p_id, SamplePtr p_sample) {
 	auto table = std::make_shared<SampleTable>(*main_samples);
 	if (p_sample) {
-		(*table)[p_id] = Instrument{ std::move(p_sample), nullptr };
+		(*table)[p_id] = Instrument{ std::move(p_sample), nullptr, nullptr };
 	} else {
 		table->erase(p_id);
 	}
@@ -258,10 +272,46 @@ void EngineCore::trigger(const NoteEvent &p_note, int p_offset, double p_ticks_p
 		trigger_synth(p_note, inst.synth, p_offset, p_ticks_per_frame);
 		return;
 	}
-	if (!inst.sample || inst.sample->frames() == 0) {
+	if (inst.multi) {
+		trigger_multi(p_note, *inst.multi, p_offset, p_ticks_per_frame);
 		return;
 	}
-	const SamplePtr &smp = inst.sample;
+	if (!inst.sample) {
+		return;
+	}
+	trigger_sample(p_note, inst.sample, inst.sample->root_key, 1.0f, 0.0f, inst.sample->one_shot, inst.sample->release_sec, p_offset, p_ticks_per_frame);
+}
+
+void EngineCore::trigger_multi(const NoteEvent &p_note, const MultiSampleData &p_multi, int p_offset, double p_ticks_per_frame) {
+	const float lv = p_note.layer_velocity >= 0.0f ? p_note.layer_velocity : p_note.velocity;
+	const int vel = std::clamp((int)std::lround(lv * 127.0f), 1, 127);
+	uint32_t &counter = rr_counter[(uint32_t)p_note.sample_id & 255u];
+	rand_state = rand_state * 1664525u + 1013904223u;
+	const float rnd = (float)(rand_state >> 8) / 16777216.0f;
+	int played = 0;
+	for (const SampleZone &z : p_multi.zones) {
+		if (p_note.key < z.lokey || p_note.key > z.hikey || vel < z.lovel || vel > z.hivel) {
+			continue;
+		}
+		if (z.seq_length > 1 && (int)(counter % (uint32_t)z.seq_length) + 1 != z.seq_position) {
+			continue;
+		}
+		if (rnd < z.lorand || rnd >= z.hirand) {
+			continue;
+		}
+		trigger_sample(p_note, z.sample, z.keycenter, z.gain, z.tune, false, z.release_sec, p_offset, p_ticks_per_frame);
+		if (++played >= 4) {
+			break; // 重なった区画は 4 つまで（SFZ の重ね鳴らし）
+		}
+	}
+	++counter;
+}
+
+void EngineCore::trigger_sample(const NoteEvent &p_note, const SamplePtr &smp, int p_root_key, float p_gain, float p_tune,
+		bool p_one_shot, double p_release_sec, int p_offset, double p_ticks_per_frame) {
+	if (!smp || smp->frames() == 0) {
+		return;
+	}
 
 	// 空きボイスを探す。無ければ一番古いものを奪う
 	Voice *target = nullptr;
@@ -285,25 +335,25 @@ void EngineCore::trigger(const NoteEvent &p_note, int p_offset, double p_ticks_p
 	v.synth.reset();
 	v.slot = find_slot(p_note.channel);
 	v.pos = 0.0;
-	v.step = smp->rate / mix_rate.load() * std::pow(2.0, (p_note.key - smp->root_key) / 12.0);
+	v.step = smp->rate / mix_rate.load() * std::pow(2.0, (p_note.key - p_root_key + p_tune) / 12.0);
 	// velocity にはチャンネル音量も掛けて渡されるので、1 を超えてもよい
-	const float vel = std::clamp(p_note.velocity, 0.0f, 4.0f);
+	const float vel = std::clamp(p_note.velocity, 0.0f, 4.0f) * p_gain;
 	const float pan = std::clamp(p_note.pan, -1.0f, 1.0f);
 	v.gain_l = vel * std::min(1.0f, 1.0f - pan);
 	v.gain_r = vel * std::min(1.0f, 1.0f + pan);
 	v.start_offset = p_offset;
-	if (smp->one_shot || p_note.length <= 0 || p_note.held) {
+	if (p_one_shot || p_note.length <= 0 || p_note.held) {
 		v.gate_remaining = -1;
 	} else {
 		v.gate_remaining = std::max<int64_t>(1, (int64_t)std::llround(p_note.length / p_ticks_per_frame));
 	}
 	v.release_gain = 1.0f;
 	v.release_step = 0.0f;
-	v.release_rate = (float)(1.0 / (std::max(RELEASE_SEC, smp->release_sec) * mix_rate.load()));
+	v.release_rate = (float)(1.0 / (std::max(RELEASE_SEC, p_release_sec) * mix_rate.load()));
 	v.serial = ++voice_serial;
 	v.channel = p_note.channel;
 	v.track = std::clamp(p_note.track, 0, MAX_TRACKS - 1);
-	v.held_key = (p_note.held && !smp->one_shot) ? p_note.key : -1;
+	v.held_key = (p_note.held && !p_one_shot) ? p_note.key : -1;
 }
 
 EngineCore::Voice *EngineCore::alloc_voice() {
@@ -475,7 +525,7 @@ void EngineCore::render_voices(int p_frames) {
 		const SampleData &s = *v.sample;
 		const int64_t n = s.frames();
 		const float *L = s.left.data();
-		const float *R = s.right.data();
+		const float *R = s.right.empty() ? L : s.right.data();
 		float *out_l = buf_l(v.track);
 		float *out_r = buf_r(v.track);
 		track_has_signal[v.track] = true;

@@ -88,13 +88,17 @@ bool decode_wav(const uint8_t *p_data, size_t p_size, SampleData &r_out, std::st
 
 	r_out.rate = rate;
 	r_out.left.resize(frames);
-	r_out.right.resize(frames);
+	if (channels >= 2) {
+		r_out.right.resize(frames);
+	} else {
+		r_out.right.clear(); // モノラルは left だけ（再生側で両方に使う）
+	}
 	for (size_t i = 0; i < frames; ++i) {
 		const uint8_t *f = data + i * frame_bytes;
-		const float l = read_sample(f, bits, is_float);
-		const float r = channels >= 2 ? read_sample(f + bytes, bits, is_float) : l;
-		r_out.left[i] = l;
-		r_out.right[i] = r;
+		r_out.left[i] = read_sample(f, bits, is_float);
+		if (channels >= 2) {
+			r_out.right[i] = read_sample(f + bytes, bits, is_float);
+		}
 	}
 	return true;
 }

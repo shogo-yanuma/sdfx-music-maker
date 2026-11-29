@@ -502,7 +502,7 @@ func _on_files_dropped(p_files: PackedStringArray) -> void:
 	var added := 0
 	for f in p_files:
 		if SampleBrowser.is_sample_file(f):
-			ProjectMgr.add_channel(f.get_file().get_basename(), f)
+			ProjectMgr.add_channel(SampleBrowser.display_name(f), f)
 			added += 1
 	if added > 0:
 		_show_tab(TAB_CHANNEL_RACK)

@@ -149,10 +149,18 @@ func get_display_tick() -> float:
 func preview_channel(p_channel: ChannelData, p_key := 60, p_length_ticks := -1, p_velocity := -1.0) -> void:
 	var length := p_length_ticks if p_length_ticks >= 0 else ProjectMgr.project.ppq / 2
 	var vel := p_velocity if p_velocity >= 0.0 else 1.0
-	stream.preview_note(p_channel.id, p_key, vel * p_channel.volume, length, p_channel.mixer_track)
+	stream.preview_note(p_channel.id, p_key, vel * p_channel.volume, length, p_channel.mixer_track, vel)
 
 
 func preview_file(p_path: String) -> void:
+	if SfzInstrument.is_sfz(p_path):
+		if p_path != _preview_path:
+			if SfzInstrument.load_into(stream, PREVIEW_SAMPLE_ID, p_path) == 0:
+				return
+			_preview_path = p_path
+		# 生楽器は 1 拍鳴らして離す（ロングトーンの録音は長いので）
+		stream.preview_note(PREVIEW_SAMPLE_ID, SfzInstrument.preview_key(p_path), 0.8, ProjectMgr.project.ppq)
+		return
 	if p_path != _preview_path:
 		if not stream.load_sample(PREVIEW_SAMPLE_ID, p_path, 60, true):
 			return
@@ -212,7 +220,10 @@ func _sync_samples() -> void:
 		var key := [ch.sample_path, ch.root_key, ch.one_shot, ch.release]
 		if _loaded.get(ch.id) == key:
 			continue
-		if ch.sample_path.is_empty() or not stream.load_sample(ch.id, ch.sample_path, ch.root_key, ch.one_shot, ch.release):
+		if SfzInstrument.is_sfz(ch.sample_path):
+			if SfzInstrument.load_into(stream, ch.id, ch.sample_path) == 0:
+				stream.unload_sample(ch.id)
+		elif ch.sample_path.is_empty() or not stream.load_sample(ch.id, ch.sample_path, ch.root_key, ch.one_shot, ch.release):
 			stream.unload_sample(ch.id)
 		_loaded[ch.id] = key
 	for id in _loaded.keys():

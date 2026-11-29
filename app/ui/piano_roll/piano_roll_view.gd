@@ -7,7 +7,7 @@ extends Control
 ## ├────┼ ベロシティ ───────────────────┤
 ##
 ## 操作（FL Studio に合わせている）
-##   ツール「描く」: 左クリック（空き）でノートを置く（そのままドラッグで移動）
+##   ツール「描く」: 左クリック（空き）でノートを置く（そのままドラッグで移動）。空きを長押し（0.4 秒動かさない）で範囲選択
 ##   ツール「選択」: 左ドラッグ（空き）で範囲選択（Shift で追加）。ノートは置かない
 ##   左ドラッグ（ノート） : 移動。右端をつかむと長さ変更。Shift+ドラッグで複製
 ##   右クリック/ドラッグ  : 削除
@@ -33,6 +33,8 @@ const KEY_W := 64.0
 const RULER_H := 22.0
 const VEL_H := 72.0
 const RESIZE_GRIP := 6.0
+const LONG_PRESS_MS := 400 ## 描くツールで空きをこの時間押し続けると範囲選択になる
+const LONG_PRESS_SLOP := 4.0 ## これより動いたら長押しではなくドラッグ
 const MIN_ZOOM := 0.15
 const MAX_ZOOM := 6.0
 
@@ -64,6 +66,8 @@ var _box_end := Vector2.ZERO
 var _box_base: Array[NoteData] = []
 var _preview_key := -1
 var _chord_tick := -1.0 # Alt+クリックで試聴している位置
+var _hold_pending := false # 空きに置いた直後で、長押しで範囲選択に切り替わる可能性がある
+var _hold_start_msec := 0
 var _chord_notes: Array[NoteData] = []
 var _last_channel_id := -1
 var _font: Font
@@ -231,8 +235,31 @@ func note_at(p_pos: Vector2) -> NoteData:
 # ------------------------------------------------------------
 
 func _process(_delta: float) -> void:
+	if _hold_pending:
+		if _drag != Drag.MOVE:
+			_hold_pending = false
+		elif Time.get_ticks_msec() - _hold_start_msec >= LONG_PRESS_MS:
+			start_hold_select()
+		queue_redraw() # 長押しの進み具合の輪
 	if AudioEngine.is_playing() and is_visible_in_tree():
 		queue_redraw()
+
+
+## 長押しで範囲選択に切り替える: 押した瞬間に置いたノートを取り消し、そこから範囲選択を始める
+func start_hold_select() -> void:
+	_hold_pending = false
+	if not _creating.is_empty():
+		ProjectMgr.apply_notes_live(pattern(), _list(), _creating.duplicate())
+	_creating.clear()
+	_drag_notes.clear()
+	_drag_old.clear()
+	_preview_key = -1
+	_drag = Drag.SELECT_BOX
+	_box_end = _press_pos
+	_box_base = _list()
+	selection = _list()
+	mouse_default_cursor_shape = Control.CURSOR_CROSS
+	queue_redraw()
 
 
 func _draw() -> void:
@@ -295,6 +322,12 @@ func _draw() -> void:
 		if r.size.x > 26 and row_h >= 11:
 			draw_string(_font, Vector2(r.position.x + 3, r.position.y + row_h - 3), NoteUtil.key_name(n.key),
 				HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 4, 10, Color(0, 0, 0, 0.75))
+
+	# 長押しの進み具合（輪が一周すると範囲選択になる）
+	if _hold_pending:
+		var hold_t := clampf(float(Time.get_ticks_msec() - _hold_start_msec) / LONG_PRESS_MS, 0.0, 1.0)
+		if hold_t > 0.15:
+			draw_arc(_press_pos, 11.0, -PI / 2, -PI / 2 + TAU * hold_t, 32, Color(AppTheme.ACCENT, 0.9), 2.5, true)
 
 	# 範囲選択の枠
 	if _drag == Drag.SELECT_BOX:
@@ -508,6 +541,9 @@ func _on_grid_left_press(mb: InputEventMouseButton) -> void:
 	_drag_notes = selection.duplicate()
 	_drag_old = _drag_notes.map(ProjectMgr.note_state)
 	_preview(hit.key)
+	# 空きに置いたときだけ、長押しで範囲選択に切り替えられるようにする
+	_hold_pending = tool == Tool.DRAW and _creating.size() == 1 and not mb.shift_pressed
+	_hold_start_msec = Time.get_ticks_msec()
 	queue_redraw()
 
 
@@ -535,6 +571,8 @@ func _on_mouse_motion(mm: InputEventMouseMotion) -> void:
 			else:
 				mouse_default_cursor_shape = Control.CURSOR_CROSS if tool == Tool.SELECT else Control.CURSOR_ARROW
 		Drag.MOVE:
+			if _hold_pending and mm.position.distance_to(_press_pos) > LONG_PRESS_SLOP:
+				_hold_pending = false # 動かしたので普通のドラッグ（置いたノートを動かす）
 			_drag_move(mm.position)
 		Drag.RESIZE:
 			_drag_resize(mm.position)
@@ -631,6 +669,7 @@ func _paint_velocity(p_pos: Vector2) -> void:
 
 
 func _end_drag() -> void:
+	_hold_pending = false
 	var pat := pattern()
 	match _drag:
 		Drag.MOVE, Drag.RESIZE:

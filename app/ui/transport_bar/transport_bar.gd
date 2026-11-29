@@ -2,7 +2,7 @@ class_name TransportBar
 extends PanelContainer
 ## 画面上部のバー。再生/停止、録音、PAT/SONG、再生位置、BPM、パターン選択、鍵盤の入力。
 
-enum InputMenu { PC_KEYBOARD, OCTAVE_UP, OCTAVE_DOWN, QUANTIZE, COUNT_IN, RESCAN, DEVICE_BASE = 100 }
+enum InputMenu { PC_KEYBOARD, OCTAVE_UP, OCTAVE_DOWN, QUANTIZE, COUNT_IN, RESCAN, CURVE_BASE = 50, DEVICE_BASE = 100 }
 
 var _play_button: Button
 var _rec_button: Button
@@ -163,6 +163,10 @@ func _rebuild_input_menu() -> void:
 	pm.set_item_checked(-1, LiveInput.quantize)
 	pm.add_check_item("録音の前に 1 小節カウントする", InputMenu.COUNT_IN)
 	pm.set_item_checked(-1, LiveInput.count_in)
+	pm.add_separator("MIDI キーボードの強さ" + ("（最後に弾いた強さ: %d / 127）" % LiveInput.last_midi_velocity if LiveInput.last_midi_velocity >= 0 else ""))
+	for i in LiveInput.VELOCITY_CURVES.size():
+		pm.add_radio_check_item(LiveInput.VELOCITY_CURVES[i], InputMenu.CURVE_BASE + i)
+		pm.set_item_checked(-1, LiveInput.velocity_curve == i)
 	pm.add_separator("MIDI キーボード")
 	if LiveInput.midi_devices.is_empty():
 		pm.add_item("（見つかりません。つないでから「再検出」）", InputMenu.DEVICE_BASE)
@@ -187,6 +191,8 @@ func _on_input_menu(p_id: int) -> void:
 			LiveInput.set_count_in(not LiveInput.count_in)
 		InputMenu.RESCAN:
 			LiveInput.rescan_midi()
+		_ when p_id >= InputMenu.CURVE_BASE and p_id < InputMenu.DEVICE_BASE:
+			LiveInput.set_velocity_curve(p_id - InputMenu.CURVE_BASE)
 	_rebuild_input_menu()
 
 

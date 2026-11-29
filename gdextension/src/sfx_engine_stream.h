@@ -24,6 +24,9 @@ class SfxEngineStream : public AudioStream {
 	std::vector<int64_t> track_effect_ids[sfx::EngineCore::MAX_TRACKS];
 	// シンセの音色はチャンネル id ごとに持ち続ける（つまみの変更は作り直さずに反映する）
 	std::unordered_map<int64_t, sfx::SynthPtr> synths;
+	// 読み込んだ WAV の使い回し（同じファイルを複数のチャンネル・楽器で共有する）
+	std::unordered_map<std::string, std::weak_ptr<const sfx::SampleData>> sample_cache;
+	sfx::SamplePtr load_wav_cached(const String &p_path, String &r_error);
 
 protected:
 	static void _bind_methods();
@@ -39,6 +42,8 @@ public:
 	// サンプル
 	bool load_sample(int p_id, const String &p_path, int p_root_key, bool p_one_shot, double p_release_sec);
 	void unload_sample(int p_id);
+	// マルチサンプル（SFZ を GDScript で読んだ区画の並び）。読み込めた区画の数を返す
+	int load_multisample(int p_id, const Array &p_zones);
 
 	// シンセ（id はサンプルと同じ空間。同じ id のサンプルは置き換わる）
 	Array get_synth_catalog() const;
@@ -67,10 +72,11 @@ public:
 	double get_position_tick() const;
 
 	// 試聴・その他
-	void preview_note(int p_sample_id, int p_key, float p_velocity, int64_t p_length_ticks, int p_track);
+	// p_layer_velocity: マルチサンプルの強さの層を選ぶ値 0..1（負なら p_velocity。p_velocity はチャンネル音量込みなので、層には素の強さを渡す）
+	void preview_note(int p_sample_id, int p_key, float p_velocity, int64_t p_length_ticks, int p_track, float p_layer_velocity);
 	void all_notes_off();
 	// 鍵盤の演奏（MIDI キーボード・PC キーボード）。note_off まで鳴らし続ける
-	void live_note_on(int p_sample_id, int p_key, float p_velocity, int p_track);
+	void live_note_on(int p_sample_id, int p_key, float p_velocity, int p_track, float p_layer_velocity);
 	void live_note_off(int p_sample_id, int p_key);
 	int get_active_voice_count() const;
 

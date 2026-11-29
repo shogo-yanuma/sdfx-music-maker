@@ -75,6 +75,8 @@ static func create_engine(p_project: SongProject) -> SfxEngineStream:
 	for ch in p_project.channels:
 		if ch.is_synth():
 			e.set_synth(ch.id, ch.synth)
+		elif SfzInstrument.is_sfz(ch.sample_path):
+			SfzInstrument.load_into(e, ch.id, ch.sample_path)
 		elif not ch.sample_path.is_empty():
 			e.load_sample(ch.id, ch.sample_path, ch.root_key, ch.one_shot, ch.release)
 	for i in SongProject.MIXER_TRACKS:

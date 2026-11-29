@@ -23,6 +23,7 @@ SfxEngineStream::SfxEngineStream() {
 void SfxEngineStream::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("load_sample", "id", "path", "root_key", "one_shot", "release_sec"), &SfxEngineStream::load_sample, DEFVAL(60), DEFVAL(true), DEFVAL(0.005));
 	ClassDB::bind_method(D_METHOD("unload_sample", "id"), &SfxEngineStream::unload_sample);
+	ClassDB::bind_method(D_METHOD("load_multisample", "id", "zones"), &SfxEngineStream::load_multisample);
 	ClassDB::bind_method(D_METHOD("get_synth_catalog"), &SfxEngineStream::get_synth_catalog);
 	ClassDB::bind_method(D_METHOD("set_synth", "id", "params"), &SfxEngineStream::set_synth);
 	ClassDB::bind_method(D_METHOD("set_synth_param", "id", "name", "value"), &SfxEngineStream::set_synth_param);
@@ -45,9 +46,9 @@ void SfxEngineStream::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_transport_playing"), &SfxEngineStream::is_transport_playing);
 	ClassDB::bind_method(D_METHOD("get_position_tick"), &SfxEngineStream::get_position_tick);
 
-	ClassDB::bind_method(D_METHOD("live_note_on", "sample_id", "key", "velocity", "track"), &SfxEngineStream::live_note_on, DEFVAL(1.0), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("live_note_on", "sample_id", "key", "velocity", "track", "layer_velocity"), &SfxEngineStream::live_note_on, DEFVAL(1.0), DEFVAL(0), DEFVAL(-1.0));
 	ClassDB::bind_method(D_METHOD("live_note_off", "sample_id", "key"), &SfxEngineStream::live_note_off);
-	ClassDB::bind_method(D_METHOD("preview_note", "sample_id", "key", "velocity", "length_ticks", "track"), &SfxEngineStream::preview_note, DEFVAL(60), DEFVAL(1.0), DEFVAL(0), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("preview_note", "sample_id", "key", "velocity", "length_ticks", "track", "layer_velocity"), &SfxEngineStream::preview_note, DEFVAL(60), DEFVAL(1.0), DEFVAL(0), DEFVAL(0), DEFVAL(-1.0));
 	ClassDB::bind_method(D_METHOD("all_notes_off"), &SfxEngineStream::all_notes_off);
 	ClassDB::bind_method(D_METHOD("get_active_voice_count"), &SfxEngineStream::get_active_voice_count);
 
@@ -99,6 +100,74 @@ bool SfxEngineStream::load_sample(int p_id, const String &p_path, int p_root_key
 	synths.erase(p_id);
 	core->set_sample(p_id, smp);
 	return true;
+}
+
+sfx::SamplePtr SfxEngineStream::load_wav_cached(const String &p_path, String &r_error) {
+	const std::string key = p_path.utf8().get_data();
+	auto it = sample_cache.find(key);
+	if (it != sample_cache.end()) {
+		if (sfx::SamplePtr s = it->second.lock()) {
+			return s;
+		}
+	}
+	PackedByteArray bytes = FileAccess::get_file_as_bytes(p_path);
+	if (bytes.is_empty()) {
+		r_error = String("cannot read ") + p_path;
+		return nullptr;
+	}
+	auto smp = std::make_shared<sfx::SampleData>();
+	std::string err;
+	if (!sfx::decode_wav(bytes.ptr(), (size_t)bytes.size(), *smp, err)) {
+		r_error = p_path + String(": ") + String(err.c_str());
+		return nullptr;
+	}
+	sfx::SamplePtr out = smp;
+	sample_cache[key] = out;
+	return out;
+}
+
+// zones: [{path, lokey, hikey, lovel, hivel, keycenter, volume (dB), tune (cent), seq_length, seq_position, lorand, hirand, release (秒)}]
+int SfxEngineStream::load_multisample(int p_id, const Array &p_zones) {
+	auto multi = std::make_shared<sfx::MultiSampleData>();
+	int failed = 0;
+	String first_error;
+	for (int64_t i = 0; i < p_zones.size(); ++i) {
+		Dictionary d = p_zones[i];
+		String err;
+		sfx::SamplePtr smp = load_wav_cached(d.get("path", ""), err);
+		if (!smp) {
+			if (failed++ == 0) {
+				first_error = err;
+			}
+			continue;
+		}
+		sfx::SampleZone z;
+		z.sample = smp;
+		z.lokey = (int)(int64_t)d.get("lokey", 0);
+		z.hikey = (int)(int64_t)d.get("hikey", 127);
+		z.lovel = (int)(int64_t)d.get("lovel", 0);
+		z.hivel = (int)(int64_t)d.get("hivel", 127);
+		z.keycenter = (int)(int64_t)d.get("keycenter", 60);
+		z.gain = std::pow(10.0f, (float)(double)d.get("volume", 0.0) / 20.0f);
+		z.tune = (float)(double)d.get("tune", 0.0) / 100.0f;
+		z.seq_length = std::max(1, (int)(int64_t)d.get("seq_length", 1));
+		z.seq_position = std::max(1, (int)(int64_t)d.get("seq_position", 1));
+		z.lorand = (float)(double)d.get("lorand", 0.0);
+		z.hirand = (float)(double)d.get("hirand", 1.0);
+		z.release_sec = std::max(0.005, (double)d.get("release", 0.3));
+		multi->zones.push_back(z);
+	}
+	if (failed > 0) {
+		UtilityFunctions::push_warning("SfxEngineStream: ", failed, " sample(s) could not be loaded. first: ", first_error);
+	}
+	synths.erase(p_id);
+	if (multi->zones.empty()) {
+		core->set_multi(p_id, nullptr);
+		return 0;
+	}
+	const int n = (int)multi->zones.size();
+	core->set_multi(p_id, multi);
+	return n;
 }
 
 void SfxEngineStream::unload_sample(int p_id) {
@@ -207,6 +276,7 @@ void SfxEngineStream::set_sequence(const Array &p_events) {
 		e.pan = (float)(double)d.get("pan", 0.0);
 		e.channel = (int32_t)(int64_t)d.get("channel", 0);
 		e.track = (int32_t)(int64_t)d.get("track", 0);
+		e.layer_velocity = (float)(double)d.get("note_velocity", -1.0);
 		events.push_back(e);
 	}
 	core->set_sequence(std::move(events));
@@ -312,24 +382,26 @@ double SfxEngineStream::get_position_tick() const {
 	return core->get_position_tick();
 }
 
-void SfxEngineStream::preview_note(int p_sample_id, int p_key, float p_velocity, int64_t p_length_ticks, int p_track) {
+void SfxEngineStream::preview_note(int p_sample_id, int p_key, float p_velocity, int64_t p_length_ticks, int p_track, float p_layer_velocity) {
 	sfx::Command c;
 	c.type = sfx::CommandType::PREVIEW;
 	c.note.sample_id = p_sample_id;
 	c.note.key = p_key;
 	c.note.velocity = p_velocity;
+	c.note.layer_velocity = p_layer_velocity;
 	c.note.length = p_length_ticks;
 	c.note.track = p_track;
 	core->push_command(c);
 }
 
-void SfxEngineStream::live_note_on(int p_sample_id, int p_key, float p_velocity, int p_track) {
+void SfxEngineStream::live_note_on(int p_sample_id, int p_key, float p_velocity, int p_track, float p_layer_velocity) {
 	sfx::Command c;
 	c.type = sfx::CommandType::PREVIEW;
 	c.note.sample_id = p_sample_id;
 	c.note.channel = p_sample_id;
 	c.note.key = p_key;
 	c.note.velocity = p_velocity;
+	c.note.layer_velocity = p_layer_velocity;
 	c.note.track = p_track;
 	c.note.held = true;
 	core->push_command(c);

@@ -29,7 +29,7 @@ func definitions() -> Array:
 		_def("get_project", "開いている曲の全体（テンポ・拍子・tick の単位・チャンネル・パターン・プレイリスト・ミキサー・オートメーション）を返す。最初に呼んで id を確かめる", {}),
 		_def("get_catalog", "使える部品の一覧: シンセのプリセットとパラメータ、エフェクトの種類とパラメータ、同梱サンプルのパス、オートメーションの対象の書き方", {}),
 		_def("set_tempo", "曲のテンポ（BPM）を変える", {"bpm": {"type": "number"}}, ["bpm"]),
-		_def("add_channel", "チャンネル（楽器）を追加する。kind=synth はシンセ（preset で音色）、kind=sample はサンプル（sample_path は get_catalog の samples か WAV の絶対パス）。シンセは空いているミキサートラックに自動で送られる",
+		_def("add_channel", "チャンネル（楽器）を追加する。kind=synth はシンセ（preset で音色）、kind=sample はサンプル（sample_path は get_catalog の samples・orchestra（生楽器）か WAV / SFZ の絶対パス）。シンセは空いているミキサートラックに自動で送られる",
 			{"kind": {"type": "string", "enum": ["synth", "sample"]}, "name": {"type": "string"}, "preset": {"type": "string"}, "sample_path": {"type": "string"}}, ["kind", "name"]),
 		_def("update_channel", "チャンネルの名前・音量（0..1.25）・パン（-1..1）・ミュート・ミキサートラック（0 = マスター, 1..32）を変える",
 			{"channel_id": {"type": "integer"}, "name": {"type": "string"}, "volume": {"type": "number"}, "pan": {"type": "number"}, "muted": {"type": "boolean"}, "mixer_track": {"type": "integer"}}, ["channel_id"]),
@@ -192,7 +192,8 @@ func _t_get_catalog(_a: Dictionary) -> Dictionary:
 		"synth_presets": SynthCatalog.preset_names(),
 		"synth_params": synth_params,
 		"effects": effects,
-		"samples": _list_samples("res://samples"),
+		"samples": _list_samples("res://samples").filter(func(s: String) -> bool: return not s.begins_with(SfzInstrument.VSCO_DIR)),
+		"orchestra": _orchestra(),
 		"automation_targets": [
 			{"kind": "mixer_volume", "track": "ミキサートラック番号", "value": "倍率 0..2（1 = 0dB）"},
 			{"kind": "mixer_pan", "track": "ミキサートラック番号", "value": "-1..1"},
@@ -202,6 +203,11 @@ func _t_get_catalog(_a: Dictionary) -> Dictionary:
 			{"kind": "channel_pitch", "channel_id": "チャンネル id", "value": "半音 -24..24"},
 		],
 	}
+
+
+## 同梱オーケストラ（生楽器のマルチサンプル）。add_channel の kind=sample, sample_path=path で使う
+func _orchestra() -> Array:
+	return SfzInstrument.vsco_flat().map(func(o: Dictionary) -> Dictionary: return {"family": o.family, "name": o.name, "path": o.path})
 
 
 func _param_summary(pi: Dictionary) -> Dictionary:

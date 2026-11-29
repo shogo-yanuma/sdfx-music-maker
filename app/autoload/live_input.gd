@@ -23,6 +23,10 @@ var pc_keyboard := false ## PC のキーボードで演奏する（オンの間�
 var octave := 3 ## PC キーボードの下の段の Z が C3 (= MIDI 48)
 var quantize := true ## 録音したノートの始まりと長さを 16 分音符に合わせる
 var count_in := true ## 録音で再生を始める前に 1 小節カウントする
+## 鍵盤の強さの感じ方（MIDI キーボード）。0: そのまま / 1: 強め / 2: とても強め（重い鍵盤向け）/ 3: いつも最大
+var velocity_curve := 0
+const VELOCITY_CURVES := ["そのまま", "強め（軽く弾いても大きめに鳴る）", "とても強め（鍵盤が重い・普段 50〜60 くらいのとき）", "いつも最大（強さを無視）"]
+var last_midi_velocity := -1 ## 最後に受けた MIDI のベロシティ（0..127。表示用）
 var midi_devices := PackedStringArray()
 
 var _held := {} # 入力元（"midi:60" / "pc:90"）-> {channel_id, key, velocity, start}
@@ -35,6 +39,7 @@ func _ready() -> void:
 	octave = clampi(int(AppSettings.get_value("input", "octave", 3)), MIN_OCTAVE, MAX_OCTAVE)
 	quantize = bool(AppSettings.get_value("input", "quantize", true))
 	count_in = bool(AppSettings.get_value("input", "count_in", true))
+	velocity_curve = clampi(int(AppSettings.get_value("input", "velocity_curve", 0)), 0, VELOCITY_CURVES.size() - 1)
 	AudioEngine.transport_changed.connect(func(playing: bool) -> void:
 		if not playing:
 			release_all()
@@ -86,6 +91,25 @@ func set_octave(p_octave: int) -> void:
 	settings_changed.emit()
 
 
+func set_velocity_curve(p_curve: int) -> void:
+	velocity_curve = clampi(p_curve, 0, VELOCITY_CURVES.size() - 1)
+	AppSettings.set_value("input", "velocity_curve", velocity_curve)
+	settings_changed.emit()
+
+
+## MIDI のベロシティ 0..1 に、強さの感じ方を当てる
+func apply_velocity_curve(p_velocity: float) -> float:
+	match velocity_curve:
+		1:
+			return sqrt(clampf(p_velocity, 0.0, 1.0)) # 64/127 → 0.71、32/127 → 0.5
+		2:
+			# 55/127 → 0.82、90/127 → 0.94。弱く弾いた音も残るよう、0 からの立ち上がりは急にする
+			return pow(clampf(p_velocity, 0.0, 1.0), 0.25)
+		3:
+			return 1.0
+	return clampf(p_velocity, 0.0, 1.0)
+
+
 func set_count_in(p_on: bool) -> void:
 	count_in = p_on
 	AppSettings.set_value("input", "count_in", p_on)
@@ -117,7 +141,8 @@ func _input(event: InputEvent) -> void:
 	if m == null:
 		return
 	if m.message == MIDI_MESSAGE_NOTE_ON and m.velocity > 0:
-		note_on("midi:%d" % m.pitch, m.pitch, m.velocity / 127.0)
+		last_midi_velocity = m.velocity
+		note_on("midi:%d" % m.pitch, m.pitch, apply_velocity_curve(m.velocity / 127.0))
 	elif m.message == MIDI_MESSAGE_NOTE_OFF or m.message == MIDI_MESSAGE_NOTE_ON:
 		note_off("midi:%d" % m.pitch)
 
@@ -145,7 +170,8 @@ func note_on(p_source: String, p_key: int, p_velocity: float) -> void:
 		return
 	if _held.has(p_source):
 		note_off(p_source)
-	AudioEngine.stream.live_note_on(ch.id, p_key, p_velocity * ch.volume, ch.mixer_track)
+	# 音量にはチャンネル音量を掛けるが、生楽器の強さの層は素の強さで選ぶ（掛けると弱い録音ばかりになる）
+	AudioEngine.stream.live_note_on(ch.id, p_key, p_velocity * ch.volume, ch.mixer_track, p_velocity)
 	_held[p_source] = {"channel_id": ch.id, "key": p_key, "velocity": p_velocity, "start": _record_tick()}
 	live_note.emit(p_key, true)
 

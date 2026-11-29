@@ -36,6 +36,7 @@ func _run() -> void:
 
 	await _test_pc_keyboard()
 	_test_midi()
+	_test_velocity_curve()
 	await _test_record()
 	await _test_count_in()
 	_test_transport_ui()
@@ -120,6 +121,31 @@ func _test_midi() -> void:
 	_midi(65, 0, true)
 	_check(live.held_count() == 0, "ノートオフで離す")
 
+
+
+func _test_velocity_curve() -> void:
+	print("[velocity] MIDI キーボードの強さの感じ方")
+	live.set_velocity_curve(0)
+	_check(is_equal_approx(live.apply_velocity_curve(0.25), 0.25), "そのまま")
+	live.set_velocity_curve(1)
+	_check(is_equal_approx(live.apply_velocity_curve(0.25), 0.5) and live.apply_velocity_curve(1.0) == 1.0, "強め（0.25 → 0.5）")
+	live.set_velocity_curve(2)
+	_check(absf(live.apply_velocity_curve(55.0 / 127.0) - 0.81) < 0.02 and live.apply_velocity_curve(90.0 / 127.0) > 0.9, "とても強め（55 → 約 0.81）")
+	live.set_velocity_curve(3)
+	_check(live.apply_velocity_curve(0.1) == 1.0, "いつも最大")
+	_midi(60, 40)
+	_check(live.last_midi_velocity == 40 and is_equal_approx(live._held["midi:60"].velocity, 1.0), "受けた強さを覚え、感じ方を当てて鳴らす")
+	_midi(60, 0)
+	var bar = main.find_children("*", "TransportBar", true, false)[0]
+	bar._rebuild_input_menu()
+	var pm_menu: PopupMenu = bar.input_menu.get_popup()
+	var found := false
+	for k in pm_menu.item_count:
+		if pm_menu.is_item_separator(k) and pm_menu.get_item_text(k).contains("40 / 127"):
+			found = true
+	_check(found, "入力メニューに最後に弾いた強さが出る")
+	bar._on_input_menu(bar.InputMenu.CURVE_BASE + 0)
+	_check(live.velocity_curve == 0, "入力メニューで「そのまま」に戻す")
 
 func _test_record() -> void:
 	print("[rec] 録音")

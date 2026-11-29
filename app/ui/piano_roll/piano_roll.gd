@@ -55,7 +55,7 @@ func _ready() -> void:
 
 	bar.add_child(VSeparator.new())
 	var tools := ButtonGroup.new()
-	_tool_draw = _make_button("✏ 描く", "描く (P): 空いた所をクリックしてノートを置く。ノートはドラッグで移動、右端で長さ")
+	_tool_draw = _make_button("✏ 描く", "描く (P): 空いた所をクリックしてノートを置く。ノートはドラッグで移動、右端で長さ\n空いた所を長押しすると、その場だけ範囲選択になる")
 	_tool_select = _make_button("⬚ 選択", "選択 (B): 空いた所をドラッグして範囲選択（Shift で追加）。選んだノートはまとめてドラッグで移動")
 	for b in [_tool_draw, _tool_select]:
 		b.toggle_mode = true

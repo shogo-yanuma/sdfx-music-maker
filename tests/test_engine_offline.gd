@@ -16,6 +16,7 @@ func _initialize() -> void:
 	_test_release()
 	_test_live_sample()
 	_test_metronome()
+	_test_multisample()
 	_test_tempo_change_rate()
 	_render_demo()
 	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
@@ -157,6 +158,99 @@ func _test_metronome() -> void:
 		ok = ok and absi(on[i] - i * FRAMES_PER_BEAT) <= 2
 	_check(ok, "4 回のクリックのあと、1 小節後に曲が始まる %s" % [on])
 	_check(absf(e.get_position_tick() - PPQ * 2) < 1.0, "位置は 0 から数えて進む (%.1f)" % e.get_position_tick())
+
+
+func _write_sine(p_name: String, p_hz: float, p_amp: float, p_sec := 1.0) -> String:
+	var f := PackedVector2Array()
+	f.resize(int(RATE * p_sec))
+	for i in f.size():
+		var v := p_amp * sin(TAU * p_hz * i / RATE)
+		f[i] = Vector2(v, v)
+	var path := "res://tests/out/ms_%s.wav" % p_name
+	TestUtil.save_wav(f, RATE, path)
+	return path
+
+
+func _ms_rms(e: SfxEngineStream, key: int, note_vel := 0.8, frames := 4000) -> float:
+	e.set_sequence([{"tick": 0, "length": PPQ, "sample": 30, "key": key, "velocity": 1.0, "note_velocity": note_vel}])
+	e.transport_seek(0)
+	e.transport_play()
+	var out := e.render_offline(frames, RATE)
+	e.transport_stop()
+	var s := 0.0
+	for k in range(500, frames):
+		s += out[k].x * out[k].x
+	return sqrt(s / (frames - 500))
+
+
+func _test_multisample() -> void:
+	print("[multisample] 音域・強さ・ラウンドロビンで録音を切り替える")
+	var lo := _write_sine("lo", 220.0, 0.2)
+	var hi := _write_sine("hi", 880.0, 0.6)
+	var soft := _write_sine("soft", 440.0, 0.1)
+	var hard := _write_sine("hard", 440.0, 0.5)
+	var e := SfxEngineStream.new()
+	e.set_tempo(BPM)
+	e.set_ppq(PPQ)
+	var n: int = e.load_multisample(30, [
+		{"path": lo, "lokey": 0, "hikey": 62, "keycenter": 57},
+		{"path": hi, "lokey": 63, "hikey": 80, "keycenter": 81},
+		{"path": soft, "lokey": 81, "hikey": 127, "keycenter": 69, "lovel": 0, "hivel": 63},
+		{"path": hard, "lokey": 81, "hikey": 127, "keycenter": 69, "lovel": 64, "hivel": 127},
+		{"path": "res://tests/out/does_not_exist.wav", "lokey": 0, "hikey": 127},
+	])
+	_check(n == 4, "読めない録音は飛ばす (%d 区画)" % n)
+	var r_lo := _ms_rms(e, 57)
+	var r_hi := _ms_rms(e, 70)
+	_check(absf(r_lo - 0.2 / sqrt(2.0)) < 0.01, "低い鍵盤は低い録音 (rms %.3f)" % r_lo)
+	_check(absf(r_hi - 0.6 / sqrt(2.0)) < 0.02, "高い鍵盤は高い録音 (rms %.3f)" % r_hi)
+	# 音の高さ: 220Hz の録音（keycenter 57）を 69 で鳴らすと 440Hz
+	e.set_sequence([{"tick": 0, "length": PPQ * 2, "sample": 30, "key": 62, "velocity": 1.0}])
+	e.transport_seek(0)
+	e.transport_play()
+	var out := e.render_offline(RATE / 2, RATE)
+	e.transport_stop()
+	var cross := 0
+	for k in range(1, out.size()):
+		if out[k - 1].x <= 0.0 and out[k].x > 0.0:
+			cross += 1
+	var hz := cross * 2.0
+	var expect := 220.0 * pow(2.0, 5.0 / 12.0)
+	_check(absf(hz - expect) < 6.0, "keycenter からずらした高さ（%.0f Hz、期待 %.0f）" % [hz, expect])
+	var r_soft := _ms_rms(e, 90, 0.3)
+	var r_hard := _ms_rms(e, 90, 0.9)
+	_check(absf(r_soft - 0.1 / sqrt(2.0)) < 0.01 and absf(r_hard - 0.5 / sqrt(2.0)) < 0.02, "弱く弾くと弱い録音、強く弾くと強い録音 (%.3f / %.3f)" % [r_soft, r_hard])
+	# 鍵盤の演奏: 音量はチャンネル音量込み（0.4）でも、層は素の強さ（0.9）で選ぶ
+	e.live_note_on(30, 90, 0.4, 0, 0.9)
+	var live := e.render_offline(4000, RATE)
+	e.live_note_off(30, 90)
+	e.render_offline(RATE / 2, RATE)
+	var sl := 0.0
+	for k in range(500, 4000):
+		sl += live[k].x * live[k].x
+	sl = sqrt(sl / 3500.0)
+	_check(absf(sl - 0.4 * 0.5 / sqrt(2.0)) < 0.02, "live_note_on の層は layer_velocity で選ぶ（強い録音 × 音量 0.4: rms %.3f）" % sl)
+
+	# ラウンドロビン（2 つを順番に）と音量（dB）
+	var e2 := SfxEngineStream.new()
+	e2.set_tempo(BPM)
+	e2.set_ppq(PPQ)
+	e2.load_multisample(30, [
+		{"path": soft, "lokey": 0, "hikey": 127, "keycenter": 69, "seq_length": 2, "seq_position": 1},
+		{"path": soft, "lokey": 0, "hikey": 127, "keycenter": 69, "seq_length": 2, "seq_position": 2, "volume": 6.0206},
+	])
+	var a := _ms_rms(e2, 69)
+	var b := _ms_rms(e2, 69)
+	var c := _ms_rms(e2, 69)
+	_check(absf(b / a - 2.0) < 0.05 and absf(c - a) < 0.005, "交互に切り替わる・+6dB で 2 倍 (%.3f, %.3f, %.3f)" % [a, b, c])
+	# ノートの終わりでリリースして止まる
+	e2.set_sequence([{"tick": 0, "length": PPQ / 4, "sample": 30, "key": 69, "velocity": 1.0}])
+	e2.load_multisample(30, [{"path": hard, "lokey": 0, "hikey": 127, "keycenter": 69, "release": 0.05}])
+	e2.transport_seek(0)
+	e2.transport_play()
+	var tail := e2.render_offline(RATE / 2, RATE)
+	var len_s := _sounding_length(tail)
+	_check(absi(len_s - (5512 + 2205)) < 300, "ノートの長さ＋リリースで止まる (%d)" % len_s)
 
 func _test_tempo_change_rate() -> void:
 	print("[tempo] 150BPM で拍の間隔が変わるか")

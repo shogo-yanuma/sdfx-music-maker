@@ -111,6 +111,7 @@ static func _append(r_events: Array, p_channels: Dictionary, p_note: NoteData, p
 		"sample": ch.id,
 		"key": p_note.key,
 		"velocity": p_note.velocity * (1.0 if p_volume_automated else ch.volume),
+		"note_velocity": p_note.velocity, # マルチサンプルの強さの層を選ぶ（チャンネル音量を含めない）
 		"pan": ch.pan,
 		"channel": ch.id,
 		"track": ch.mixer_track,

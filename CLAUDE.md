@@ -47,6 +47,7 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_live_input` | 鍵盤の演奏（PC キーボード・MIDI）・録音と Undo・カウントイン・メトロノーム・トランスポートの ● と入力メニュー |
 | `test_midi_import` | MIDI の解析（フォーマット 0/1・ランニングステータス）・パターンへの分割と使い回し・取り込みと Undo・ダイアログ |
 | `test_mcp` | MCP の JSON-RPC（initialize・tools/list・通知・エラー）と全ツールでの曲づくり・保存・書き出し、HTTP（Origin・GET・壊れた JSON） |
+| `test_sfz` | SFZ の解析（見出しの上書き・同じ行の opcode・音名・キースイッチ）、同梱オーケストラの一覧・表示名・ブラウザ・チャンネル・書き出し・保存（音源が無ければ一部を飛ばす） |
 | `test_ui_main` | メイン画面を組み立て、ステップのドラッグ・ノブ・ドロップ・ソロ・ベロシティ → Undo、起動時に前回のプロジェクトを開く |
 
 - テストは最後に `RESULT: PASS` / `FAIL` を出す。出力物は `tests/out/`（git 管理外）。
@@ -85,6 +86,9 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
   エフェクトを足すときは `effects.cpp` のカタログと `create_effect()` に追加し、`test_mixer_engine` に検証を足す。
 - **MCP のツール（`McpTools`）も `ProjectMgr` だけを使う**。UI クラスを呼ばない（ヘッドレスのテストと同じ経路で動くように）。
   ツールを足したら `test_mcp` に検証を足す。手動確認は `tests/helpers/mcp_serve.gd`（設定を汚さずに起動）＋ curl。
+- オーケストラ音源（`samples/vsco2`、VSCO 2 CE）は**git 管理外**で `.gdignore` を置いている（3000 個の WAV を Godot に取り込ませない）。
+  WAV は `FileAccess` で直接読むので動くが、**エクスポートしたアプリには入らない**（配布するときは別の扱いが必要）。
+  マルチサンプルは `SfzInstrument` → エンジンの `load_multisample()`。同じ WAV は `load_wav_cached` で共有する。
 - 同梱サンプルを足すときは `tools/import_samples.py`（16bit 化・無音カット・正規化）を通し、
   音程楽器は `--detect-pitch` で原音を実測して samples.cfg に書く。**VCSL はファイル名の音名と
   実際の高さが 1〜2 オクターブずれているものが多い**（実測で確認済み）。

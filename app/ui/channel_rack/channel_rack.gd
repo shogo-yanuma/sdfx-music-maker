@@ -345,7 +345,7 @@ func _set_button_boxes(p_button: Button, p_off: StyleBox, p_on: StyleBox) -> voi
 
 func add_channel_from_file(p_path: String) -> void:
 	if SampleBrowser.is_sample_file(p_path):
-		ProjectMgr.add_channel(p_path.get_file().get_basename(), p_path)
+		ProjectMgr.add_channel(SampleBrowser.display_name(p_path), p_path)
 
 
 ## サンプルを差し替える。チャンネル名がサンプル名のままなら、名前も新しいサンプルに合わせる
@@ -355,8 +355,8 @@ func replace_sample(p_ch: ChannelData, p_path: String) -> void:
 	var values := SampleInfo.lookup(p_path)
 	values["sample_path"] = p_path
 	values["type"] = ChannelData.TYPE_SAMPLER # シンセに WAV をドロップしたらサンプラーに変わる
-	if p_ch.name == p_ch.sample_path.get_file().get_basename():
-		values["name"] = p_path.get_file().get_basename()
+	if p_ch.name == SampleBrowser.display_name(p_ch.sample_path) or p_ch.name == p_ch.sample_path.get_file().get_basename():
+		values["name"] = SampleBrowser.display_name(p_path)
 	ProjectMgr.update_channel(p_ch, values, "サンプルの差し替え")
 	AudioEngine.preview_channel(p_ch)
 
