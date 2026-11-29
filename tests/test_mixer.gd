@@ -42,6 +42,7 @@ func _run() -> void:
 	_test_fader()
 	_test_mute_solo()
 	_test_effects()
+	_test_effect_copy_paste()
 	_test_effect_knob()
 	_test_channel_track_box()
 	_test_route_free()
@@ -149,6 +150,59 @@ func _test_effects() -> void:
 	for i in pm.MAX_EFFECTS:
 		um.undo()
 
+
+
+func _test_effect_copy_paste() -> void:
+	print("[copy/paste] エフェクトのコピーと貼り付け")
+	pm.select_mixer_track(4)
+	var src: MixerTrackData = pm.project.mixer_track(4)
+	var dst: MixerTrackData = pm.project.mixer_track(5)
+	var rev: EffectData = pm.add_effect(4, "reverb")
+	var cho: EffectData = pm.add_effect(4, "chorus")
+	pm.set_effect_param(rev, "wet", 0.6)
+	pm.set_effect_enabled(cho, false)
+	_check(rack._paste.disabled or not pm.effect_clipboard.is_empty(), "コピー前の貼り付けボタン")
+	# 1 つだけ（⧉）
+	var slot: Control = rack._list.get_child(0)
+	var copy_btn: Button = slot.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "⧉")[0]
+	copy_btn.pressed.emit()
+	_check(pm.effect_clipboard.size() == 1 and pm.effect_clipboard[0].type == "reverb", "⧉ でそのエフェクトをコピー")
+	_check(rack._paste.text.contains("リバーブ") and not rack._paste.disabled, "貼り付けボタンに中身が出る (%s)" % rack._paste.text)
+	pm.select_mixer_track(5)
+	var dst_before := dst.effects.size()
+	rack._paste.pressed.emit()
+	_check(dst.effects.size() == dst_before + 1, "別のトラックに貼れる")
+	var pasted: EffectData = dst.effects[dst.effects.size() - 1]
+	_check(pasted.type == "reverb" and is_equal_approx(pasted.params.wet, 0.6) and pasted.id != rev.id, "設定ごと・新しい id で貼られる")
+	_check(rack._widgets.has(pasted.id), "貼ったエフェクトがラックに出る")
+	pm.set_effect_param(pasted, "wet", 0.1)
+	_check(is_equal_approx(rev.params.wet, 0.6), "貼ったものを変えても元は変わらない")
+	um.undo()
+	um.undo()
+	_check(dst.effects.size() == dst_before, "貼り付けは 1 回の Undo")
+	# すべて（ボタンとミキサーのメニュー）
+	pm.select_mixer_track(4)
+	rack._copy_all.pressed.emit()
+	_check(pm.effect_clipboard.size() == 2, "すべてコピー（2 個）")
+	pm.set_effect_param(rev, "wet", 0.9)
+	_check(is_equal_approx(pm.effect_clipboard[0].params.wet, 0.6), "コピーした後で元を変えても、コピーは変わらない")
+	mixer._open_menu(5)
+	mixer._menu.hide()
+	mixer._on_menu(mixer.StripMenu.PASTE_EFFECTS)
+	var types := dst.effects.slice(dst_before).map(func(e: EffectData) -> String: return e.type)
+	_check(types == ["reverb", "chorus"], "メニューの「エフェクトを貼り付け」で並び順のまま (%s)" % [types])
+	_check(not dst.effects[dst.effects.size() - 1].enabled, "無効のものは無効のまま")
+	_check(pm.selected_mixer_track == 5, "貼ったトラックを選ぶ")
+	_check(um.undo().begins_with("エフェクトの貼り付け") and dst.effects.size() == dst_before, "まとめて 1 回の Undo")
+	# 入りきらない分は貼らない
+	for k in pm.MAX_EFFECTS - dst.effects.size() - 1:
+		pm.add_effect(5, "eq")
+	var added: Array = pm.paste_effects(5)
+	_check(added.size() == 1 and dst.effects.size() == pm.MAX_EFFECTS, "空きが 1 つなら 1 つだけ貼る")
+	while dst.effects.size() > dst_before:
+		um.undo()
+	while src.effects.size() > 0:
+		um.undo()
 
 func _test_effect_knob() -> void:
 	print("[knob] エフェクトのつまみ → プレビュー → 1 回の Undo")

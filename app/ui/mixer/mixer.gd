@@ -2,7 +2,7 @@ class_name Mixer
 extends HBoxContainer
 ## ミキサーのパネル。左にトラック（マスター＋インサート 1〜32）を横に並べ、右に選択中トラックのエフェクト。
 
-enum StripMenu { RENAME, ROUTE_SELECTED_CHANNEL, CLEAR_EFFECTS, AUTO_VOLUME, AUTO_PAN, COLOR_BASE = 100 }
+enum StripMenu { RENAME, ROUTE_SELECTED_CHANNEL, CLEAR_EFFECTS, COPY_EFFECTS, PASTE_EFFECTS, AUTO_VOLUME, AUTO_PAN, COLOR_BASE = 100 }
 
 var strips: Array = [] # MixerStrip（autoload に依存する UI クラスなので型は付けない）
 var effect_rack: EffectRack
@@ -41,6 +41,8 @@ func _ready() -> void:
 	_menu = PopupMenu.new()
 	_menu.add_item("名前の変更...", StripMenu.RENAME)
 	_menu.add_item("選択中のチャンネルをこのトラックへ送る", StripMenu.ROUTE_SELECTED_CHANNEL)
+	_menu.add_item("エフェクトをすべてコピー", StripMenu.COPY_EFFECTS)
+	_menu.add_item("エフェクトを貼り付け", StripMenu.PASTE_EFFECTS)
 	_menu.add_item("エフェクトをすべて外す", StripMenu.CLEAR_EFFECTS)
 	_menu.add_separator()
 	_menu.add_item("音量のオートメーションを作る", StripMenu.AUTO_VOLUME)
@@ -83,7 +85,13 @@ func _open_menu(p_index: int) -> void:
 	var route_i := _menu.get_item_index(StripMenu.ROUTE_SELECTED_CHANNEL)
 	_menu.set_item_text(route_i, "選択中のチャンネル（%s）をこのトラックへ送る" % ch.name if ch else "選択中のチャンネルをこのトラックへ送る")
 	_menu.set_item_disabled(route_i, ch == null or ch.mixer_track == p_index)
-	_menu.set_item_disabled(_menu.get_item_index(StripMenu.CLEAR_EFFECTS), ProjectMgr.project.mixer_track(p_index).effects.is_empty())
+	var fx := ProjectMgr.project.mixer_track(p_index).effects
+	_menu.set_item_disabled(_menu.get_item_index(StripMenu.CLEAR_EFFECTS), fx.is_empty())
+	_menu.set_item_disabled(_menu.get_item_index(StripMenu.COPY_EFFECTS), fx.is_empty())
+	var clip := ProjectMgr.effect_clipboard
+	var paste_i := _menu.get_item_index(StripMenu.PASTE_EFFECTS)
+	_menu.set_item_disabled(paste_i, clip.is_empty() or fx.size() >= ProjectMgr.MAX_EFFECTS)
+	_menu.set_item_text(paste_i, "エフェクトを貼り付け" + ("" if clip.is_empty() else "（%d 個）" % clip.size()))
 	_menu.set_item_disabled(_menu.get_item_index(StripMenu.RENAME), p_index == 0)
 	UiUtil.popup_at_mouse(_menu, self)
 
@@ -104,6 +112,11 @@ func _on_menu(p_id: int) -> void:
 			AutomationUi.create(AutomationTarget.mixer_volume(i))
 		StripMenu.AUTO_PAN:
 			AutomationUi.create(AutomationTarget.mixer_pan(i))
+		StripMenu.COPY_EFFECTS:
+			ProjectMgr.copy_effects(ProjectMgr.project.mixer_track(i).effects)
+		StripMenu.PASTE_EFFECTS:
+			ProjectMgr.paste_effects(i)
+			ProjectMgr.select_mixer_track(i)
 		StripMenu.CLEAR_EFFECTS:
 			var t := ProjectMgr.project.mixer_track(i)
 			for e in t.effects.duplicate():

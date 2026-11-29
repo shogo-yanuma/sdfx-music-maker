@@ -7,6 +7,8 @@ var _title: Label
 var _routed: Label
 var _list: VBoxContainer
 var _add: MenuButton
+var _copy_all: Button
+var _paste: Button
 var _structure := [] # 今表示している [トラック番号, エフェクト id...]。変わったら作り直す
 var _widgets := {} # effect id -> { param name -> ParamControl, "_enabled" -> CheckBox }
 
@@ -44,7 +46,23 @@ func _ready() -> void:
 		pm.add_item(types[i].label, i)
 	pm.id_pressed.connect(func(i: int) -> void:
 		ProjectMgr.add_effect(ProjectMgr.selected_mixer_track, EffectCatalog.types()[i].type))
-	add_child(_add)
+	var bottom := HBoxContainer.new()
+	bottom.add_theme_constant_override("separation", 6)
+	add_child(bottom)
+	_add.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom.add_child(_add)
+	_copy_all = Button.new()
+	_copy_all.text = "すべてコピー"
+	_copy_all.tooltip_text = "このトラックのエフェクトを、並び順と設定ごとすべてコピー"
+	_copy_all.focus_mode = Control.FOCUS_NONE
+	_copy_all.pressed.connect(func() -> void:
+		ProjectMgr.copy_effects(ProjectMgr.project.mixer_track(_track_index()).effects))
+	bottom.add_child(_copy_all)
+	_paste = Button.new()
+	_paste.focus_mode = Control.FOCUS_NONE
+	_paste.pressed.connect(func() -> void: ProjectMgr.paste_effects(_track_index()))
+	bottom.add_child(_paste)
+	ProjectMgr.effect_clipboard_changed.connect(_update_header)
 
 	ProjectMgr.project_replaced.connect(_rebuild)
 	ProjectMgr.selected_mixer_track_changed.connect(_rebuild)
@@ -91,6 +109,11 @@ func _update_header() -> void:
 	else:
 		_routed.text = "送っているチャンネル: %s" % ("、".join(chans) if not chans.is_empty() else "なし（チャンネルラックのトラック番号で割り当て）")
 	_add.disabled = t.effects.size() >= ProjectMgr.MAX_EFFECTS
+	_copy_all.disabled = t.effects.is_empty()
+	var clip := ProjectMgr.effect_clipboard
+	_paste.text = "貼り付け" if clip.is_empty() else ("貼り付け（%s）" % (EffectCatalog.label(clip[0].type) if clip.size() == 1 else "%d 個" % clip.size()))
+	_paste.disabled = clip.is_empty() or t.effects.size() >= ProjectMgr.MAX_EFFECTS
+	_paste.tooltip_text = "コピーしたエフェクトを、このトラックの最後に設定ごと貼る" if not clip.is_empty() else "エフェクトの ⧉ か「すべてコピー」でコピーすると貼れます"
 
 
 func _rebuild() -> void:
@@ -133,6 +156,12 @@ func _make_slot(p_effect: EffectData, p_slot: int, p_count: int) -> Control:
 	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(name_label)
 	var track := _track_index()
+	var copy := Button.new()
+	copy.text = "⧉"
+	copy.tooltip_text = "このエフェクトを設定ごとコピー（ほかのトラックで「貼り付け」）"
+	copy.focus_mode = Control.FOCUS_NONE
+	copy.pressed.connect(func() -> void: ProjectMgr.copy_effects([p_effect]))
+	head.add_child(copy)
 	for spec in [["▲", -1, "上へ（先にかける）", p_slot > 0], ["▼", 1, "下へ（後でかける）", p_slot < p_count - 1]]:
 		var b := Button.new()
 		b.text = spec[0]

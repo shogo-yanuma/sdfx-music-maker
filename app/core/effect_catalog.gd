@@ -59,7 +59,11 @@ static func format_value(p_info: Dictionary, p_value: float) -> String:
 	var unit: String = p_info.get("unit", "")
 	match unit:
 		"Hz":
-			return "%.2f kHz" % (p_value / 1000.0) if p_value >= 1000.0 else "%d Hz" % roundi(p_value)
+			if p_value >= 1000.0:
+				return "%.2f kHz" % (p_value / 1000.0)
+			if p_value < 10.0:
+				return "%.2f Hz" % p_value # LFO の速さ（0.25 Hz など）
+			return "%d Hz" % roundi(p_value)
 		"dB":
 			return "%+.1f dB" % p_value
 		"ms":

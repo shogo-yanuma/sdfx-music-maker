@@ -16,6 +16,7 @@ signal playlist_brush_changed ## プレイリストに置くもの（パター�
 signal automation_created(automation: AutomationData)
 ## エフェクトのつまみをドラッグ中（Undo 未登録）に値が変わった。AudioEngine がすぐエンジンへ送る
 signal effect_param_previewed(effect: EffectData, param: String, value: float)
+signal effect_clipboard_changed ## エフェクトのコピー（貼り付けボタンの有効／無効用）
 ## シンセのつまみをドラッグ中（Undo 未登録）に値が変わった
 signal synth_param_previewed(channel: ChannelData, param: String, value: float)
 
@@ -33,6 +34,8 @@ var project: SongProject
 var file_path := ""
 var current_pattern_id := 0
 var selected_channel_id := 0
+## コピーしたエフェクト（設定ごとの写し。id は貼り付けるときに振り直す）。プロジェクトをまたいでも残る
+var effect_clipboard: Array[EffectData] = []
 var selected_mixer_track := 0 ## ミキサーで選択中のトラック（右側にエフェクトを表示する）
 var selected_automation_id := 0 ## 編集中のオートメーション
 ## プレイリストに置くもの（パターンかオートメーションの id）。パターンやオートメーションを選ぶと切り替わる
@@ -763,6 +766,43 @@ func set_effect_enabled(p_effect: EffectData, p_enabled: bool) -> void:
 		project_changed.emit(KIND_MIXER)
 	UndoMgr.perform("%s の%s" % [EffectCatalog.label(p_effect.type), "有効化" if p_enabled else "無効化"],
 		apply.bind(p_enabled), apply.bind(not p_enabled))
+
+
+## エフェクトを設定ごとコピーする（並び順のまま）。Undo には積まない
+func copy_effects(p_effects: Array) -> void:
+	var list: Array[EffectData] = []
+	for e in p_effects:
+		list.append((e as EffectData).duplicate_with_id(0))
+	if list.is_empty():
+		return
+	effect_clipboard = list
+	effect_clipboard_changed.emit()
+
+
+## コピーしたエフェクトを p_track の p_slot（-1 なら最後）に貼る。入りきらない分は貼らない。1 回の Undo
+## @return 貼ったエフェクト
+func paste_effects(p_track: int, p_slot := -1) -> Array[EffectData]:
+	var t := project.mixer_track(p_track)
+	var room := MAX_EFFECTS - t.effects.size()
+	var added: Array[EffectData] = []
+	for e in effect_clipboard:
+		if added.size() >= room:
+			break
+		added.append(e.duplicate_with_id(project.new_id()))
+	if added.is_empty():
+		return added
+	var slot := p_slot if p_slot >= 0 and p_slot <= t.effects.size() else t.effects.size()
+	var label := EffectCatalog.label(added[0].type) if added.size() == 1 else "%d 個" % added.size()
+	UndoMgr.perform("エフェクトの貼り付け (%s: %s)" % [t.display_name(p_track), label],
+		func() -> void:
+			for i in added.size():
+				t.effects.insert(slot + i, added[i])
+			project_changed.emit(KIND_MIXER),
+		func() -> void:
+			for e in added:
+				t.effects.erase(e)
+			project_changed.emit(KIND_MIXER))
+	return added
 
 
 ## エフェクトのパラメータを変える。preview_effect_param() で反映済みなら変更前の値を p_old に渡す
