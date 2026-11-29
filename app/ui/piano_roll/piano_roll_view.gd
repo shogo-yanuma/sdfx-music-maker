@@ -93,7 +93,16 @@ func _ready() -> void:
 	resized.connect(func() -> void:
 		_clamp_scroll()
 		view_changed.emit())
+	mouse_entered.connect(_focus_on_hover)
 	_on_target_changed.call_deferred()
+
+
+## マウスを乗せただけでキー操作（Ctrl+V など）が届くようにする。文字を入力中の欄からは奪わない
+func _focus_on_hover() -> void:
+	var owner_ctrl := get_viewport().gui_get_focus_owner()
+	if owner_ctrl is LineEdit or owner_ctrl is TextEdit:
+		return
+	grab_focus()
 
 
 # ------------------------------------------------------------

@@ -287,6 +287,17 @@ func _test_select_tool_clipboard() -> void:
 	um.undo()
 	pm.select_channel(ch.id)
 
+	# マウスを乗せるだけでキー操作が届く（チャンネルラックで選んだ直後でも Ctrl+V が効く）。入力中の欄からは奪わない
+	var field := LineEdit.new()
+	main.add_child(field)
+	field.grab_focus()
+	view.mouse_entered.emit()
+	_check(field.has_focus() and not view.has_focus(), "文字を入力中なら、乗せてもフォーカスを奪わない")
+	field.release_focus()
+	view.mouse_entered.emit()
+	_check(view.has_focus(), "マウスを乗せるとピアノロールにキー操作が届く")
+	field.queue_free()
+
 	# 切り取り → 同じ位置に貼り戻せる
 	view.selection = made.duplicate()
 	roll._edit_buttons.cut.pressed.emit()
