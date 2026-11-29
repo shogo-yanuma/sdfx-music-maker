@@ -90,11 +90,12 @@ void EngineCore::set_sequence(std::vector<NoteEvent> p_events) {
 	publish_sequence(seq);
 }
 
-void EngineCore::set_loop(int64_t p_start, int64_t p_end, bool p_enabled) {
+void EngineCore::set_loop(int64_t p_start, int64_t p_end, bool p_enabled, bool p_cut) {
 	auto seq = std::make_shared<Sequence>(*main_sequence);
 	seq->loop_start = p_start;
 	seq->loop_end = p_end;
 	seq->loop_enabled = p_enabled;
+	seq->cut_at_loop = p_cut;
 	publish_sequence(seq);
 }
 
@@ -335,6 +336,7 @@ void EngineCore::trigger_sample(const NoteEvent &p_note, const SamplePtr &smp, i
 	v.synth.reset();
 	v.slot = find_slot(p_note.channel);
 	v.pos = 0.0;
+	v.reverse = p_note.reverse;
 	v.step = smp->rate / mix_rate.load() * std::pow(2.0, (p_note.key - p_root_key + p_tune) / 12.0);
 	// velocity にはチャンネル音量も掛けて渡されるので、1 を超えてもよい
 	const float vel = std::clamp(p_note.velocity, 0.0f, 4.0f) * p_gain;
@@ -467,7 +469,11 @@ void EngineCore::render_synth_voice(Voice &v, int p_frames) {
 
 	float *out_l = buf_l(v.track);
 	float *out_r = buf_r(v.track);
+	const float cut_rate = (float)(1.0 / (RELEASE_SEC * mix_rate.load()));
 	for (int f = v.start_offset; f < p_frames; ++f) {
+		if (v.cut_at >= 0 && f >= v.cut_at && v.release_step <= 0.0f) {
+			v.release_step = cut_rate;
+		}
 		const float g = v.release_gain;
 		if (v.release_step > 0.0f) {
 			v.release_gain -= v.release_step;
@@ -517,6 +523,7 @@ void EngineCore::render_voices(int p_frames) {
 			v.chan_gain = cg;
 			render_synth_voice(v, p_frames);
 			v.start_offset = 0;
+			v.cut_at = -1;
 			if (v.active) {
 				++active;
 			}
@@ -532,7 +539,11 @@ void EngineCore::render_voices(int p_frames) {
 		const double step = bend != 0.0 ? v.step * std::pow(2.0, bend / 12.0) : v.step;
 		const float gl = v.gain_l * cg;
 		const float gr = v.gain_r * cg;
+		const float cut_rate = (float)(1.0 / (RELEASE_SEC * mix_rate.load()));
 		for (int f = v.start_offset; f < p_frames; ++f) {
+			if (v.cut_at >= 0 && f >= v.cut_at && v.release_step <= 0.0f) {
+				v.release_step = cut_rate;
+			}
 			if (v.gate_remaining == 0 && v.release_step <= 0.0f) {
 				v.release_step = v.release_rate;
 			}
@@ -545,9 +556,11 @@ void EngineCore::render_voices(int p_frames) {
 				break;
 			}
 			const float frac = (float)(v.pos - (double)ip);
-			const int64_t ip1 = ip + 1 < n ? ip + 1 : ip;
-			const float l = L[ip] + (L[ip1] - L[ip]) * frac;
-			const float r = R[ip] + (R[ip1] - R[ip]) * frac;
+			// 逆再生は後ろから読む（pos は進む方向のまま、読む位置だけ反転）
+			const int64_t a = v.reverse ? n - 1 - ip : ip;
+			const int64_t b = v.reverse ? (a > 0 ? a - 1 : a) : (ip + 1 < n ? ip + 1 : ip);
+			const float l = L[a] + (L[b] - L[a]) * frac;
+			const float r = R[a] + (R[b] - R[a]) * frac;
 			float g = v.release_gain;
 			if (v.release_step > 0.0f) {
 				v.release_gain -= v.release_step;
@@ -561,6 +574,7 @@ void EngineCore::render_voices(int p_frames) {
 			v.pos += step;
 		}
 		v.start_offset = 0;
+		v.cut_at = -1;
 		if (v.active) {
 			++active;
 		}
@@ -640,6 +654,15 @@ void EngineCore::render_chunk(float *p_out, int p_frames) {
 			if (loop_end_frame <= block_end) {
 				schedule_clicks(frame_pos, loop_end_frame, block_begin);
 				trigger_events(seq, frame_pos, loop_end_frame, block_begin);
+				if (seq.cut_at_loop) {
+					// ここまでに鳴っている音を、ループの切れ目から素早く消す（鍵盤で押さえている音は除く）
+					const int at = (int)(loop_end_frame - block_begin);
+					for (Voice &v : voices) {
+						if (v.active && v.held_key < 0 && v.release_step <= 0.0f) {
+							v.cut_at = at;
+						}
+					}
+				}
 				frame_pos = loop_end_frame;
 				reanchor(frame_pos, (double)seq.loop_start, tpf);
 			} else {

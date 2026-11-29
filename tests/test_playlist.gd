@@ -42,6 +42,7 @@ func _run() -> void:
 	_test_duplicate_erase()
 	_test_select_pattern_by_click()
 	_test_pattern_order_color()
+	_test_cut_at_pattern_end()
 	_test_box_delete()
 	_test_ruler()
 	_test_track_mute()
@@ -226,6 +227,36 @@ func _test_pattern_order_color() -> void:
 	_check(re.patterns[0].id == b.id and Vector3(re.patterns[0].color.r - AppTheme.CHANNEL_COLORS[4].r, re.patterns[0].color.g - AppTheme.CHANNEL_COLORS[4].g, re.patterns[0].color.b - AppTheme.CHANNEL_COLORS[4].b).length() < 0.01, "保存しても並び順と色が残る")
 	um.undo()
 	um.undo()
+	um.undo()
+	um.undo()
+
+
+func _test_cut_at_pattern_end() -> void:
+	print("[cut] パターンの長さで音を止める")
+	var p: SongProject = pm.project
+	var pat: PatternData = p.patterns[0]
+	var ch: ChannelData = p.channels[0]
+	var n := NoteData.create(ch.id, bar - 24, 96, 60) # 終わりを 72 tick はみ出すノート
+	pm.edit_notes("テスト", pat, [n] as Array[NoteData], [] as Array[NoteData])
+	var find := func(evs: Array) -> Dictionary:
+		for e in evs:
+			if e.tick == bar - 24 and e.sample == ch.id:
+				return e
+		return {}
+	var rack = main.find_children("*", "ChannelRack", true, false)[0]
+	var box: CheckBox = rack.find_children("*", "CheckBox", true, false).filter(func(c: CheckBox) -> bool: return c.text == "長さで音を止める")[0]
+	_check(box.button_pressed, "既定はオン")
+	_check(find.call(SequenceCompiler.compile_pattern(p, pat)).length == 24, "はみ出したノートはパターンの終わりで切る")
+	box.button_pressed = false
+	_check(not SequenceCompiler.cut_at_pattern_end() and find.call(SequenceCompiler.compile_pattern(p, pat)).length == 96, "オフなら切らない")
+	box.button_pressed = true
+	# SONG でも、クリップの繰り返しの切れ目で切る
+	var c := ClipData.create(9, bar * 20, pat.id)
+	c.length_ticks = bar * 2
+	pm.edit_clips("テスト", [c] as Array[ClipData], [] as Array[ClipData])
+	var song := SequenceCompiler.compile_song(p)
+	var first := song.filter(func(e: Dictionary) -> bool: return e.tick == bar * 20 + bar - 24 and e.sample == ch.id)
+	_check(first.size() == 1 and first[0].length == 24, "SONG のクリップでも繰り返しの切れ目で切る")
 	um.undo()
 	um.undo()
 

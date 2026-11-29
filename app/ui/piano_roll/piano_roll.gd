@@ -73,6 +73,7 @@ func _ready() -> void:
 		["paste", "貼り付け", "コピーしたノートを貼り付ける (Ctrl+V)。\nボタンでは続きの位置に、Ctrl+V ではマウスの位置に貼る。\n別のパターン・チャンネルにも貼れる"],
 		["duplicate", "複製", "選択中のノートをすぐ後ろに複製 (Ctrl+D)"],
 		["delete", "削除", "選択中のノートを削除 (Delete)"],
+		["reverse", "↺ 逆再生", "選択中のノートを逆再生に切り替える (R)。サンプル・チョップの断片で、同じ断片を順再生と逆再生で使い分けられる\n（断片がもともと逆再生なら、順方向に戻る）"],
 		["all", "全選択", "このチャンネルのノートをすべて選ぶ (Ctrl+A)"],
 	]:
 		var b := _make_button(spec[1], spec[2])
@@ -105,6 +106,7 @@ func _ready() -> void:
 	_edit_buttons.paste.pressed.connect(func() -> void: view.paste())
 	_edit_buttons.duplicate.pressed.connect(view.duplicate_selection)
 	_edit_buttons.delete.pressed.connect(view.delete_selection)
+	_edit_buttons.reverse.pressed.connect(view.toggle_reverse_selection)
 	_edit_buttons.all.pressed.connect(view.select_all)
 	view.tool_changed.connect(func(_t: int) -> void: _refresh_tools())
 	view.selection_changed.connect(_refresh_tools)
@@ -130,7 +132,7 @@ func _refresh_tools() -> void:
 	_tool_draw.set_pressed_no_signal(view.tool == PianoRollView.Tool.DRAW)
 	_tool_select.set_pressed_no_signal(view.tool == PianoRollView.Tool.SELECT)
 	var has_sel := not view.selection.is_empty()
-	for k in ["cut", "copy", "duplicate", "delete"]:
+	for k in ["cut", "copy", "duplicate", "delete", "reverse"]:
 		_edit_buttons[k].disabled = not has_sel
 	_edit_buttons.paste.disabled = PianoRollView.clipboard.is_empty()
 

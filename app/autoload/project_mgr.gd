@@ -466,7 +466,22 @@ func _apply_velocity(p_note: NoteData, p_velocity: float) -> void:
 
 ## ノートの状態（Undo 用のスナップショット）
 static func note_state(p_note: NoteData) -> Dictionary:
-	return {"tick": p_note.tick, "key": p_note.key, "length": p_note.length, "velocity": p_note.velocity}
+	return {"tick": p_note.tick, "key": p_note.key, "length": p_note.length, "velocity": p_note.velocity, "reverse": p_note.reverse}
+
+
+## ノートの逆再生をまとめて設定する（1 回の Undo）
+func set_notes_reverse(p_notes: Array[NoteData], p_reverse: bool) -> void:
+	var targets: Array[NoteData] = []
+	for n in p_notes:
+		if n.reverse != p_reverse:
+			targets.append(n)
+	if targets.is_empty():
+		return
+	var old := targets.map(note_state)
+	for n in targets:
+		n.reverse = p_reverse
+	commit_note_states("ノートの逆再生" if p_reverse else "ノートの逆再生を解除", targets, old, targets.map(note_state))
+	notify_notes_changed()
 
 
 ## ドラッグ中にノートを直接書き換えたあと、画面と音に反映させる（Undo は積まない）
@@ -492,6 +507,7 @@ func _apply_note_states(p_notes: Array[NoteData], p_states: Array) -> void:
 		n.key = st.key
 		n.length = st.length
 		n.velocity = st.velocity
+		n.reverse = st.get("reverse", n.reverse)
 	project_changed.emit(KIND_NOTES)
 
 
@@ -1049,16 +1065,6 @@ func apply_synth_preset(p_channel: ChannelData, p_preset: String) -> void:
 # ------------------------------------------------------------
 
 ## SDFX への書き出し設定をプロジェクトに保存する（Undo できる。保存すると次回も同じ設定で開く）
-func set_export_info(p_info: Dictionary) -> void:
-	var old := project.export_info.duplicate()
-	var new := p_info.duplicate()
-	if old == new:
-		return
-	var apply := func(p_value: Dictionary) -> void:
-		project.export_info = p_value.duplicate()
-	UndoMgr.perform("書き出し設定", apply.bind(new), apply.bind(old))
-
-
 # ------------------------------------------------------------
 # オートメーション
 # ------------------------------------------------------------

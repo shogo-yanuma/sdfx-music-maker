@@ -17,6 +17,7 @@ func _initialize() -> void:
 	_test_live_sample()
 	_test_metronome()
 	_test_multisample()
+	_test_cut_at_loop()
 	_test_tempo_change_rate()
 	_render_demo()
 	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
@@ -251,6 +252,28 @@ func _test_multisample() -> void:
 	var tail := e2.render_offline(RATE / 2, RATE)
 	var len_s := _sounding_length(tail)
 	_check(absi(len_s - (5512 + 2205)) < 300, "ノートの長さ＋リリースで止まる (%d)" % len_s)
+
+
+func _test_cut_at_loop() -> void:
+	print("[cut] ループの切れ目で鳴っている音を止める")
+	var path := _write_sine("long", 440.0, 0.5, 2.0)
+	for cut in [false, true]:
+		var e := SfxEngineStream.new()
+		e.set_tempo(BPM)
+		e.set_ppq(PPQ)
+		e.load_sample(40, path, 60, true) # ワンショット（ノートの長さに関係なく最後まで）
+		e.set_sequence([{"tick": PPQ / 2, "length": PPQ / 4, "sample": 40, "key": 60, "velocity": 1.0}])
+		e.set_loop(0, PPQ, true, cut) # 1 拍のループ。音は半拍目から
+		e.transport_play()
+		var out := e.render_offline(FRAMES_PER_BEAT * 2, RATE)
+		var s := 0.0
+		for k in range(FRAMES_PER_BEAT + 400, FRAMES_PER_BEAT + FRAMES_PER_BEAT / 2 - 400):
+			s += out[k].x * out[k].x
+		var r := sqrt(s / (FRAMES_PER_BEAT / 2 - 800))
+		if cut:
+			_check(r < 0.001, "止める: ループの先頭に戻ったら、次の音までは無音 (%.4f)" % r)
+		else:
+			_check(r > 0.3, "止めない: 前の音が鳴り続ける (%.3f)" % r)
 
 func _test_tempo_change_rate() -> void:
 	print("[tempo] 150BPM で拍の間隔が変わるか")

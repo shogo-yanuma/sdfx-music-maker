@@ -4,6 +4,11 @@ extends RefCounted
 ## エンジン側のサンプル ID にはチャンネル ID をそのまま使う。
 
 
+## パターンの長さで音を切るか（PC ごとの設定。PAT のループの切れ目で鳴っている音も止める）
+static func cut_at_pattern_end() -> bool:
+	return bool(AppSettings.get_value("playback", "cut_at_pattern_end", true))
+
+
 ## パターン 1 つだけを先頭から並べる（パターン再生モード）
 static func compile_pattern(p_project: SongProject, p_pattern: PatternData) -> Array:
 	var events := []
@@ -11,9 +16,10 @@ static func compile_pattern(p_project: SongProject, p_pattern: PatternData) -> A
 		return events
 	var limit := p_pattern.length_ticks(p_project)
 	var channels := _channel_map(p_project)
+	var cut := cut_at_pattern_end()
 	for n in p_pattern.notes:
 		if n.tick < limit:
-			_append(events, channels, n, 0)
+			_append(events, channels, n, 0, false, limit - n.tick if cut else -1)
 	return events
 
 
@@ -32,11 +38,13 @@ static func compile_song(p_project: SongProject) -> Array:
 			continue
 		var clip_len := clip.effective_length(p_project)
 		var pat_len := pat.length_ticks(p_project)
+		var cut := cut_at_pattern_end()
 		var offset := 0
 		while offset < clip_len:
+			var rep_end := mini(clip_len, offset + pat_len) # この繰り返しの終わり（クリップの先頭から）
 			for n in pat.notes:
 				if n.tick < pat_len and offset + n.tick < clip_len:
-					_append(events, channels, n, clip.start_tick + offset, auto_volume.has(n.channel_id))
+					_append(events, channels, n, clip.start_tick + offset, auto_volume.has(n.channel_id), rep_end - offset - n.tick if cut else -1)
 			offset += pat_len
 	return events
 
@@ -101,17 +109,19 @@ static func _channel_map(p_project: SongProject) -> Dictionary:
 	return m
 
 
-static func _append(r_events: Array, p_channels: Dictionary, p_note: NoteData, p_offset: int, p_volume_automated := false) -> void:
+## p_max_length >= 0 なら、ノートの長さをそこまでに切る（パターンの終わりを越えない）
+static func _append(r_events: Array, p_channels: Dictionary, p_note: NoteData, p_offset: int, p_volume_automated := false, p_max_length := -1) -> void:
 	var ch: ChannelData = p_channels.get(p_note.channel_id)
 	if ch == null:
 		return
 	r_events.append({
 		"tick": p_offset + p_note.tick,
-		"length": p_note.length,
+		"length": mini(p_note.length, p_max_length) if p_max_length > 0 else p_note.length,
 		"sample": ch.id,
 		"key": p_note.key,
 		"velocity": p_note.velocity * (1.0 if p_volume_automated else ch.volume),
 		"note_velocity": p_note.velocity, # マルチサンプルの強さの層を選ぶ（チャンネル音量を含めない）
+		"reverse": p_note.reverse,
 		"pan": ch.pan,
 		"channel": ch.id,
 		"track": ch.mixer_track,

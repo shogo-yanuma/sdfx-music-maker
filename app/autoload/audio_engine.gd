@@ -80,6 +80,12 @@ func stop() -> void:
 	transport_changed.emit(false)
 
 
+## パターンの長さで音を止めるか（PC ごとの設定）
+func set_cut_at_pattern_end(p_on: bool) -> void:
+	AppSettings.set_value("playback", "cut_at_pattern_end", p_on)
+	_rebuild_sequence()
+
+
 func set_metronome(p_on: bool) -> void:
 	if metronome == p_on:
 		return
@@ -146,10 +152,10 @@ func get_display_tick() -> float:
 # ------------------------------------------------------------
 
 ## p_length_ticks < 0 なら 8 分音符、p_velocity < 0 なら 1.0（チャンネル音量は常に掛かる）
-func preview_channel(p_channel: ChannelData, p_key := 60, p_length_ticks := -1, p_velocity := -1.0) -> void:
+func preview_channel(p_channel: ChannelData, p_key := 60, p_length_ticks := -1, p_velocity := -1.0, p_reverse := false) -> void:
 	var length := p_length_ticks if p_length_ticks >= 0 else ProjectMgr.project.ppq / 2
 	var vel := p_velocity if p_velocity >= 0.0 else 1.0
-	stream.preview_note(p_channel.id, p_key, vel * p_channel.volume, length, p_channel.mixer_track, vel)
+	stream.preview_note(p_channel.id, p_key, vel * p_channel.volume, length, p_channel.mixer_track, vel, p_reverse)
 
 
 func preview_file(p_path: String) -> void:
@@ -262,7 +268,8 @@ func _rebuild_sequence() -> void:
 		_loop_start = 0
 		_loop_end = pat.length_ticks(p) if pat else p.ticks_per_bar()
 	stream.set_sequence(events)
-	stream.set_loop(_loop_start, _loop_end, true)
+	# PAT のループの切れ目で鳴っている音も止める（設定。SONG のループ範囲では止めない）
+	stream.set_loop(_loop_start, _loop_end, true, play_mode == PlayMode.PATTERN and SequenceCompiler.cut_at_pattern_end())
 	_rebuild_automation()
 
 

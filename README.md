@@ -1,7 +1,7 @@
 # SDFX Music Maker
 
-自作リズムゲーム **SoundFreaX** 用の楽曲制作を主目的とした、デスクトップ向け DAW。
-単独の DAW としても使えるよう、SDFX2 本体とは別アプリとして作る。
+自作リズムゲーム **SoundFreaX** 用の楽曲制作をきっかけに作っている、デスクトップ向けの汎用 DAW。
+書き出しは一般的な OGG / WAV（特定のゲームの形式には依存しない）。
 
 - Engine: **Godot 4.7**（UI・データは GDScript）
 - 音声エンジン: **C++ GDExtension**（`gdextension/`、godot-cpp を submodule で同梱）
@@ -15,8 +15,10 @@ python tools/gen_kit_basic.py       # 検証用ドラムキットを合成（sam
 tools/build_engine.sh               # 音声エンジンをビルド → bin/*.dll
 ```
 
-必要なもの: Visual Studio 2022 以降の C++ ツール、CMake 3.17+、Python 3。
+必要なもの: Godot 4.7、Visual Studio 2022 以降の C++ ツール、CMake 3.17+、Python 3。
 DLL が無い状態で Godot エディタを開くと `SfxEngineStream` が見つからないエラーになる。
+
+オーケストラ音源（任意、約 3.1GB）: `tools/fetch_vsco2.sh`。テスト: `GODOT=<Godot 4.7 の console 実行ファイル> tools/run_tests.sh`。
 
 ## ディレクトリ構成
 
@@ -35,8 +37,7 @@ app/
 │   ├── synth_catalog.gd      シンセのパラメータ定義（エンジンから取得）とプリセット
 │   ├── song_renderer.gd      曲全体のオフライン描画（書き出し用）
 │   ├── automation_target.gd  オートメーションの対象（何を動かすか・値の単位）
-│   ├── sdfx_exporter.gd      SDFX2 の曲フォルダ作成（OGG / WAV / ジャケット / KSH）
-│   ├── ksh_writer.gd         KSH（譜面）の書き出し
+│   ├── audio_exporter.gd     描画した曲を OGG / WAV にする（ファイル名・品質）
 │   ├── midi_file.gd          標準 MIDI ファイルの解析
 │   ├── sfz_instrument.gd     SFZ（マルチサンプル楽器）の解析と、同梱オーケストラの一覧・日本語名
 │   ├── channel_loader.gd     チャンネルの音（シンセ・SFZ・サンプル・編集したサンプル）をエンジンに読み込む（再生と書き出しで共通）
@@ -73,7 +74,7 @@ docs/             計画と設計メモ
 | 再生 / 停止 | Space |
 | 新規 / 開く / 保存 / 名前を付けて保存 | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S |
 | 最近使ったプロジェクト（5 件） | ファイル → 最近使ったプロジェクト。起動すると前回のプロジェクト（最後に開いた・保存したもの）を自動で開く（無ければ新規） |
-| SDFX に書き出し | Ctrl+E（ファイル → SDFX に書き出し） |
+| 音声ファイルに書き出し（OGG / WAV） | Ctrl+E（ファイル → 音声ファイルに書き出し） |
 | 音声ファイルに書き出し（OGG / WAV） | Ctrl+Shift+E（保存するファイル名の拡張子で形式が決まる） |
 | 元に戻す / やり直し | Ctrl+Z / Ctrl+Y（Ctrl+Shift+Z） |
 | プレイリスト / チャンネルラック / ピアノロール / ブラウザ / ミキサー / シンセ / オートメーション / サンプル | F5 / F6 / F7 / F8 / F9 / F10 / F11 / F12 |
@@ -189,15 +190,13 @@ WAV のチャンネルを、元のファイルを変えずに（非破壊で）�
 - AI の操作も普通の編集と同じく **Ctrl+Z で戻せる**（ステータスバーに AI が呼んだ操作が出る）。
 - ツール: 曲の取得・部品の一覧、テンポ、チャンネル（シンセ / サンプル）、シンセの音色、パターン、ノート（音名・16 分単位でも書ける）、
   プレイリストのクリップとトラック、ミキサー・エフェクト、オートメーション（実際の単位で指定・あとから曲線や周期を変更・繰り返し）、再生・停止、Undo / Redo、
-  保存、OGG / WAV・SDFX への書き出し、MIDI の読み込み。
+  保存、OGG / WAV への書き出し、MIDI の読み込み。
 
-### SDFX に書き出し（Ctrl+E）
+### 音声ファイルに書き出し（Ctrl+E）
 
-曲全体（プレイリストの最後のクリップまで＋残響）を描画し、SDFX2 の曲フォルダを作る。
-- 書き出し先の既定は SDFX2 のユーザー曲フォルダ（`%APPDATA%/Godot/app_userdata/SoundFreaX2/user_songs`）。
-- `<書き出し先>/<曲名>/` に `曲名.ogg`（＋任意で `.wav`）、ジャケット画像、`曲名_ch.ksh`（難易度の記号）。
-- **譜面（.ksh）が既にあれば上書きしない**。曲を直して書き出し直しても、作りかけの譜面は残る（OGG だけ差し替わる）。
-- 曲名・アーティスト・難易度・書き出し先などはプロジェクトに保存され、次回も同じ設定で開く。
+曲全体（プレイリストの最後のクリップまで＋残響）を描画して、1 つの音声ファイルに保存する。
+- 形式: **OGG Vorbis**（音質: 標準 約 160kbps / 高音質 約 192kbps / 最高 約 320kbps）か **WAV 16bit**（無圧縮）。拡張子で決まる。
+- 保存先のフォルダと音質は PC ごとに覚える（初回は「ミュージック」フォルダ）。
 - ミキサーのミュート・ソロ・エフェクトはそのまま反映される（再生と同じエンジンで描画する）。
 
 ### シンセ（F10。シンセのチャンネルを選ぶと編集できる）
@@ -221,6 +220,8 @@ WAV のチャンネルを、元のファイルを変えずに（非破壊で）�
 | 範囲選択 / 選択の追加 / 全選択 / 解除 | （選択）空きをドラッグ・Shift で追加、（描く）空きを長押し（0.4 秒。輪が一周すると範囲選択）、（どちらでも）Ctrl+ドラッグ / Ctrl+クリック / Ctrl+A / Esc |
 | 切り取り / コピー / 貼り付け / 複製 | 上のボタン、または Ctrl+X / C / V / D。貼り付けはボタンなら続きの位置、Ctrl+V ならマウスの位置。別のパターン・チャンネルにも貼れる |
 | 左右にずらす | ←→（スナップ単位、Shift で 1 小節） |
+| パターンの長さで音を止める | チャンネルラックの「長さで音を止める」（既定オン）。PAT の繰り返しの切れ目で鳴っている音を止め、はみ出したノートを終わりで切る（SONG のクリップの繰り返しでも切る） |
+| ノートごとの逆再生 | ノートを選んで「↺ 逆再生」（R）。サンプル・チョップの断片を、同じ断片でもノートごとに順再生／逆再生（紫の斜線と ↺）。もともと逆再生の断片は順方向に戻る |
 | 移調 | ↑↓（Shift で 1 オクターブ） |
 | ベロシティ | 下の欄をドラッグ、またはノート上で Alt+ホイール |
 | スクロール / ズーム | ホイール・Shift+ホイール・中ボタンドラッグ / Ctrl+ホイール |
@@ -270,11 +271,17 @@ engine.set_synth_param(7, "cutoff", 800.0)                                  # �
 engine.get_synth_catalog()                                                  # パラメータの定義（group で見出し）
 ```
 
+## ライセンス
+
+このプロジェクトのコードは [MIT License](LICENSE)。同梱・取得する外部のものは、それぞれのライセンスに従う（下の表）。
+
 ## 外部アセット
 
 | アセット | 出典 | ライセンス |
 |---|---|---|
 | `samples/kit_basic/*` | `tools/gen_kit_basic.py` で合成（自作） | CC0 |
 | `samples/vcsl/*` | [VCSL](https://github.com/sgossner/VCSL)（一覧は `samples/vcsl/README.md`） | CC0 |
+| `samples/vsco2/*`（`tools/fetch_vsco2.sh` で取得。リポジトリには含まない） | [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) | CC0 |
+| `gdextension/godot-cpp` | [godot-cpp](https://github.com/godotengine/godot-cpp)（submodule） | MIT |
 | `gdextension/thirdparty/ogg` | [libogg](https://github.com/xiph/ogg) v1.3.5（submodule） | BSD 3-Clause（配布時は `COPYING` を同梱） |
 | `gdextension/thirdparty/vorbis` | [libvorbis](https://github.com/xiph/vorbis) v1.3.7（submodule） | BSD 3-Clause（配布時は `COPYING` を同梱） |

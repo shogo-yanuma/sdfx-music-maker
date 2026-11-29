@@ -69,6 +69,7 @@ struct NoteEvent {
 	int32_t track = 0; // 出力先のミキサートラック（0 = マスター）
 	float layer_velocity = -1.0f; // マルチサンプルの層を選ぶベロシティ 0..1（負なら velocity を使う）
 	bool held = false; // 鍵盤の演奏: NOTE_OFF が来るまで鳴らし続ける（length は無視）
+	bool reverse = false; // このノートだけ逆再生（サンプル・断片の向きを反転。シンセは無視）
 };
 
 // オートメーション 1 本（ある値を曲の時間に沿って動かす）。点は tick 昇順で、値は 0..1（map で実際の値にする）
@@ -106,6 +107,7 @@ struct Sequence {
 	int64_t loop_start = 0;
 	int64_t loop_end = 0;
 	bool loop_enabled = false;
+	bool cut_at_loop = false; // ループの先頭に戻るとき、鳴っている音を止める（パターンの長さで音を切る）
 	std::vector<AutoLane> lanes;
 	std::unordered_map<int32_t, int> channel_slots; // チャンネル id -> オートメーションのスロット
 };
@@ -166,7 +168,7 @@ public:
 	void set_synth(int32_t p_id, SynthPtr p_synth); // nullptr で削除（同じ id のサンプルも消える）
 	void set_multi(int32_t p_id, MultiPtr p_multi); // nullptr で削除
 	void set_sequence(std::vector<NoteEvent> p_events);
-	void set_loop(int64_t p_start, int64_t p_end, bool p_enabled);
+	void set_loop(int64_t p_start, int64_t p_end, bool p_enabled, bool p_cut = false);
 	// オートメーションを差し替える（再生中のみ効く）。p_slots はチャンネル id -> スロット
 	void set_automation(std::vector<AutoLane> p_lanes, std::unordered_map<int32_t, int> p_slots);
 
@@ -207,6 +209,8 @@ private:
 		int32_t track = 0;
 		int slot = -1; // オートメーションのスロット（無ければ -1）
 		int held_key = -1; // 鍵盤で押さえている音（NOTE_OFF で離す）。-1 は通常のノート
+		bool reverse = false; // 録音を後ろから読む
+		int cut_at = -1; // このブロックのこの位置から素早く消す（ループの切れ目）。-1 はなし
 		float chan_gain = 1.0f; // このブロックのチャンネル音量（シンセ用）
 		// シンセ用: このブロックで発音するノート（trigger で予約し、描画のときに note_on する）
 		bool pending_note_on = false;

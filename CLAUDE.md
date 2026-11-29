@@ -1,8 +1,8 @@
 # CLAUDE.md
 
-SDFX Music Maker — SoundFreaX 用の楽曲を作るためのデスクトップ DAW（Godot 4.7 ＋ C++ GDExtension）。
-SDFX2 本体（`../sdfx2/sdfx-2-client`）とは別アプリ。曲の書き出し先として SDFX2 の曲フォルダ形式
-（`.ogg` ＋ KSH）に合わせる。
+SDFX Music Maker — デスクトップの汎用 DAW（Godot 4.7 ＋ C++ GDExtension）。SoundFreaX（SDFX2、`../sdfx2/sdfx-2-client`）の
+楽曲づくりがきっかけだが、特定のゲームに特化させない方針（2026-11-30 にユーザー判断で SDFX 曲フォルダ・KSH の書き出しを外した）。
+書き出しは一般的な OGG / WAV。
 
 | ファイル | 内容 |
 |---|---|
@@ -13,7 +13,7 @@ SDFX2 本体（`../sdfx2/sdfx-2-client`）とは別アプリ。曲の書き出�
 
 ## 環境
 
-- Godot: `C:\Users\yanuma\tools\Godot_v4.7-stable_win64\`
+- Godot: `%USERPROFILE%\tools\Godot_v4.7-stable_win64\`（`tools/run_tests.sh` は環境変数 `GODOT`、無ければここを使う）
 - C++: MSVC（VS 2022 / Build Tools 2026）＋ CMake。**SCons は入れていない**（godot-cpp は CMake でビルド）
 - godot-cpp: submodule。4.7 用ブランチが無いため master を固定し、`GODOTCPP_API_VERSION=4.7` で同梱 API を使う
 - libogg / libvorbis: submodule（`gdextension/thirdparty/`、リリースタグに固定）。libvorbis は CMake を使わずソースを直接ビルド
@@ -22,7 +22,7 @@ SDFX2 本体（`../sdfx2/sdfx-2-client`）とは別アプリ。曲の書き出�
 ## ビルドと検証
 
 ```bash
-GODOT=/c/Users/yanuma/tools/Godot_v4.7-stable_win64/Godot_v4.7-stable_win64_console.exe
+GODOT=$HOME/tools/Godot_v4.7-stable_win64/Godot_v4.7-stable_win64_console.exe
 
 tools/build_engine.sh            # C++ を変えたら必ず
 tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り込み: tools/run_tests.sh project）
@@ -41,14 +41,14 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_mixer` | ミキサー画面の操作・エフェクトのコピーと貼り付け・Undo・再生中のメーター・保存と読み込み |
 | `test_synth_engine` | エンジン単体のシンセ（音程・リリース・フィルター・ユニゾン・LFO 同期・モノとグライド・全プリセットが鳴って発散しないこと） |
 | `test_synth` | シンセのチャンネルの追加・つまみと Undo・プリセット・再生・保存 |
-| `test_export` | 曲の描画・OGG/WAV・KSH の書式・曲フォルダ・既存の譜面を残すこと・書き出し画面（書き出し先は tests/out） |
+| `test_export` | 曲の描画・OGG/WAV・ファイル名・ソロ・書き出し画面（書き出し先は tests/out） |
 | `test_automation_engine` | エンジン単体のオートメーション（音量・パン・エフェクト・シンセ・チャンネルの音量とピッチ） |
 | `test_automation` | オートメーションの作成・曲線の編集と Undo・プレイリスト・再生・保存・書き出し |
 | `test_live_input` | 鍵盤の演奏（PC キーボード・MIDI）・録音と Undo・カウントイン・メトロノーム・トランスポートの ● と入力メニュー |
 | `test_midi_import` | MIDI の解析（フォーマット 0/1・ランニングステータス）・パターンへの分割と使い回し・取り込みと Undo・ダイアログ |
 | `test_mcp` | MCP の JSON-RPC（initialize・tools/list・通知・エラー）と全ツールでの曲づくり・保存・書き出し、HTTP（Origin・GET・壊れた JSON） |
 | `test_sfz` | SFZ の解析（見出しの上書き・同じ行の opcode・音名・キースイッチ）、同梱オーケストラの一覧・表示名・ブラウザ・チャンネル・書き出し・保存（音源が無ければ一部を飛ばす） |
-| `test_sample_edit` | サンプルの編集: エンジンの切り取り・逆再生・音量・ピッチ・チョップ・波形・立ち上がり、画面の操作・Undo・ピアノロールへ並べる・保存・差し替えでリセット |
+| `test_sample_edit` | サンプルの編集: エンジンの切り取り・逆再生・音量・ピッチ・チョップ・波形・立ち上がり・ノートごとの逆再生、画面の操作・Undo・ピアノロールへ並べる・保存・差し替えでリセット |
 | `test_ui_main` | メイン画面を組み立て、ステップのドラッグ・ノブ・ドロップ・ソロ・ベロシティ → Undo、起動時に前回のプロジェクトを開く |
 
 - テストは最後に `RESULT: PASS` / `FAIL` を出す。出力物は `tests/out/`（git 管理外）。
@@ -77,7 +77,7 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 - `UndoRedo.MERGE_ENDS` は「同じ名前の直前の操作」とまとめる。対象が違う操作がまとまらないよう、
   名前に対象（チャンネル名など）を含める。
 - 色は `AppTheme` の定数を使う。
-- テストや書き出し確認で**本物の SDFX2 のユーザー曲フォルダ（%APPDATA%/Godot/app_userdata/SoundFreaX2/user_songs）に書かない**。tests/out を使う。
+- テストや書き出し確認の出力は tests/out に置く（ユーザーのフォルダや本物の SDFX2 のユーザー曲フォルダに書かない）。
 - 音量・エフェクトは**エンジン内のミキサー**で処理する（書き出しと同じ音にするため）。Godot の AudioBus には何も挿さない。
   エフェクトのつまみはドラッグ中 `preview_effect_param()`、離したら `set_effect_param(..., p_old)`。
 - シンセの音色（`ChannelData.synth`）や Undo に渡す辞書・配列は**その場で書き換えない**。複製して差し替える

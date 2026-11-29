@@ -70,7 +70,7 @@ public:
 	void set_metronome_volume(float p_volume);
 	int get_ppq() const;
 	void set_sequence(const Array &p_events);
-	void set_loop(int64_t p_start_tick, int64_t p_end_tick, bool p_enabled);
+	void set_loop(int64_t p_start_tick, int64_t p_end_tick, bool p_enabled, bool p_cut);
 	// lanes: Array[Dictionary] { target, track, channel, effect_id, param, map, min, max, points: PackedFloat64Array(tick, 値, tick, 値...) }
 	void set_automation(const Array &p_lanes);
 
@@ -83,7 +83,7 @@ public:
 
 	// 試聴・その他
 	// p_layer_velocity: マルチサンプルの強さの層を選ぶ値 0..1（負なら p_velocity。p_velocity はチャンネル音量込みなので、層には素の強さを渡す）
-	void preview_note(int p_sample_id, int p_key, float p_velocity, int64_t p_length_ticks, int p_track, float p_layer_velocity);
+	void preview_note(int p_sample_id, int p_key, float p_velocity, int64_t p_length_ticks, int p_track, float p_layer_velocity, bool p_reverse);
 	void all_notes_off();
 	// 鍵盤の演奏（MIDI キーボード・PC キーボード）。note_off まで鳴らし続ける
 	void live_note_on(int p_sample_id, int p_key, float p_velocity, int p_track, float p_layer_velocity);

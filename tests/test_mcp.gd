@@ -71,7 +71,7 @@ func _test_protocol() -> void:
 	_check(await mcp.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"}) == null, "通知には返事をしない")
 	var list: Dictionary = await _rpc("tools/list")
 	var names: Array = list.result.tools.map(func(t: Dictionary) -> String: return t.name)
-	_check(names.size() >= 30 and names.has("add_notes") and names.has("create_automation") and names.has("export_sdfx"), "ツールの一覧 (%d 個)" % names.size())
+	_check(names.size() >= 29 and names.has("add_notes") and names.has("create_automation") and names.has("export_audio") and not names.has("export_sdfx"), "ツールの一覧 (%d 個)" % names.size())
 	_check(list.result.tools.all(func(t: Dictionary) -> bool: return t.inputSchema.type == "object" and t.description != ""), "どのツールにも説明と入力の形がある")
 	var bad: Dictionary = await _rpc("nope")
 	_check(bad.error.code == -32601, "知らないメソッドは -32601")
@@ -110,15 +110,17 @@ func _test_build_song() -> void:
 		{"step": 0, "length_steps": 4, "key": "E2"},
 		{"tick": 96, "length": 48, "key": 43, "velocity": 1.0},
 		{"step": 40, "key": "F#2"},
-		{"step": 1, "key": "H9"}]})
-	_check(notes.added == 3 and notes.errors.size() == 1, "add_notes: 音名・MIDI 番号・step/tick（読めない音名は報告）")
+		{"step": 1, "key": "H9"},
+		{"step": 2, "key": "E2", "reverse": true}]})
+	_check(notes.added == 4 and notes.errors.size() == 1, "add_notes: 音名・MIDI 番号・step/tick・逆再生（読めない音名は報告）")
 	_check(notes.has("warning"), "パターンの外のノートは警告 (%s)" % notes.get("warning", ""))
 	var got := await _tool("get_notes", {"pattern_id": drop.id, "channel_id": wob.id})
-	_check(got.notes.size() == 3 and got.notes[0].key == 40 and got.notes[0].length == 96 and got.notes[0].note == "E2", "get_notes")
+	_check(got.notes.size() == 4 and got.notes[0].key == 40 and got.notes[0].length == 96 and got.notes[0].note == "E2", "get_notes")
+	_check(got.notes.filter(func(x: Dictionary) -> bool: return x.reverse).size() == 1, "get_notes に逆再生")
 	_check(um.undo().begins_with("AI: ノートの書き込み"), "書き込みは 1 回の Undo")
 	um.redo()
 	var rm := await _tool("remove_notes", {"pattern_id": drop.id, "channel_id": wob.id, "keys": ["F#2"]})
-	_check(rm.removed == 1 and drop.notes_for_channel(wob.id).size() == 2, "remove_notes: 音で絞る")
+	_check(rm.removed == 1 and drop.notes_for_channel(wob.id).size() == 3, "remove_notes: 音で絞る")
 	await _tool("add_notes", {"pattern_id": drop.id, "channel_id": wob.id, "notes": [{"step": 0, "key": 36}], "clear_existing": true})
 	_check(drop.notes_for_channel(wob.id).size() == 1, "clear_existing で入れ替え")
 
@@ -190,9 +192,8 @@ func _test_files() -> void:
 	await _tool("add_clips", {"clips": [{"pattern_id": pm.project.patterns[0].id, "track": 0, "start_bar": 1}]})
 	var ex := await _tool("export_audio", {"path": dir.path_join("mcp.wav")})
 	_check(FileAccess.file_exists(ex.path) and ex.seconds > 0.5, "export_audio: WAV (%s 秒)" % ex.get("seconds", 0))
-	var sd := await _tool("export_sdfx", {"title": "MCP Test", "dest_dir": dir})
-	_check(not sd.has("__error") and FileAccess.file_exists(sd.ogg) and FileAccess.file_exists(sd.ksh), "export_sdfx: 曲フォルダ (%s)" % sd.get("folder", sd.get("__error", "")))
-	_check(pm.project.export_info.get("title", "") == "MCP Test", "書き出し設定はプロジェクトに残る")
+	var eo := await _tool("export_audio", {"path": dir.path_join("mcp_noext"), "quality": 0.5})
+	_check(str(eo.path).ends_with("mcp_noext.ogg") and FileAccess.file_exists(eo.path), "export_audio: 拡張子が無ければ OGG")
 	var mid := await _tool("import_midi", {"path": dir.path_join("missing.mid")})
 	_check(mid.has("__error"), "import_midi: 無いファイルはエラー")
 

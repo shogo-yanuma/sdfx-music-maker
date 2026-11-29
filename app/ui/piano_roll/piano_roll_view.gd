@@ -17,6 +17,7 @@ extends Control
 ##   中ボタンドラッグ     : スクロール
 ##   Delete / Ctrl+A / Esc / ↑↓（Shift で 1 オクターブ）: 削除 / 全選択 / 選択解除 / 移調
 ##   ←→（Shift で 1 小節）: 選択中のノートを左右にずらす
+##   R                    : 選択中のノートを逆再生に切り替え（サンプル・チョップの断片）
 ##   Ctrl+X / C / V / D   : 切り取り / コピー / 貼り付け（マウスの位置、外なら続き）/ すぐ後ろに複製
 ##   鍵盤クリック         : 試聴
 ##   Alt+クリック/ドラッグ: その位置で鳴っているノート（和音）を試聴
@@ -318,10 +319,21 @@ func _draw() -> void:
 		if n.tick >= limit:
 			col.a = 0.35
 		draw_rect(r.grow(-0.5), col)
-		draw_rect(r.grow(-0.5), Color.WHITE if sel else col.darkened(0.5), false, 1.5 if sel else 1.0)
+		if n.reverse:
+			# 逆再生: 紫の斜線と、右から左への矢印
+			var rc := Color(0.55, 0.3, 0.95, 0.55)
+			var xx := r.position.x - r.size.y
+			while xx < r.end.x:
+				var a := Vector2(maxf(xx, r.position.x), r.end.y - maxf(0.0, r.position.x - xx))
+				var b := Vector2(minf(xx + r.size.y, r.end.x), r.position.y + maxf(0.0, xx + r.size.y - r.end.x))
+				draw_line(a, b, rc, 1.0)
+				xx += 6.0
+		draw_rect(r.grow(-0.5), Color.WHITE if sel else (Color(0.75, 0.55, 1.0) if n.reverse else col.darkened(0.5)), false, 1.5 if sel or n.reverse else 1.0)
 		if r.size.x > 26 and row_h >= 11:
-			draw_string(_font, Vector2(r.position.x + 3, r.position.y + row_h - 3), NoteUtil.key_name(n.key),
+			draw_string(_font, Vector2(r.position.x + 3, r.position.y + row_h - 3), ("↺ " if n.reverse else "") + NoteUtil.key_name(n.key),
 				HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 4, 10, Color(0, 0, 0, 0.75))
+		elif n.reverse and r.size.x > 10:
+			draw_string(_font, Vector2(r.position.x + 1, r.position.y + row_h - 3), "↺", HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 2, 10, Color(0, 0, 0, 0.8))
 
 	# 長押しの進み具合（輪が一周すると範囲選択になる）
 	if _hold_pending:
@@ -534,7 +546,7 @@ func _on_grid_left_press(mb: InputEventMouseButton) -> void:
 		# Shift+ドラッグ: 選択中のノートを複製して、複製したほうを動かす
 		var copies: Array[NoteData] = []
 		for n in selection:
-			copies.append(NoteData.create(n.channel_id, n.tick, n.length, n.key, n.velocity))
+			copies.append(n.copy())
 		ProjectMgr.apply_notes_live(pattern(), copies, _list())
 		hit = copies[selection.find(hit)]
 		selection = copies
@@ -720,6 +732,10 @@ func _on_key(key: InputEventKey) -> void:
 				var unit := ProjectMgr.project.ticks_per_bar() if key.shift_pressed else maxi(1, snap_ticks)
 				move_selection(unit * (1 if key.keycode == KEY_RIGHT else -1))
 				accept_event()
+		KEY_R:
+			if not key.ctrl_pressed and not LiveInput.pc_keyboard and not selection.is_empty():
+				toggle_reverse_selection()
+				accept_event()
 		KEY_B, KEY_P:
 			if not key.ctrl_pressed and not key.shift_pressed and not LiveInput.pc_keyboard:
 				set_tool(Tool.DRAW if key.keycode == KEY_P else Tool.SELECT)
@@ -787,6 +803,19 @@ func set_tool(p_tool: Tool) -> void:
 	tool_changed.emit(p_tool)
 
 
+## 選択中のノートの逆再生を切り替える（1 つでも順再生があれば全部を逆再生に、全部逆再生なら全部を順再生に）
+func toggle_reverse_selection() -> void:
+	if selection.is_empty():
+		return
+	var to := not selection.all(func(n: NoteData) -> bool: return n.reverse)
+	ProjectMgr.set_notes_reverse(selection.duplicate(), to)
+	var ch := channel()
+	if ch:
+		var n: NoteData = selection[0]
+		AudioEngine.preview_channel(ch, n.key, n.length, n.velocity, n.reverse)
+	queue_redraw()
+
+
 func select_all() -> void:
 	selection = notes()
 	queue_redraw()
@@ -808,7 +837,7 @@ func copy_selection() -> void:
 		first = mini(first, n.tick)
 	var arr := []
 	for n in selection:
-		arr.append({"tick": n.tick - first, "length": n.length, "key": n.key, "velocity": n.velocity})
+		arr.append({"tick": n.tick - first, "length": n.length, "key": n.key, "velocity": n.velocity, "reverse": n.reverse})
 		last_end = maxi(last_end, n.end_tick())
 	arr.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.tick < b.tick)
 	clipboard = arr
@@ -834,7 +863,9 @@ func paste(p_tick := -1) -> void:
 	var at := p_tick if p_tick >= 0 else _paste_tick
 	var added: Array[NoteData] = []
 	for c in clipboard:
-		added.append(NoteData.create(ch.id, at + c.tick, c.length, c.key, c.velocity))
+		var nd := NoteData.create(ch.id, at + c.tick, c.length, c.key, c.velocity)
+		nd.reverse = bool(c.get("reverse", false))
+		added.append(nd)
 	ProjectMgr.edit_notes("ノートの貼り付け（%d）" % added.size(), pat, added, _list())
 	selection = added
 	_paste_tick = at + _block_length(_clipboard_span())
@@ -853,7 +884,7 @@ func duplicate_selection() -> void:
 	var offset := _block_length(last_end - first)
 	var added: Array[NoteData] = []
 	for n in selection:
-		added.append(NoteData.create(n.channel_id, n.tick + offset, n.length, n.key, n.velocity))
+		added.append(n.copy(n.tick + offset))
 	ProjectMgr.edit_notes("ノートの複製（%d）" % added.size(), pattern(), added, _list())
 	selection = added
 	queue_redraw()

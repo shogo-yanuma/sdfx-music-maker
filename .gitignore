@@ -17,3 +17,6 @@ __pycache__/
 
 # 大きい外部音源（tools/fetch_vsco2.sh で取得。CC0）
 samples/vsco2/
+
+# 手元の試作プロジェクト
+test_projects/

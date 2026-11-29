@@ -59,8 +59,8 @@ func _make_voice() -> String:
 	return p
 
 
-func _render(e: SfxEngineStream, key: int, frames: int) -> PackedVector2Array:
-	e.set_sequence([{"tick": 0, "length": 96 * 8, "sample": 7, "key": key, "velocity": 1.0}])
+func _render(e: SfxEngineStream, key: int, frames: int, reverse := false) -> PackedVector2Array:
+	e.set_sequence([{"tick": 0, "length": 96 * 8, "sample": 7, "key": key, "velocity": 1.0, "reverse": reverse}])
 	e.transport_seek(0)
 	e.transport_play()
 	var out := e.render_offline(frames, RATE)
@@ -125,6 +125,21 @@ func _test_engine() -> void:
 		r.append(_rms(_render(e, k, RATE / 4), 1000, 8000))
 	_check(absf(r[0] - 0.2 / sqrt(2.0)) < 0.02 and absf(r[1] - 0.5 / sqrt(2.0)) < 0.03 and absf(r[2] - 0.8 / sqrt(2.0)) < 0.04, "断片ごとに別の鍵盤 %s" % [r])
 	_check(_length(_render(e, 63, RATE / 4)) == 0, "断片の無い鍵盤は鳴らない")
+
+	print("[note reverse] ノートごとの逆再生")
+	# 0.05〜0.45（無音 → 0.2 の音 → 無音 → 0.5 の音）。順再生の頭は無音、ノートの逆再生なら頭が 0.5 の音
+	e.load_sample_edit(7, _path, {"start": 0.05, "end": 0.45, "one_shot": true})
+	var fwd := _render(e, 60, RATE / 2)
+	var rev := _render(e, 60, RATE / 2, true)
+	_check(_rms(fwd, 100, 1800) < 0.01 and absf(_rms(rev, 200, 1800) - 0.5 / sqrt(2.0)) < 0.03, "ノートの逆再生で後ろから鳴る (%.3f → %.3f)" % [_rms(fwd, 100, 1800), _rms(rev, 200, 1800)])
+	var tail := int(RATE * 0.4) # 切り取った長さ 0.4 秒の最後の 0.04 秒（順再生は 0.5 の音、逆再生は元の頭の無音）
+	_check(_rms(fwd, tail - 1700, tail - 200) > 0.3 and _rms(rev, tail - 1700, tail - 200) < 0.01, "終わりも入れ替わる（順: 音あり / 逆: 無音）")
+	# 断片がもともと逆再生なら、ノートの逆再生で順方向に戻る
+	e.load_sample_edit(7, _path, {"slices": [{"start": 0.05, "end": 0.45, "reverse": true}], "slice_key": 60, "one_shot": true})
+	var back := _render(e, 60, RATE / 2, true)
+	_check(_rms(back, 100, 1800) < 0.01, "逆再生の断片をノートで逆再生すると順方向")
+	var rr := _render(e, 60, RATE / 2, false)
+	_check(absf(_rms(rr, 200, 1800) - 0.5 / sqrt(2.0)) < 0.03, "同じ断片を、別のノートでは逆再生のまま鳴らせる")
 
 
 func _test_ui() -> void:
@@ -194,8 +209,42 @@ func _test_ui() -> void:
 	um.redo()
 	_check(ch.slices == before, "Redo")
 
-	# ピアノロールに並べる
+	# ノートごとの逆再生（ピアノロールのボタン・R キー・コピー・保存）
 	var pat: PatternData = pm.current_pattern()
+	main._show_tab(main.TAB_PIANO_ROLL)
+	await process_frame
+	var roll = main.find_children("*", "PianoRoll", true, false)[0]
+	var view = roll.view
+	var a := NoteData.create(ch.id, 0, 96, ChannelData.SLICE_KEY)
+	var b := NoteData.create(ch.id, 96, 96, ChannelData.SLICE_KEY)
+	pm.edit_notes("テスト", pat, [a, b] as Array[NoteData], [] as Array[NoteData])
+	view.selection = [b] as Array[NoteData]
+	_check(not roll._edit_buttons.reverse.disabled, "選ぶと「↺ 逆再生」が押せる")
+	roll._edit_buttons.reverse.pressed.emit()
+	_check(b.reverse and not a.reverse, "同じ断片の 2 つ目だけ逆再生")
+	var evs := SequenceCompiler.compile_pattern(p, pat).filter(func(x: Dictionary) -> bool: return x.sample == ch.id)
+	_check(evs.size() == 2 and not evs[0].reverse and evs[1].reverse, "エンジンへのイベントにも逆再生")
+	um.undo()
+	_check(not b.reverse, "逆再生の Undo")
+	var key_ev := InputEventKey.new()
+	key_ev.keycode = KEY_R
+	key_ev.pressed = true
+	view._gui_input(key_ev)
+	_check(b.reverse, "R キーでも切り替え")
+	view._gui_input(key_ev)
+	_check(not b.reverse, "もう一度で戻る")
+	view._gui_input(key_ev)
+	view.copy_selection()
+	view.paste(384)
+	_check(view.selection.size() == 1 and view.selection[0].reverse, "コピー・貼り付けでも逆再生が残る")
+	view.duplicate_selection()
+	_check(view.selection[0].reverse, "複製でも残る")
+	_check(b.to_dict().get("rev", false) and NoteData.from_dict(b.to_dict()).reverse and not a.to_dict().has("rev"), "保存（逆再生のときだけ rev を書く）")
+	pm.edit_notes("後片付け", pat, [] as Array[NoteData], pat.notes_for_channel(ch.id))
+	main._show_tab(main.TAB_SAMPLE)
+	await process_frame
+
+	# ピアノロールに並べる
 	var n_before := pat.notes.size()
 	ed.place_slices_in_pattern()
 	var added := pat.notes.slice(n_before)

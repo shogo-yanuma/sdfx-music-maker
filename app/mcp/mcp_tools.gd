@@ -24,7 +24,8 @@ func definitions() -> Array:
 		"length": {"type": "integer", "description": "長さ（tick）"},
 		"length_steps": {"type": "number", "description": "長さ（16 分音符単位）。length が無ければこちら。どちらも無ければ 1 ステップ"},
 		"key": {"description": "音の高さ。MIDI 番号（60 = C4）か音名（\"C4\", \"F#3\", \"Bb2\"）"},
-		"velocity": {"type": "number", "description": "0..1（既定 0.8）"}}, "required": ["key"]}}
+		"velocity": {"type": "number", "description": "0..1（既定 0.8）"},
+		"reverse": {"type": "boolean", "description": "このノートだけ逆再生（サンプル・チョップの断片）"}}, "required": ["key"]}}
 	return [
 		_def("get_project", "開いている曲の全体（テンポ・拍子・tick の単位・チャンネル・パターン・プレイリスト・ミキサー・オートメーション）を返す。最初に呼んで id を確かめる", {}),
 		_def("get_catalog", "使える部品の一覧: シンセのプリセットとパラメータ、エフェクトの種類とパラメータ、同梱サンプルのパス、オートメーションの対象の書き方", {}),
@@ -69,9 +70,7 @@ func definitions() -> Array:
 		_def("undo", "直前の操作を取り消す（画面の Ctrl+Z と同じ）", {"steps": {"type": "integer"}}),
 		_def("redo", "取り消した操作をやり直す", {"steps": {"type": "integer"}}),
 		_def("save_project", "プロジェクトを保存する（path を省くと今のファイルに上書き。未保存なら path が必要）", {"path": {"type": "string"}}),
-		_def("export_audio", "曲全体を OGG か WAV に書き出す（拡張子で決まる）", {"path": {"type": "string"}}, ["path"]),
-		_def("export_sdfx", "SDFX2 の曲フォルダ（OGG ＋ 空の譜面 .ksh）に書き出す。省いた項目はプロジェクトの書き出し設定を使う。既にある譜面は上書きしない",
-			{"title": {"type": "string"}, "artist": {"type": "string"}, "difficulty": {"type": "string", "enum": SdfxExporter.DIFFICULTIES}, "level": {"type": "integer"}, "dest_dir": {"type": "string"}}),
+		_def("export_audio", "曲全体を OGG か WAV に書き出す（拡張子で決まる。無ければ .ogg）", {"path": {"type": "string"}, "quality": {"type": "number", "description": "OGG の品質 0..1（既定 0.6 ≒ 192kbps）"}}, ["path"]),
 		_def("import_midi", "MIDI ファイルを読み込む（パートごとに新しいシンセ、section_bars 小節ごとのパターン、プレイリストへ並べる）",
 			{"path": {"type": "string"}, "section_bars": {"type": "integer"}, "match_tempo": {"type": "boolean"}, "into_channel_id": {"type": "integer", "description": "付けるとそのチャンネルにまとめる"}}, ["path"]),
 	]
@@ -242,7 +241,7 @@ func _t_get_notes(a: Dictionary) -> Dictionary:
 	var out := []
 	for n in pat.notes:
 		if cid < 0 or n.channel_id == cid:
-			out.append({"channel_id": n.channel_id, "tick": n.tick, "length": n.length, "key": n.key, "note": NoteUtil.key_name(n.key), "velocity": snappedf(n.velocity, 0.001)})
+			out.append({"channel_id": n.channel_id, "tick": n.tick, "length": n.length, "key": n.key, "note": NoteUtil.key_name(n.key), "velocity": snappedf(n.velocity, 0.001), "reverse": n.reverse})
 	out.sort_custom(func(x: Dictionary, y: Dictionary) -> bool: return x.tick < y.tick or (x.tick == y.tick and x.key < y.key))
 	return {"pattern_id": pat.id, "bars": pat.length_bars, "length_ticks": pat.length_ticks(_project()), "notes": out}
 
@@ -374,7 +373,9 @@ func _t_add_notes(a: Dictionary) -> Dictionary:
 			continue
 		var tick: int = int(n.tick) if n.has("tick") else roundi(float(n.get("step", 0)) * step)
 		var length: int = int(n.length) if n.has("length") else roundi(float(n.get("length_steps", 1)) * step)
-		added.append(NoteData.create(ch.id, maxi(0, tick), maxi(1, length), key, clampf(float(n.get("velocity", 0.8)), 0.0, 1.0)))
+		var nd := NoteData.create(ch.id, maxi(0, tick), maxi(1, length), key, clampf(float(n.get("velocity", 0.8)), 0.0, 1.0))
+		nd.reverse = bool(n.get("reverse", false))
+		added.append(nd)
 	var removed: Array[NoteData] = []
 	if bool(a.get("clear_existing", false)):
 		removed = pat.notes_for_channel(ch.id)
@@ -698,41 +699,13 @@ func _t_export_audio(a: Dictionary) -> Dictionary:
 	var path := str(a.get("path", ""))
 	if path.is_empty():
 		return {"error": "path が必要です"}
-	var ext := path.get_extension().to_lower()
-	if ext != "ogg" and ext != "wav":
-		path += ".ogg"
-		ext = "ogg"
-	var renderer: SongRenderer = await _render()
-	var enc := SfxEngineStream.new()
-	var quality := float(SdfxExporter.info_with_defaults(_project()).quality)
-	var bytes := enc.encode_ogg(renderer.frames, SongRenderer.RATE, quality) if ext == "ogg" else enc.encode_wav16(renderer.frames, SongRenderer.RATE)
-	if bytes.is_empty():
-		return {"error": "エンコードに失敗しました"}
+	path = AudioExporter.normalize_path(path)
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	if f == null:
-		return {"error": "保存できませんでした: %s" % error_string(FileAccess.get_open_error())}
-	f.store_buffer(bytes)
-	f.close()
-	return {"path": path, "seconds": snappedf(renderer.frames.size() / float(SongRenderer.RATE), 0.01)}
-
-
-func _t_export_sdfx(a: Dictionary) -> Dictionary:
-	var info := SdfxExporter.info_with_defaults(_project())
-	var changes := {}
-	for k in ["title", "artist", "difficulty", "level", "dest_dir"]:
-		if a.has(k):
-			changes[k] = int(a[k]) if k == "level" else str(a[k])
-	if not changes.is_empty():
-		var stored := _project().export_info.duplicate()
-		stored.merge(changes, true)
-		ProjectMgr.set_export_info(stored)
-		info.merge(changes, true)
 	var renderer: SongRenderer = await _render()
-	var r := SdfxExporter.write(_project(), renderer.frames, info)
+	var r := AudioExporter.write(path, renderer.frames, clampf(float(a.get("quality", AudioExporter.DEFAULT_QUALITY)), 0.0, 1.0))
 	if not r.ok:
 		return {"error": r.error}
-	return {"folder": r.folder, "ogg": r.ogg, "ksh": r.ksh, "kept_existing_chart": r.kept_chart}
+	return {"path": r.path, "seconds": snappedf(renderer.frames.size() / float(SongRenderer.RATE), 0.01)}
 
 
 func _t_import_midi(a: Dictionary) -> Dictionary:

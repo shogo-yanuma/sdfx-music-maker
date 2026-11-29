@@ -1,23 +1,16 @@
 class_name ExportDialog
 extends ConfirmationDialog
-## 「ファイル → SDFX に書き出し」。曲名・難易度などを入力して、曲を描画し、SDFX2 の曲フォルダを作る。
+## 「ファイル → 音声ファイルに書き出し」。保存先・形式（OGG / WAV）・音質を選び、曲全体を描画して保存する。
 ## 描画中は進み具合を出し、終わったら結果（フォルダを開くボタンつき）を出す。
+## 保存先のフォルダと音質は PC ごとの設定（AppSettings の "export"）に残す。
 
 signal export_finished(result: Dictionary)
 
-var _title: LineEdit
-var _artist: LineEdit
-var _effect: LineEdit
-var _illustrator: LineEdit
-var _difficulty: OptionButton
-var _level: SpinBox
-var _jacket: LineEdit
-var _dest: LineEdit
+var _path: LineEdit
+var _format: OptionButton
 var _quality: OptionButton
-var _wav: CheckBox
 var _note: Label
 var _file_dialog: FileDialog
-var _file_target: LineEdit
 
 var _progress_dialog: AcceptDialog
 var _progress: ProgressBar
@@ -26,14 +19,12 @@ var _open_folder: Button
 var _last_folder := ""
 var busy := false
 
-const QUALITIES := [["標準（約 160kbps）", 0.5], ["高音質（約 192kbps）", 0.6], ["最高（約 320kbps）", 0.9]]
-
 
 func _init() -> void:
-	title = "SDFX に書き出し"
+	title = "音声ファイルに書き出し"
 	ok_button_text = "書き出す"
 	cancel_button_text = "キャンセル"
-	min_size = Vector2i(640, 0)
+	min_size = Vector2i(600, 0)
 	wrap_controls = true
 
 
@@ -42,8 +33,10 @@ func _ready() -> void:
 	v.add_theme_constant_override("separation", 8)
 	add_child(v)
 	var intro := Label.new()
-	intro.text = "曲全体を描画して、SDFX2 の曲フォルダ（OGG ＋ 譜面 .ksh ＋ ジャケット）を作ります。\n譜面が既にあれば上書きしません（音源だけ作り直します）。"
+	intro.text = "曲全体（プレイリストの最後のクリップまで＋残響）を描画して、1 つの音声ファイルに保存します。"
 	intro.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
+	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	intro.custom_minimum_size = Vector2(560, 0)
 	v.add_child(intro)
 
 	var grid := GridContainer.new()
@@ -51,55 +44,50 @@ func _ready() -> void:
 	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 6)
 	v.add_child(grid)
-	_title = _row_edit(grid, "曲名")
-	_artist = _row_edit(grid, "アーティスト")
-	_effect = _row_edit(grid, "譜面の作者")
-	_illustrator = _row_edit(grid, "イラスト")
 
-	_label(grid, "難易度 / レベル")
-	var dl := HBoxContainer.new()
-	_difficulty = OptionButton.new()
-	for d in SdfxExporter.DIFFICULTIES:
-		_difficulty.add_item(SdfxExporter.DIFFICULTY_LABELS[d])
-	dl.add_child(_difficulty)
-	_level = SpinBox.new()
-	_level.min_value = 1
-	_level.max_value = 20
-	dl.add_child(_level)
-	grid.add_child(dl)
+	grid.add_child(_label("保存先"))
+	var ph := HBoxContainer.new()
+	_path = LineEdit.new()
+	_path.custom_minimum_size = Vector2(400, 0)
+	_path.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_path.text_changed.connect(func(_t: String) -> void: _sync_format_from_path())
+	ph.add_child(_path)
+	var pick := Button.new()
+	pick.text = "選ぶ..."
+	pick.pressed.connect(func() -> void:
+		_file_dialog.current_path = _path.text
+		_file_dialog.popup_centered_ratio(0.6))
+	ph.add_child(pick)
+	grid.add_child(ph)
 
-	_jacket = _row_file(grid, "ジャケット画像（任意）", false)
-	_dest = _row_file(grid, "書き出し先フォルダ", true)
+	grid.add_child(_label("形式"))
+	_format = OptionButton.new()
+	_format.add_item("OGG Vorbis（小さい・ゲームやネット向け）")
+	_format.add_item("WAV 16bit（無圧縮・編集向け）")
+	_format.item_selected.connect(func(_i: int) -> void: _apply_format_to_path())
+	grid.add_child(_format)
 
-	_label(grid, "音質")
-	var ql := HBoxContainer.new()
+	grid.add_child(_label("音質（OGG）"))
 	_quality = OptionButton.new()
-	for q in QUALITIES:
+	for q in AudioExporter.QUALITIES:
 		_quality.add_item(q[0])
-	ql.add_child(_quality)
-	_wav = CheckBox.new()
-	_wav.text = "WAV も保存する"
-	ql.add_child(_wav)
-	grid.add_child(ql)
+	grid.add_child(_quality)
 
 	_note = Label.new()
 	_note.add_theme_font_size_override("font_size", 12)
 	_note.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
 	_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_note.custom_minimum_size = Vector2(600, 0) # 幅が無いと折り返しの計算で縦に伸びる
+	_note.custom_minimum_size = Vector2(560, 0) # 幅が無いと折り返しの計算で縦に伸びる
 	v.add_child(_note)
-	_title.text_changed.connect(func(_t: String) -> void: _update_note())
-	_dest.text_changed.connect(func(_t: String) -> void: _update_note())
 
 	_file_dialog = FileDialog.new()
 	_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	_file_dialog.use_native_dialog = true
+	_file_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	_file_dialog.filters = PackedStringArray(["*.ogg ; OGG Vorbis", "*.wav ; WAV（16bit）"])
 	_file_dialog.file_selected.connect(func(p: String) -> void:
-		_file_target.text = p
-		_update_note())
-	_file_dialog.dir_selected.connect(func(p: String) -> void:
-		_file_target.text = p
-		_update_note())
+		_path.text = p
+		_sync_format_from_path())
 	add_child(_file_dialog)
 
 	_progress_dialog = AcceptDialog.new()
@@ -122,122 +110,79 @@ func _ready() -> void:
 	add_child(_progress_dialog)
 
 	confirmed.connect(func() -> void:
-		var info := collect_info()
-		ProjectMgr.set_export_info(info)
-		run_export(info))
+		var path := AudioExporter.normalize_path(_path.text.strip_edges())
+		AppSettings.set_value("export", "audio_dir", path.get_base_dir())
+		AppSettings.set_value("export", "quality", quality())
+		run_audio_export(path))
 
 
-func _label(p_grid: GridContainer, p_text: String) -> void:
+func _label(p_text: String) -> Label:
 	var l := Label.new()
 	l.text = p_text
-	p_grid.add_child(l)
+	return l
 
 
-func _row_edit(p_grid: GridContainer, p_text: String) -> LineEdit:
-	_label(p_grid, p_text)
-	var e := LineEdit.new()
-	e.custom_minimum_size = Vector2(420, 0)
-	p_grid.add_child(e)
-	return e
-
-
-func _row_file(p_grid: GridContainer, p_text: String, p_dir: bool) -> LineEdit:
-	_label(p_grid, p_text)
-	var h := HBoxContainer.new()
-	var e := LineEdit.new()
-	e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	h.add_child(e)
-	var b := Button.new()
-	b.text = "選ぶ..."
-	b.pressed.connect(func() -> void:
-		_file_target = e
-		_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR if p_dir else FileDialog.FILE_MODE_OPEN_FILE
-		_file_dialog.filters = PackedStringArray() if p_dir else PackedStringArray(["*.jpg, *.jpeg, *.png ; 画像"])
-		_file_dialog.popup_centered_ratio(0.6))
-	h.add_child(b)
-	p_grid.add_child(h)
-	return e
-
-
-## プロジェクトの設定（無ければ既定値）でフォームを埋めて開く
-func open() -> void:
-	var info := SdfxExporter.info_with_defaults(ProjectMgr.project)
-	_title.text = info.title
-	_artist.text = info.artist
-	_effect.text = info.effect
-	_illustrator.text = info.illustrator
-	_difficulty.select(maxi(0, SdfxExporter.DIFFICULTIES.find(info.difficulty)))
-	_level.value = int(info.level)
-	_jacket.text = info.jacket
-	_dest.text = info.dest_dir
+## 前回のフォルダ・音質と曲名で埋めて開く
+func open_audio_export() -> void:
+	var dir: String = AppSettings.get_value("export", "audio_dir", "")
+	if dir.is_empty() or not DirAccess.dir_exists_absolute(dir):
+		dir = OS.get_system_dir(OS.SYSTEM_DIR_MUSIC)
+	var name := AudioExporter.safe_name(ProjectMgr.project.title)
+	var ext := "wav" if _format.selected == 1 else "ogg"
+	_path.text = dir.path_join(name + "." + ext)
+	var q := float(AppSettings.get_value("export", "quality", AudioExporter.DEFAULT_QUALITY))
 	var qi := 1
-	for i in QUALITIES.size():
-		if is_equal_approx(QUALITIES[i][1], float(info.quality)):
+	for i in AudioExporter.QUALITIES.size():
+		if is_equal_approx(AudioExporter.QUALITIES[i][1], q):
 			qi = i
 	_quality.select(qi)
-	_wav.button_pressed = bool(info.wav)
-	_update_note()
+	_sync_format_from_path()
 	size = Vector2i(min_size.x, 0) # 中身に合わせた高さにする
 	popup_centered()
 
 
-func collect_info() -> Dictionary:
-	return {
-		"title": _title.text.strip_edges(), "artist": _artist.text.strip_edges(),
-		"effect": _effect.text.strip_edges(), "illustrator": _illustrator.text.strip_edges(),
-		"difficulty": SdfxExporter.DIFFICULTIES[_difficulty.selected], "level": int(_level.value),
-		"jacket": _jacket.text.strip_edges(), "dest_dir": _dest.text.strip_edges(),
-		"quality": QUALITIES[_quality.selected][1], "wav": _wav.button_pressed,
-	}
+func quality() -> float:
+	return AudioExporter.QUALITIES[_quality.selected][1]
+
+
+func _sync_format_from_path() -> void:
+	var ext := _path.text.get_extension().to_lower()
+	if ext == "wav":
+		_format.select(1)
+	elif ext == "ogg":
+		_format.select(0)
+	_quality.disabled = _format.selected == 1
+	_update_note()
+
+
+## 形式を選び直したら拡張子も合わせる
+func _apply_format_to_path() -> void:
+	var ext := "wav" if _format.selected == 1 else "ogg"
+	var p := _path.text.strip_edges()
+	if p.get_extension().to_lower() in AudioExporter.FORMATS:
+		p = p.get_basename()
+	_path.text = p + "." + ext
+	_sync_format_from_path()
 
 
 func _update_note() -> void:
-	var info := collect_info()
-	var problems := []
-	if info.title.is_empty():
-		problems.append("曲名を入れてください。")
-	if info.dest_dir.is_empty():
-		problems.append("書き出し先フォルダを選んでください（SDFX2 のユーザー曲フォルダが見つかりませんでした）。")
-	elif not DirAccess.dir_exists_absolute(info.dest_dir):
-		problems.append("書き出し先フォルダがありません。")
-	get_ok_button().disabled = not problems.is_empty()
-	if not problems.is_empty():
-		_note.text = " ".join(problems)
+	var path := _path.text.strip_edges()
+	var problem := ""
+	if path.is_empty() or path.get_file().get_basename().is_empty():
+		problem = "保存先のファイル名を入れてください。"
+	elif not DirAccess.dir_exists_absolute(path.get_base_dir()):
+		problem = "保存先のフォルダがありません。"
+	get_ok_button().disabled = not problem.is_empty()
+	if not problem.is_empty():
+		_note.text = problem
 		return
-	var folder: String = str(info.dest_dir).path_join(SdfxExporter.safe_name(info.title))
-	var exists := DirAccess.dir_exists_absolute(folder)
-	_note.text = "作成先: %s%s" % [folder, "\n（フォルダが既にあります。音源は上書きし、譜面は残します）" if exists else ""]
+	var full := AudioExporter.normalize_path(path)
+	_note.text = "保存先: %s%s" % [full, "\n（同じ名前のファイルがあるので上書きします）" if FileAccess.file_exists(full) else ""]
 
 
-## 描画して書き出す。テストからも呼ぶ
-func run_export(p_info: Dictionary) -> Dictionary:
+## 曲全体を描画して 1 つの音声ファイルに保存する。拡張子が無ければ .ogg。テストからも呼ぶ
+func run_audio_export(p_path: String, p_quality := -1.0) -> Dictionary:
 	var started := Time.get_ticks_msec()
-	var renderer: SongRenderer = await _render_with_progress()
-	_progress_label.text = "OGG にエンコードしています..."
-	_progress.value = 0.92
-	await get_tree().process_frame
-	var r := SdfxExporter.write(ProjectMgr.project, renderer.frames, p_info)
-	_progress.visible = false
-	_progress_dialog.get_ok_button().disabled = false
-	if r.ok:
-		_last_folder = r.folder
-		_open_folder.visible = true
-		var sec := renderer.frames.size() / float(SongRenderer.RATE)
-		var lines := ["書き出しました（曲の長さ %d:%02d、%.1f 秒かかりました）。" % [int(sec) / 60, int(sec) % 60, (Time.get_ticks_msec() - started) / 1000.0],
-			"", r.folder, "・" + r.ogg.get_file()]
-		if not r.wav.is_empty():
-			lines.append("・" + r.wav.get_file())
-		lines.append("・%s%s" % [r.ksh.get_file(), "（既にあったので変更していません）" if r.kept_chart else "（空の譜面）"])
-		_progress_label.text = "\n".join(lines)
-	else:
-		_progress_label.text = "書き出せませんでした。\n" + r.error
-	busy = false
-	export_finished.emit(r)
-	return r
-
-
-## 進み具合を出しながら曲全体を描画する
-func _render_with_progress() -> SongRenderer:
 	busy = true
 	_open_folder.visible = false
 	_progress.visible = true
@@ -249,60 +194,11 @@ func _render_with_progress() -> SongRenderer:
 	while not renderer.step():
 		_progress.value = renderer.progress() * 0.9
 		await get_tree().process_frame
-	return renderer
-
-
-# ------------------------------------------------------------
-# 音声ファイルだけの書き出し（OGG / WAV）
-# ------------------------------------------------------------
-
-## 保存先を選ぶダイアログを開く。拡張子で形式が決まる（.ogg / .wav）
-func open_audio_export() -> void:
-	var fd := FileDialog.new()
-	fd.access = FileDialog.ACCESS_FILESYSTEM
-	fd.use_native_dialog = true
-	fd.file_mode = FileDialog.FILE_MODE_SAVE_FILE
-	fd.title = "音声ファイルに書き出し"
-	fd.filters = PackedStringArray(["*.ogg ; OGG Vorbis", "*.wav ; WAV（16bit）"])
-	fd.current_file = SdfxExporter.safe_name(ProjectMgr.project.title) + ".ogg"
-	var last: String = AppSettings.get_value("export", "audio_dir", "")
-	if not last.is_empty() and DirAccess.dir_exists_absolute(last):
-		fd.current_dir = last
-	fd.file_selected.connect(func(p: String) -> void:
-		AppSettings.set_value("export", "audio_dir", p.get_base_dir())
-		run_audio_export(p)
-		fd.queue_free())
-	fd.canceled.connect(fd.queue_free)
-	add_child(fd)
-	fd.popup_centered_ratio(0.6)
-
-
-## 曲全体を描画して 1 つの音声ファイルに保存する。拡張子が無ければ .ogg を付ける
-func run_audio_export(p_path: String) -> Dictionary:
-	var path := p_path
-	var ext := path.get_extension().to_lower()
-	if ext != "ogg" and ext != "wav":
-		path += ".ogg"
-		ext = "ogg"
-	var started := Time.get_ticks_msec()
-	var renderer: SongRenderer = await _render_with_progress()
-	_progress_label.text = "%s にエンコードしています..." % ext.to_upper()
+	var path := AudioExporter.normalize_path(p_path)
+	_progress_label.text = "%s にエンコードしています..." % path.get_extension().to_upper()
 	_progress.value = 0.92
 	await get_tree().process_frame
-	var enc := SfxEngineStream.new()
-	var quality := float(SdfxExporter.info_with_defaults(ProjectMgr.project).quality)
-	var bytes := enc.encode_ogg(renderer.frames, SongRenderer.RATE, quality) if ext == "ogg" else enc.encode_wav16(renderer.frames, SongRenderer.RATE)
-	var r := {"ok": false, "error": "", "path": path, "folder": path.get_base_dir()}
-	if bytes.is_empty():
-		r.error = "エンコードに失敗しました"
-	else:
-		var f := FileAccess.open(path, FileAccess.WRITE)
-		if f == null:
-			r.error = "保存できませんでした（%s）: %s" % [error_string(FileAccess.get_open_error()), path]
-		else:
-			f.store_buffer(bytes)
-			f.close()
-			r.ok = true
+	var r := AudioExporter.write(path, renderer.frames, p_quality if p_quality >= 0.0 else quality())
 	_progress.visible = false
 	_progress_dialog.get_ok_button().disabled = false
 	if r.ok:
@@ -310,7 +206,7 @@ func run_audio_export(p_path: String) -> Dictionary:
 		_open_folder.visible = true
 		var sec := renderer.frames.size() / float(SongRenderer.RATE)
 		_progress_label.text = "書き出しました（曲の長さ %d:%02d、%.1f 秒かかりました）。\n%s" % [
-			int(sec) / 60, int(sec) % 60, (Time.get_ticks_msec() - started) / 1000.0, path]
+			int(sec) / 60, int(sec) % 60, (Time.get_ticks_msec() - started) / 1000.0, r.path]
 	else:
 		_progress_label.text = "書き出せませんでした。\n" + r.error
 	busy = false

@@ -110,6 +110,13 @@ func _build_header() -> Control:
 			ProjectMgr.set_pattern_length(ProjectMgr.current_pattern(), int(v)))
 	_bars.get_line_edit().text_submitted.connect(func(_t: String) -> void: _bars.get_line_edit().release_focus())
 	h.add_child(_bars)
+	var cut := CheckBox.new()
+	cut.text = "長さで音を止める"
+	cut.focus_mode = Control.FOCUS_NONE
+	cut.tooltip_text = "オン: パターンの終わりで、鳴っている音を止める（PAT の繰り返しで前の音が残らない。ノートもパターンの終わりで切る）\nオフ: 最後まで鳴らす（ドラムの余韻などが次の頭に重なる）"
+	cut.button_pressed = SequenceCompiler.cut_at_pattern_end()
+	cut.toggled.connect(AudioEngine.set_cut_at_pattern_end)
+	h.add_child(cut)
 
 	var hint := Label.new()
 	hint.text = "   左ドラッグ: 入力   右ドラッグ: 削除   Alt+ホイール: ベロシティ   LED 右クリック: ソロ"

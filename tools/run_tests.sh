@@ -4,7 +4,18 @@
 #   tools/run_tests.sh project     # 名前に project を含むものだけ
 set -uo pipefail
 cd "$(dirname "$0")/.."
-GODOT="${GODOT:-/c/Users/yanuma/tools/Godot_v4.7-stable_win64/Godot_v4.7-stable_win64_console.exe}"
+# Godot 4.7 の実行ファイル。環境変数 GODOT で指定する（無ければ PATH の godot、~/tools の既定の置き場所の順に探す）
+if [ -z "${GODOT:-}" ]; then
+	if command -v godot >/dev/null 2>&1; then
+		GODOT=godot
+	else
+		GODOT="$HOME/tools/Godot_v4.7-stable_win64/Godot_v4.7-stable_win64_console.exe"
+	fi
+fi
+if [ ! -x "$GODOT" ] && ! command -v "$GODOT" >/dev/null 2>&1; then
+	echo "Godot が見つかりません。GODOT=<Godot 4.7 の console 実行ファイル> を指定してください" >&2
+	exit 2
+fi
 
 "$GODOT" --headless --path . --import >/dev/null 2>&1
 

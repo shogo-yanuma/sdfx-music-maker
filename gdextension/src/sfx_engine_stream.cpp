@@ -42,7 +42,7 @@ void SfxEngineStream::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_metronome_volume", "volume"), &SfxEngineStream::set_metronome_volume);
 	ClassDB::bind_method(D_METHOD("get_ppq"), &SfxEngineStream::get_ppq);
 	ClassDB::bind_method(D_METHOD("set_sequence", "events"), &SfxEngineStream::set_sequence);
-	ClassDB::bind_method(D_METHOD("set_loop", "start_tick", "end_tick", "enabled"), &SfxEngineStream::set_loop);
+	ClassDB::bind_method(D_METHOD("set_loop", "start_tick", "end_tick", "enabled", "cut"), &SfxEngineStream::set_loop, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("set_automation", "lanes"), &SfxEngineStream::set_automation);
 
 	ClassDB::bind_method(D_METHOD("transport_play"), &SfxEngineStream::transport_play);
@@ -53,7 +53,7 @@ void SfxEngineStream::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("live_note_on", "sample_id", "key", "velocity", "track", "layer_velocity"), &SfxEngineStream::live_note_on, DEFVAL(1.0), DEFVAL(0), DEFVAL(-1.0));
 	ClassDB::bind_method(D_METHOD("live_note_off", "sample_id", "key"), &SfxEngineStream::live_note_off);
-	ClassDB::bind_method(D_METHOD("preview_note", "sample_id", "key", "velocity", "length_ticks", "track", "layer_velocity"), &SfxEngineStream::preview_note, DEFVAL(60), DEFVAL(1.0), DEFVAL(0), DEFVAL(0), DEFVAL(-1.0));
+	ClassDB::bind_method(D_METHOD("preview_note", "sample_id", "key", "velocity", "length_ticks", "track", "layer_velocity", "reverse"), &SfxEngineStream::preview_note, DEFVAL(60), DEFVAL(1.0), DEFVAL(0), DEFVAL(0), DEFVAL(-1.0), DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("all_notes_off"), &SfxEngineStream::all_notes_off);
 	ClassDB::bind_method(D_METHOD("get_active_voice_count"), &SfxEngineStream::get_active_voice_count);
 
@@ -376,13 +376,14 @@ void SfxEngineStream::set_sequence(const Array &p_events) {
 		e.channel = (int32_t)(int64_t)d.get("channel", 0);
 		e.track = (int32_t)(int64_t)d.get("track", 0);
 		e.layer_velocity = (float)(double)d.get("note_velocity", -1.0);
+		e.reverse = (bool)d.get("reverse", false);
 		events.push_back(e);
 	}
 	core->set_sequence(std::move(events));
 }
 
-void SfxEngineStream::set_loop(int64_t p_start_tick, int64_t p_end_tick, bool p_enabled) {
-	core->set_loop(p_start_tick, p_end_tick, p_enabled);
+void SfxEngineStream::set_loop(int64_t p_start_tick, int64_t p_end_tick, bool p_enabled, bool p_cut) {
+	core->set_loop(p_start_tick, p_end_tick, p_enabled, p_cut);
 }
 
 void SfxEngineStream::set_automation(const Array &p_lanes) {
@@ -481,13 +482,14 @@ double SfxEngineStream::get_position_tick() const {
 	return core->get_position_tick();
 }
 
-void SfxEngineStream::preview_note(int p_sample_id, int p_key, float p_velocity, int64_t p_length_ticks, int p_track, float p_layer_velocity) {
+void SfxEngineStream::preview_note(int p_sample_id, int p_key, float p_velocity, int64_t p_length_ticks, int p_track, float p_layer_velocity, bool p_reverse) {
 	sfx::Command c;
 	c.type = sfx::CommandType::PREVIEW;
 	c.note.sample_id = p_sample_id;
 	c.note.key = p_key;
 	c.note.velocity = p_velocity;
 	c.note.layer_velocity = p_layer_velocity;
+	c.note.reverse = p_reverse;
 	c.note.length = p_length_ticks;
 	c.note.track = p_track;
 	core->push_command(c);
