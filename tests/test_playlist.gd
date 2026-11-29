@@ -41,6 +41,7 @@ func _run() -> void:
 	_test_resize()
 	_test_duplicate_erase()
 	_test_select_pattern_by_click()
+	_test_pattern_order_color()
 	_test_box_delete()
 	_test_ruler()
 	_test_track_mute()
@@ -177,6 +178,56 @@ func _test_select_pattern_by_click() -> void:
 	_btn(MOUSE_BUTTON_LEFT, false, _pos(bar * 4 + 10, 3))
 	_check(pm.current_pattern_id == pm.project.patterns[0].id, "Pattern 1 のクリップをクリック → Pattern 1 が選択される")
 
+
+
+func _test_pattern_order_color() -> void:
+	print("[pattern order] パターンの並べ替えと色")
+	var pl = main.find_children("*", "Playlist", true, false)[0]
+	var p: SongProject = pm.project
+	var a: PatternData = pm.add_pattern()
+	var b: PatternData = pm.add_pattern()
+	var n := p.patterns.size()
+	var buttons := func() -> Array:
+		return pl._pattern_list.get_children().filter(func(c: Node) -> bool: return c is Button)
+	# b（最後）を先頭のボタンの上半分に落とす → 先頭へ
+	var first: Button = buttons.call()[0]
+	var data = pl._pattern_drag_data(Vector2(5, 5), b, buttons.call()[n - 1])
+	_check(pl._can_drop_pattern(Vector2(5, 2), data, first), "パターンのドラッグを受け付ける")
+	_check(pl._drop_marker != null and pl._drop_marker.get_parent() == pl._pattern_list, "落とす位置に線が出る")
+	pl._drop_pattern(Vector2(5, 2), data, first)
+	_check(p.patterns[0] == b and p.patterns.size() == n, "ドラッグで先頭へ")
+	_check(pl._drop_marker.get_parent() == null, "落としたら線は消える")
+	_check((buttons.call()[0] as Button).text == b.name, "一覧の表示も並び替わる")
+	um.undo()
+	_check(p.patterns[n - 1] == b, "並べ替えの Undo")
+	# a を自分より後ろ（b の下半分）へ
+	var last: Button = buttons.call()[n - 1]
+	data = pl._pattern_drag_data(Vector2.ZERO, a, buttons.call()[n - 2])
+	pl._drop_pattern(Vector2(5, last.size.y - 1), data, last)
+	_check(p.patterns[n - 1] == a and p.patterns[n - 2] == b, "後ろへ落とす（自分を抜いた位置で数える）")
+	um.undo()
+	# メニューの上へ／下へ
+	pl._menu_pattern = b
+	pl._on_pattern_menu(pl.PatternMenu.MOVE_UP)
+	_check(p.patterns[n - 2] == b, "メニューの「上へ移動」")
+	um.undo()
+	# 色
+	var old := b.color
+	pl._on_pattern_menu(pl.PatternMenu.COLOR_BASE + 2)
+	_check(b.color == AppTheme.CHANNEL_COLORS[2], "メニューの「色」")
+	var btn: Button = buttons.call().filter(func(x: Button) -> bool: return x.text == b.name)[0]
+	_check((btn.get_theme_stylebox("normal") as StyleBoxFlat).border_color == b.color, "一覧の色の帯も変わる")
+	um.undo()
+	_check(b.color == old, "色の Undo")
+	# 保存しても並び順と色が残る
+	pm.move_pattern(b, 0)
+	pm.set_pattern_color(b, AppTheme.CHANNEL_COLORS[4])
+	var re := SongProject.from_dict(JSON.parse_string(JSON.stringify(p.to_dict(""))))
+	_check(re.patterns[0].id == b.id and Vector3(re.patterns[0].color.r - AppTheme.CHANNEL_COLORS[4].r, re.patterns[0].color.g - AppTheme.CHANNEL_COLORS[4].g, re.patterns[0].color.b - AppTheme.CHANNEL_COLORS[4].b).length() < 0.01, "保存しても並び順と色が残る")
+	um.undo()
+	um.undo()
+	um.undo()
+	um.undo()
 
 func _test_box_delete() -> void:
 	print("[select] Ctrl+ドラッグで範囲選択 → Delete")

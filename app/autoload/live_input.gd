@@ -57,6 +57,11 @@ func _ready() -> void:
 # ------------------------------------------------------------
 
 func rescan_midi() -> void:
+	# ヘッドレス（テスト）では本物の MIDI キーボードを開かない（演奏した音がテストに入ってしまう）
+	if DisplayServer.get_name() == "headless":
+		midi_devices = PackedStringArray()
+		settings_changed.emit()
+		return
 	OS.close_midi_inputs()
 	OS.open_midi_inputs()
 	midi_devices = OS.get_connected_midi_inputs()

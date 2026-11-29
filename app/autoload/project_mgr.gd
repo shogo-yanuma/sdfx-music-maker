@@ -356,6 +356,28 @@ func rename_pattern(p_pattern: PatternData, p_name: String) -> void:
 		_apply_pattern_values.bind(p_pattern, {"name": p_pattern.name}))
 
 
+## パターンの色（プレイリストのクリップもこの色で描く）
+func set_pattern_color(p_pattern: PatternData, p_color: Color) -> void:
+	if p_pattern.color == p_color:
+		return
+	UndoMgr.perform("パターンの色 (%s)" % p_pattern.name,
+		_apply_pattern_values.bind(p_pattern, {"color": p_color}),
+		_apply_pattern_values.bind(p_pattern, {"color": p_pattern.color}))
+
+
+## パターンを一覧の p_index に動かす（一覧・パターンの選択の並び順だけが変わる）
+func move_pattern(p_pattern: PatternData, p_index: int) -> void:
+	var from := project.patterns.find(p_pattern)
+	var to := clampi(p_index, 0, project.patterns.size() - 1)
+	if from < 0 or from == to:
+		return
+	var apply := func(p_to: int) -> void:
+		project.patterns.erase(p_pattern)
+		project.patterns.insert(p_to, p_pattern)
+		project_changed.emit(KIND_PATTERNS)
+	UndoMgr.perform("パターンの並べ替え (%s)" % p_pattern.name, apply.bind(to), apply.bind(from))
+
+
 ## パターンの長さ（小節）。範囲外になったノートは消さずに残す（鳴らないだけで、長さを戻せば復活する）
 func set_pattern_length(p_pattern: PatternData, p_bars: int) -> void:
 	p_bars = clampi(p_bars, 1, 64)

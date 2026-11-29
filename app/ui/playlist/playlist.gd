@@ -2,7 +2,7 @@ class_name Playlist
 extends HBoxContainer
 ## プレイリストのパネル。左にパターン一覧、右にツールバー＋ PlaylistView ＋ スクロールバー。
 
-enum PatternMenu { RENAME, DUPLICATE, DELETE }
+enum PatternMenu { RENAME, DUPLICATE, DELETE, MOVE_UP, MOVE_DOWN, COLOR_BASE = 100 }
 enum AutoMenu { EDIT, RENAME, DELETE }
 
 const SNAPS := [
@@ -21,6 +21,7 @@ var _auto_menu: PopupMenu
 var _menu_auto: AutomationData
 var _pattern_menu: PopupMenu
 var _menu_pattern: PatternData
+var _drop_marker: ColorRect # パターンをドラッグしているときの落とす位置の線
 var _text_dialog: TextInputDialog
 var _snap: OptionButton
 var _follow: CheckBox
@@ -63,6 +64,18 @@ func _ready() -> void:
 	_pattern_menu = PopupMenu.new()
 	_pattern_menu.add_item("名前の変更...", PatternMenu.RENAME)
 	_pattern_menu.add_item("複製", PatternMenu.DUPLICATE)
+	var colors := PopupMenu.new()
+	colors.name = "PatternColors"
+	for i in AppTheme.CHANNEL_COLORS.size():
+		var img := Image.create(14, 14, false, Image.FORMAT_RGB8)
+		img.fill(AppTheme.CHANNEL_COLORS[i])
+		colors.add_icon_item(ImageTexture.create_from_image(img), "色 %d" % (i + 1), PatternMenu.COLOR_BASE + i)
+	colors.id_pressed.connect(_on_pattern_menu)
+	_pattern_menu.add_child(colors)
+	_pattern_menu.add_submenu_node_item("色", colors)
+	_pattern_menu.add_separator()
+	_pattern_menu.add_item("上へ移動", PatternMenu.MOVE_UP)
+	_pattern_menu.add_item("下へ移動", PatternMenu.MOVE_DOWN)
 	_pattern_menu.add_separator()
 	_pattern_menu.add_item("削除", PatternMenu.DELETE)
 	_pattern_menu.id_pressed.connect(_on_pattern_menu)
@@ -187,7 +200,7 @@ func _refresh_patterns() -> void:
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.clip_text = true
 		b.focus_mode = Control.FOCUS_NONE
-		b.tooltip_text = "%s（%d 小節）\nクリック: 選択（プレイリストに置くパターン）/ 右クリック: メニュー" % [pat.name, pat.length_bars]
+		b.tooltip_text = "%s（%d 小節）\nクリック: 選択（プレイリストに置くパターン）/ ドラッグ: 並べ替え / 右クリック: 色・名前などのメニュー" % [pat.name, pat.length_bars]
 		var selected := pat.id == ProjectMgr.playlist_brush_id
 		var box := AppTheme.flat(AppTheme.PANEL_HEADER.lightened(0.15) if selected else AppTheme.PANEL_HEADER, 3, Vector4(10, 4, 6, 4))
 		box.border_width_left = 5
@@ -201,9 +214,13 @@ func _refresh_patterns() -> void:
 			var mb := e as InputEventMouseButton
 			if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
 				_menu_pattern = pat
+				var idx := ProjectMgr.project.patterns.find(pat)
 				_pattern_menu.set_item_disabled(_pattern_menu.get_item_index(PatternMenu.DELETE), ProjectMgr.project.patterns.size() <= 1)
+				_pattern_menu.set_item_disabled(_pattern_menu.get_item_index(PatternMenu.MOVE_UP), idx <= 0)
+				_pattern_menu.set_item_disabled(_pattern_menu.get_item_index(PatternMenu.MOVE_DOWN), idx >= ProjectMgr.project.patterns.size() - 1)
 				UiUtil.popup_at_mouse(_pattern_menu, self)
 				b.accept_event())
+		b.set_drag_forwarding(_pattern_drag_data.bind(pat, b), _can_drop_pattern.bind(b), _drop_pattern.bind(b))
 		_pattern_list.add_child(b)
 
 
@@ -262,11 +279,81 @@ func _on_auto_menu(p_id: int) -> void:
 			ProjectMgr.delete_automation(a)
 
 
+# ---- パターンのドラッグで並べ替え ----
+
+func _pattern_drag_data(_pos: Vector2, p_pattern: PatternData, p_button: Button) -> Variant:
+	var preview := Label.new()
+	preview.text = "  " + p_pattern.name
+	preview.add_theme_color_override("font_color", AppTheme.ACCENT)
+	p_button.set_drag_preview(preview)
+	return {"type": "pattern_order", "pattern": p_pattern}
+
+
+## 落とす位置（一覧の何番目に入れるか）。ボタンの上半分なら前、下半分なら後ろ
+func _drop_index(p_pos: Vector2, p_button: Button) -> int:
+	var i := ProjectMgr.project.patterns.find(_button_pattern(p_button))
+	return i + (1 if p_pos.y > p_button.size.y * 0.5 else 0)
+
+
+func _button_pattern(p_button: Button) -> PatternData:
+	var i := _pattern_list.get_children().filter(func(c: Node) -> bool: return c is Button).find(p_button)
+	return ProjectMgr.project.patterns[i] if i >= 0 and i < ProjectMgr.project.patterns.size() else null
+
+
+func _can_drop_pattern(p_pos: Vector2, p_data: Variant, p_button: Button) -> bool:
+	if not (p_data is Dictionary and p_data.get("type") == "pattern_order"):
+		return false
+	_show_drop_marker(_drop_index(p_pos, p_button))
+	return true
+
+
+func _drop_pattern(p_pos: Vector2, p_data: Variant, p_button: Button) -> void:
+	_hide_drop_marker()
+	var pat: PatternData = p_data.pattern
+	var to := _drop_index(p_pos, p_button)
+	if ProjectMgr.project.patterns.find(pat) < to:
+		to -= 1 # 自分を抜いた後の位置
+	ProjectMgr.move_pattern(pat, to)
+
+
+func _show_drop_marker(p_index: int) -> void:
+	if _drop_marker == null:
+		_drop_marker = ColorRect.new()
+		_drop_marker.color = AppTheme.ACCENT
+		_drop_marker.custom_minimum_size = Vector2(0, 3)
+		_drop_marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _drop_marker.get_parent() != _pattern_list:
+		_pattern_list.add_child(_drop_marker)
+	# 線を除いたボタンの並びで p_index の位置へ
+	var buttons := _pattern_list.get_children().filter(func(c: Node) -> bool: return c is Button)
+	var target: int = (buttons[p_index] as Node).get_index() if p_index < buttons.size() else _pattern_list.get_child_count()
+	if _drop_marker.get_index() < target:
+		target -= 1
+	_pattern_list.move_child(_drop_marker, clampi(target, 0, _pattern_list.get_child_count() - 1))
+
+
+func _hide_drop_marker() -> void:
+	if _drop_marker and _drop_marker.get_parent():
+		_drop_marker.get_parent().remove_child(_drop_marker)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_DRAG_END:
+		_hide_drop_marker()
+
+
 func _on_pattern_menu(p_id: int) -> void:
 	var pat := _menu_pattern
 	if pat == null:
 		return
+	if p_id >= PatternMenu.COLOR_BASE:
+		ProjectMgr.set_pattern_color(pat, AppTheme.CHANNEL_COLORS[p_id - PatternMenu.COLOR_BASE])
+		return
 	match p_id:
+		PatternMenu.MOVE_UP:
+			ProjectMgr.move_pattern(pat, ProjectMgr.project.patterns.find(pat) - 1)
+		PatternMenu.MOVE_DOWN:
+			ProjectMgr.move_pattern(pat, ProjectMgr.project.patterns.find(pat) + 1)
 		PatternMenu.RENAME:
 			_text_dialog.ask("パターン名の変更", pat.name, func(t: String) -> void: ProjectMgr.rename_pattern(pat, t))
 		PatternMenu.DUPLICATE:
