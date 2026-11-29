@@ -9,8 +9,9 @@ extends VBoxContainer
 signal piano_roll_requested(channel: ChannelData)
 signal mixer_requested(track: int)
 signal synth_editor_requested(channel: ChannelData)
+signal sample_editor_requested(channel: ChannelData)
 
-enum ChannelMenu { PIANO_ROLL, SYNTH, MIXER, AUTO_VOLUME, AUTO_PITCH, ROUTE_FREE, PREVIEW, RENAME, SETTINGS, REPLACE_SAMPLE, DUPLICATE, MOVE_UP, MOVE_DOWN, DELETE, COLOR_BASE = 100 }
+enum ChannelMenu { PIANO_ROLL, SYNTH, SAMPLE_EDIT, MIXER, AUTO_VOLUME, AUTO_PITCH, ROUTE_FREE, PREVIEW, RENAME, SETTINGS, REPLACE_SAMPLE, DUPLICATE, MOVE_UP, MOVE_DOWN, DELETE, COLOR_BASE = 100 }
 enum PatternMenu { RENAME, DUPLICATE, DELETE }
 
 var _rows: VBoxContainer
@@ -122,6 +123,7 @@ func _build_menus_and_dialogs() -> void:
 	_channel_menu = PopupMenu.new()
 	_channel_menu.add_item("ピアノロールで開く", ChannelMenu.PIANO_ROLL)
 	_channel_menu.add_item("シンセを編集", ChannelMenu.SYNTH)
+	_channel_menu.add_item("サンプルを編集（切り取り・逆再生・チョップ）", ChannelMenu.SAMPLE_EDIT)
 	_channel_menu.add_item("ミキサーで表示", ChannelMenu.MIXER)
 	_channel_menu.add_item("空いているミキサートラックへ送る (Ctrl+L)", ChannelMenu.ROUTE_FREE)
 	_channel_menu.add_item("音量のオートメーションを作る", ChannelMenu.AUTO_VOLUME)
@@ -355,6 +357,7 @@ func replace_sample(p_ch: ChannelData, p_path: String) -> void:
 	var values := SampleInfo.lookup(p_path)
 	values["sample_path"] = p_path
 	values["type"] = ChannelData.TYPE_SAMPLER # シンセに WAV をドロップしたらサンプラーに変わる
+	values.merge(ChannelData.EDIT_DEFAULTS.duplicate(true), true) # 前の音の切り取り・チョップは外す
 	if p_ch.name == SampleBrowser.display_name(p_ch.sample_path) or p_ch.name == p_ch.sample_path.get_file().get_basename():
 		values["name"] = SampleBrowser.display_name(p_path)
 	ProjectMgr.update_channel(p_ch, values, "サンプルの差し替え")
@@ -366,6 +369,7 @@ func _open_channel_menu(p_ch: ChannelData) -> void:
 	var index := ProjectMgr.project.channels.find(p_ch)
 	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.MOVE_UP), index <= 0)
 	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.SYNTH), not p_ch.is_synth())
+	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.SAMPLE_EDIT), p_ch.is_synth() or p_ch.sample_path.is_empty() or SfzInstrument.is_sfz(p_ch.sample_path))
 	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.MOVE_DOWN), index >= ProjectMgr.project.channels.size() - 1)
 	UiUtil.popup_at_mouse(_channel_menu, self)
 
@@ -382,6 +386,8 @@ func _on_channel_menu(p_id: int) -> void:
 			piano_roll_requested.emit(ch)
 		ChannelMenu.SYNTH:
 			synth_editor_requested.emit(ch)
+		ChannelMenu.SAMPLE_EDIT:
+			sample_editor_requested.emit(ch)
 		ChannelMenu.MIXER:
 			mixer_requested.emit(ch.mixer_track)
 		ChannelMenu.ROUTE_FREE:

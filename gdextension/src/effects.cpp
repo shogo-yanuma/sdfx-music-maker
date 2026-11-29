@@ -584,7 +584,11 @@ public:
 		const double depth = p(1) * 0.006 * rate; // 最大 6ms 揺らす
 		const double base = p(2) * 0.001 * rate;
 		const double width = p(3) * 0.25; // 右の位相のずれ（周期の割合）
+		// ずらした声どうし・元の音とは波形がそろわないので、足し算で割ると音量が下がる（実測で -4dB）。
+		// パワーが保たれるよう、声は 1/√2 ずつ、元の音とはコサイン／サインの割合で混ぜる
 		const float mix = p(4);
+		const float dry_g = (float)std::cos(mix * 1.5707963267948966);
+		const float wet_g = (float)std::sin(mix * 1.5707963267948966);
 		float *io[2] = { p_l, p_r };
 		for (int i = 0; i < p_frames; ++i) {
 			for (int ch = 0; ch < 2; ++ch) {
@@ -593,8 +597,8 @@ public:
 				const double ph = phase + (ch == 1 ? width : 0.0);
 				const double d1 = base + depth * 0.5 * (1.0 + std::sin(TAU * ph));
 				const double d2 = base + depth * 0.5 * (1.0 + std::sin(TAU * (ph + 0.5)));
-				const float wet = 0.5f * (line[ch].read(d1) + line[ch].read(d2));
-				io[ch][i] = x * (1.0f - mix) + wet * mix;
+				const float wet = 0.70710678f * (line[ch].read(d1) + line[ch].read(d2));
+				io[ch][i] = x * dry_g + wet * wet_g;
 			}
 			phase += inc;
 			if (phase >= 1.0) {

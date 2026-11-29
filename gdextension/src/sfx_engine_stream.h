@@ -44,6 +44,16 @@ public:
 	void unload_sample(int p_id);
 	// マルチサンプル（SFZ を GDScript で読んだ区画の並び）。読み込めた区画の数を返す
 	int load_multisample(int p_id, const Array &p_zones);
+	// サンプルの編集（非破壊）。opts: {start, end (0..1), reverse, fade_in, fade_out (ms), gain (dB), tune (半音),
+	//   root_key, one_shot, release (秒), slices: [{start, end, reverse}], slice_key (最初の断片の鍵盤)}
+	// slices があればチョップ（断片を slice_key から順に鍵盤へ。どれも元の高さで鳴る）
+	bool load_sample_edit(int p_id, const String &p_path, const Dictionary &p_opts);
+	// {frames, rate, channels, seconds}（読めなければ空）
+	Dictionary get_sample_info(const String &p_path);
+	// 波形の表示用 (min, max) × buckets（[from, to) は 0..1）
+	PackedFloat32Array get_waveform(const String &p_path, double p_from, double p_to, int p_buckets);
+	// 音の立ち上がりの位置（0..1）
+	PackedFloat64Array detect_onsets(const String &p_path, double p_sensitivity);
 
 	// シンセ（id はサンプルと同じ空間。同じ id のサンプルは置き換わる）
 	Array get_synth_catalog() const;

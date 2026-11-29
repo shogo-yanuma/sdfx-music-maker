@@ -279,7 +279,7 @@ void EngineCore::trigger(const NoteEvent &p_note, int p_offset, double p_ticks_p
 	if (!inst.sample) {
 		return;
 	}
-	trigger_sample(p_note, inst.sample, inst.sample->root_key, 1.0f, 0.0f, inst.sample->one_shot, inst.sample->release_sec, p_offset, p_ticks_per_frame);
+	trigger_sample(p_note, inst.sample, inst.sample->root_key, 1.0f, inst.sample->tune, inst.sample->one_shot, inst.sample->release_sec, p_offset, p_ticks_per_frame);
 }
 
 void EngineCore::trigger_multi(const NoteEvent &p_note, const MultiSampleData &p_multi, int p_offset, double p_ticks_per_frame) {
@@ -299,7 +299,7 @@ void EngineCore::trigger_multi(const NoteEvent &p_note, const MultiSampleData &p
 		if (rnd < z.lorand || rnd >= z.hirand) {
 			continue;
 		}
-		trigger_sample(p_note, z.sample, z.keycenter, z.gain, z.tune, false, z.release_sec, p_offset, p_ticks_per_frame);
+		trigger_sample(p_note, z.sample, z.keycenter, z.gain, z.tune, z.one_shot, z.release_sec, p_offset, p_ticks_per_frame);
 		if (++played >= 4) {
 			break; // 重なった区画は 4 つまで（SFZ の重ね鳴らし）
 		}

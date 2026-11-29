@@ -329,6 +329,22 @@ func _test_chorus() -> void:
 		diff += absf(f[i].x - f[i].y)
 	_check(diff / (RATE * 0.75) > 0.02, "左右で違う音になる（広がる） (%.3f)" % (diff / (RATE * 0.75)))
 	_check(_rms(f, RATE / 4, RATE) > 0.1 and _peak(f) < 1.0, "音量は保たれる (rms %.2f)" % _rms(f, RATE / 4, RATE))
+	# 声のような広い帯域の音（ノコギリ波）でも、既定のミックスで音量がほとんど変わらない（前は -4dB 下がっていた）
+	var saw := PackedVector2Array()
+	saw.resize(RATE * 2)
+	for i in saw.size():
+		var v := 0.3 * (fmod(i * 220.0 / RATE, 1.0) * 2.0 - 1.0)
+		saw[i] = Vector2(v, v)
+	TestUtil.save_wav(saw, RATE, "res://tests/out/saw.wav")
+	var e0 := _new_engine()
+	e0.load_sample(110, "res://tests/out/saw.wav", 60, false)
+	var dry_saw := _render_note(e0, 110, 1, RATE)
+	var e1 := _new_engine()
+	e1.load_sample(110, "res://tests/out/saw.wav", 60, false)
+	e1.set_track_effects(1, [_fx(1, "chorus", {})])
+	var wet_saw := _render_note(e1, 110, 1, RATE)
+	var db := _db(_rms(wet_saw, RATE / 10, RATE) / _rms(dry_saw, RATE / 10, RATE))
+	_check(absf(db) < 1.0, "広い帯域の音でも音量が保たれる (%+.1f dB)" % db)
 
 
 func _test_flanger_phaser() -> void:

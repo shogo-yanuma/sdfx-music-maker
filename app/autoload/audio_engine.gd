@@ -214,17 +214,13 @@ func _sync_samples() -> void:
 		alive[ch.id] = true
 		if ch.is_synth():
 			# 音色のオブジェクトはエンジン側で持ち続けるので、毎回まとめて値を送ってよい
-			stream.set_synth(ch.id, ch.synth)
+			ChannelLoader.load(stream, ch)
 			_loaded[ch.id] = ["synth"]
 			continue
-		var key := [ch.sample_path, ch.root_key, ch.one_shot, ch.release]
+		var key := ChannelLoader.signature(ch)
 		if _loaded.get(ch.id) == key:
 			continue
-		if SfzInstrument.is_sfz(ch.sample_path):
-			if SfzInstrument.load_into(stream, ch.id, ch.sample_path) == 0:
-				stream.unload_sample(ch.id)
-		elif ch.sample_path.is_empty() or not stream.load_sample(ch.id, ch.sample_path, ch.root_key, ch.one_shot, ch.release):
-			stream.unload_sample(ch.id)
+		ChannelLoader.load(stream, ch)
 		_loaded[ch.id] = key
 	for id in _loaded.keys():
 		if not alive.has(id):

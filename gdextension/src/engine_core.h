@@ -24,6 +24,7 @@ struct SampleData {
 	int root_key = 60; // この鍵盤で原音の高さになる
 	bool one_shot = true; // true: ノート長に関係なく最後まで鳴らす（ドラム向け）
 	double release_sec = 0.005; // one_shot=false のとき、ノートが終わってから消えるまでの時間
+	float tune = 0.0f; // 半音（サンプルの編集の「ピッチ」。早回し・遅回し）
 
 	int64_t frames() const { return (int64_t)left.size(); }
 };
@@ -41,6 +42,7 @@ struct SampleZone {
 	int seq_length = 1, seq_position = 1; // ラウンドロビン（順番に切り替え）
 	float lorand = 0.0f, hirand = 1.0f; // ランダムに切り替え
 	double release_sec = 0.3;
+	bool one_shot = false; // true: ノートの長さに関係なく最後まで鳴らす（チョップの断片など）
 };
 
 struct MultiSampleData {

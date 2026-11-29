@@ -1,4 +1,5 @@
 #include "sfx_engine_stream.h"
+#include "sample_edit.h"
 #include "ogg_writer.h"
 #include "wav_loader.h"
 
@@ -24,6 +25,10 @@ void SfxEngineStream::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("load_sample", "id", "path", "root_key", "one_shot", "release_sec"), &SfxEngineStream::load_sample, DEFVAL(60), DEFVAL(true), DEFVAL(0.005));
 	ClassDB::bind_method(D_METHOD("unload_sample", "id"), &SfxEngineStream::unload_sample);
 	ClassDB::bind_method(D_METHOD("load_multisample", "id", "zones"), &SfxEngineStream::load_multisample);
+	ClassDB::bind_method(D_METHOD("load_sample_edit", "id", "path", "opts"), &SfxEngineStream::load_sample_edit);
+	ClassDB::bind_method(D_METHOD("get_sample_info", "path"), &SfxEngineStream::get_sample_info);
+	ClassDB::bind_method(D_METHOD("get_waveform", "path", "from", "to", "buckets"), &SfxEngineStream::get_waveform);
+	ClassDB::bind_method(D_METHOD("detect_onsets", "path", "sensitivity"), &SfxEngineStream::detect_onsets, DEFVAL(0.5));
 	ClassDB::bind_method(D_METHOD("get_synth_catalog"), &SfxEngineStream::get_synth_catalog);
 	ClassDB::bind_method(D_METHOD("set_synth", "id", "params"), &SfxEngineStream::set_synth);
 	ClassDB::bind_method(D_METHOD("set_synth_param", "id", "name", "value"), &SfxEngineStream::set_synth_param);
@@ -168,6 +173,100 @@ int SfxEngineStream::load_multisample(int p_id, const Array &p_zones) {
 	const int n = (int)multi->zones.size();
 	core->set_multi(p_id, multi);
 	return n;
+}
+
+static sfx::SampleEdit edit_from(const Dictionary &d, double p_start, double p_end, bool p_reverse) {
+	sfx::SampleEdit e;
+	e.start = p_start;
+	e.end = p_end;
+	e.reverse = p_reverse;
+	e.fade_in_sec = (double)d.get("fade_in", 0.0) * 0.001;
+	e.fade_out_sec = (double)d.get("fade_out", 0.0) * 0.001;
+	e.gain = std::pow(10.0f, (float)(double)d.get("gain", 0.0) / 20.0f);
+	return e;
+}
+
+bool SfxEngineStream::load_sample_edit(int p_id, const String &p_path, const Dictionary &p_opts) {
+	String err;
+	sfx::SamplePtr src = load_wav_cached(p_path, err);
+	if (!src) {
+		UtilityFunctions::push_error("SfxEngineStream: ", err);
+		return false;
+	}
+	const float tune = (float)(double)p_opts.get("tune", 0.0);
+	const double release = std::max(0.005, (double)p_opts.get("release", 0.005));
+	const bool one_shot = (bool)p_opts.get("one_shot", true);
+	const int root_key = (int)(int64_t)p_opts.get("root_key", 60);
+	Array slices = p_opts.get("slices", Array());
+	synths.erase(p_id);
+	if (slices.is_empty()) {
+		sfx::SampleEdit e = edit_from(p_opts, (double)p_opts.get("start", 0.0), (double)p_opts.get("end", 1.0), (bool)p_opts.get("reverse", false));
+		auto smp = std::const_pointer_cast<sfx::SampleData>(sfx::make_edited_sample(*src, e));
+		smp->root_key = root_key;
+		smp->one_shot = one_shot;
+		smp->release_sec = release;
+		smp->tune = tune;
+		core->set_sample(p_id, smp);
+		return true;
+	}
+	// チョップ: 断片ごとに鍵盤を 1 つ割り当てる（元の高さ＋ピッチで鳴らす）
+	auto multi = std::make_shared<sfx::MultiSampleData>();
+	const int key0 = (int)(int64_t)p_opts.get("slice_key", 60);
+	for (int64_t i = 0; i < slices.size() && key0 + i <= 127; ++i) {
+		Dictionary sd = slices[i];
+		sfx::SampleEdit e = edit_from(p_opts, (double)sd.get("start", 0.0), (double)sd.get("end", 1.0), (bool)sd.get("reverse", false));
+		sfx::SampleZone z;
+		z.sample = sfx::make_edited_sample(*src, e);
+		z.lokey = z.hikey = z.keycenter = key0 + (int)i;
+		z.tune = tune;
+		z.release_sec = release;
+		z.one_shot = one_shot;
+		multi->zones.push_back(z);
+	}
+	core->set_multi(p_id, multi);
+	return true;
+}
+
+Dictionary SfxEngineStream::get_sample_info(const String &p_path) {
+	Dictionary d;
+	String err;
+	sfx::SamplePtr src = load_wav_cached(p_path, err);
+	if (!src) {
+		return d;
+	}
+	d["frames"] = (int64_t)src->frames();
+	d["rate"] = src->rate;
+	d["channels"] = src->right.empty() ? 1 : 2;
+	d["seconds"] = (double)src->frames() / std::max(1.0, src->rate);
+	return d;
+}
+
+PackedFloat32Array SfxEngineStream::get_waveform(const String &p_path, double p_from, double p_to, int p_buckets) {
+	PackedFloat32Array out;
+	String err;
+	sfx::SamplePtr src = load_wav_cached(p_path, err);
+	if (!src) {
+		return out;
+	}
+	std::vector<float> v = sfx::waveform_peaks(*src, p_from, p_to, p_buckets);
+	out.resize((int64_t)v.size());
+	for (size_t i = 0; i < v.size(); ++i) {
+		out[(int64_t)i] = v[i];
+	}
+	return out;
+}
+
+PackedFloat64Array SfxEngineStream::detect_onsets(const String &p_path, double p_sensitivity) {
+	PackedFloat64Array out;
+	String err;
+	sfx::SamplePtr src = load_wav_cached(p_path, err);
+	if (!src) {
+		return out;
+	}
+	for (double p : sfx::detect_onsets(*src, p_sensitivity)) {
+		out.push_back(p);
+	}
+	return out;
 }
 
 void SfxEngineStream::unload_sample(int p_id) {

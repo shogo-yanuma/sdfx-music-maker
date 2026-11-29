@@ -396,7 +396,12 @@ func _draw_keyboard(p_g: Rect2) -> void:
 			# 白鍵どうしの境目（E-F、B-C の間と、黒鍵をはさまない所）
 			if not NoteUtil.is_black(k + 1):
 				draw_line(Vector2(0, y), Vector2(KEY_W, y), Color(0.55, 0.56, 0.6))
-		if posmod(k, 12) == 0 or k == root:
+		var slice_i := k - ChannelData.SLICE_KEY
+		var chopped := channel() != null and channel().is_chopped() and slice_i >= 0 and slice_i < channel().slices.size()
+		if chopped:
+			draw_string(_font, Vector2(KEY_W - 46, y + row_h - 3), "断片%d" % (slice_i + 1), HORIZONTAL_ALIGNMENT_LEFT, 44, 10,
+				Color(0.15, 0.15, 0.2) if not black else AppTheme.TEXT)
+		elif posmod(k, 12) == 0 or k == root:
 			var label := NoteUtil.key_name(k) + (" ●" if k == root else "")
 			draw_string(_font, Vector2(KEY_W - 46, y + row_h - 3), label, HORIZONTAL_ALIGNMENT_LEFT, 44, 10,
 				Color(0.15, 0.15, 0.2) if not black else AppTheme.TEXT)

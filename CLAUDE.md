@@ -48,6 +48,7 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_midi_import` | MIDI の解析（フォーマット 0/1・ランニングステータス）・パターンへの分割と使い回し・取り込みと Undo・ダイアログ |
 | `test_mcp` | MCP の JSON-RPC（initialize・tools/list・通知・エラー）と全ツールでの曲づくり・保存・書き出し、HTTP（Origin・GET・壊れた JSON） |
 | `test_sfz` | SFZ の解析（見出しの上書き・同じ行の opcode・音名・キースイッチ）、同梱オーケストラの一覧・表示名・ブラウザ・チャンネル・書き出し・保存（音源が無ければ一部を飛ばす） |
+| `test_sample_edit` | サンプルの編集: エンジンの切り取り・逆再生・音量・ピッチ・チョップ・波形・立ち上がり、画面の操作・Undo・ピアノロールへ並べる・保存・差し替えでリセット |
 | `test_ui_main` | メイン画面を組み立て、ステップのドラッグ・ノブ・ドロップ・ソロ・ベロシティ → Undo、起動時に前回のプロジェクトを開く |
 
 - テストは最後に `RESULT: PASS` / `FAIL` を出す。出力物は `tests/out/`（git 管理外）。
@@ -89,6 +90,10 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 - オーケストラ音源（`samples/vsco2`、VSCO 2 CE）は**git 管理外**で `.gdignore` を置いている（3000 個の WAV を Godot に取り込ませない）。
   WAV は `FileAccess` で直接読むので動くが、**エクスポートしたアプリには入らない**（配布するときは別の扱いが必要）。
   マルチサンプルは `SfzInstrument` → エンジンの `load_multisample()`。同じ WAV は `load_wav_cached` で共有する。
+- チャンネルの音の読み込みは `ChannelLoader.load()` に一本化している（AudioEngine と SongRenderer の両方から）。
+  サンプルの編集（`ChannelData` の sample_start / slices など）は非破壊で、エンジンの `load_sample_edit()` が加工した写しを作る。
+  `slices` は配列なので、変えるときは `duplicate(true)` してから `update_channel` に渡す（Undo の履歴と共有しない）。
+- `Object` の仮想メソッドと同じ名前（`_set` / `_get` など）を UI に付けない（シグネチャ違いでコンパイルエラーになる。実際に踏んだ）。
 - 同梱サンプルを足すときは `tools/import_samples.py`（16bit 化・無音カット・正規化）を通し、
   音程楽器は `--detect-pitch` で原音を実測して samples.cfg に書く。**VCSL はファイル名の音名と
   実際の高さが 1〜2 オクターブずれているものが多い**（実測で確認済み）。

@@ -15,7 +15,7 @@ enum MenuId {
 	NEW, OPEN, SAVE, SAVE_AS, EXPORT_SDFX, EXPORT_AUDIO, IMPORT_MIDI, QUIT,
 	CLEAR_RECENT,
 	UNDO, REDO,
-	VIEW_PLAYLIST, VIEW_CHANNEL_RACK, VIEW_PIANO_ROLL, VIEW_MIXER, VIEW_SYNTH, VIEW_AUTOMATION, VIEW_BROWSER,
+	VIEW_PLAYLIST, VIEW_CHANNEL_RACK, VIEW_PIANO_ROLL, VIEW_MIXER, VIEW_SYNTH, VIEW_AUTOMATION, VIEW_SAMPLE, VIEW_BROWSER,
 	MCP_TOGGLE, MCP_COPY_COMMAND,
 }
 
@@ -24,6 +24,7 @@ const TAB_PIANO_ROLL := 1
 const TAB_MIXER := 2
 const TAB_SYNTH := 3
 const TAB_AUTOMATION := 4
+const TAB_SAMPLE := 5
 
 var _file_menu: PopupMenu
 var _recent_menu: PopupMenu
@@ -57,7 +58,7 @@ func _ready() -> void:
 		set_status("AI（MCP）: %s %s" % [name, "" if ok else "（失敗）"]))
 	_update_title()
 	_update_edit_menu()
-	set_status("Space: 再生/停止   F5: プレイリスト   F6: チャンネルラック   F7: ピアノロール   F9: ミキサー   F10: シンセ   F11: オートメーション")
+	set_status("Space: 再生/停止   F5: プレイリスト   F6: チャンネルラック   F7: ピアノロール   F9: ミキサー   F10: シンセ   F11: オートメーション   F12: サンプル")
 	open_last_project.call_deferred()
 
 
@@ -118,6 +119,10 @@ func _build_layout() -> void:
 		_show_tab(TAB_SYNTH))
 	_add_tab(SynthEditor.new(), "シンセ")
 	_add_tab(AutomationEditor.new(), "オートメーション")
+	_add_tab(SampleEditor.new(), "サンプル")
+	rack.sample_editor_requested.connect(func(ch: ChannelData) -> void:
+		ProjectMgr.select_channel(ch.id)
+		_show_tab(TAB_SAMPLE))
 	ProjectMgr.automation_created.connect(func(_a: AutomationData) -> void:
 		_playlist.visible = true
 		_show_tab(TAB_AUTOMATION))
@@ -171,6 +176,7 @@ func _build_menu_bar() -> Control:
 	_add_item(_view_menu, "ミキサー", MenuId.VIEW_MIXER, KEY_F9)
 	_add_item(_view_menu, "シンセ", MenuId.VIEW_SYNTH, KEY_F10)
 	_add_item(_view_menu, "オートメーション", MenuId.VIEW_AUTOMATION, KEY_F11)
+	_add_item(_view_menu, "サンプル（切り取り・チョップ）", MenuId.VIEW_SAMPLE, KEY_F12)
 
 	_tools_menu = _add_menu(bar, "ツール")
 	_tools_menu.add_check_item("MCP サーバー（Claude などの AI から操作）", MenuId.MCP_TOGGLE)
@@ -300,6 +306,8 @@ func _on_menu(p_id: int) -> void:
 			_show_tab(TAB_SYNTH)
 		MenuId.VIEW_AUTOMATION:
 			_show_tab(TAB_AUTOMATION)
+		MenuId.VIEW_SAMPLE:
+			_show_tab(TAB_SAMPLE)
 
 
 const RECENT_ID_BASE := 1000
