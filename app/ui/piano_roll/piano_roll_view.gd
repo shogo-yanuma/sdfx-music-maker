@@ -506,7 +506,7 @@ func _on_wheel(mb: InputEventMouseButton) -> void:
 		if n:
 			ProjectMgr.set_note_velocity(n, n.velocity - dir * 0.05)
 			last_velocity = n.velocity
-	elif mb.ctrl_pressed:
+	elif mb.is_command_or_control_pressed():
 		var tick_at_mouse := x_to_tick(mb.position.x)
 		zoom_x = clampf(zoom_x * (0.85 if dir > 0 else 1.0 / 0.85), MIN_ZOOM, MAX_ZOOM)
 		scroll_x = tick_at_mouse * zoom_x - (mb.position.x - KEY_W)
@@ -519,7 +519,7 @@ func _on_wheel(mb: InputEventMouseButton) -> void:
 
 func _on_grid_left_press(mb: InputEventMouseButton) -> void:
 	var hit := note_at(mb.position)
-	if mb.ctrl_pressed:
+	if mb.is_command_or_control_pressed():
 		if hit:
 			if selection.has(hit):
 				selection.erase(hit)
@@ -729,7 +729,7 @@ func _on_key(key: InputEventKey) -> void:
 				delete_selection()
 				accept_event()
 		KEY_X, KEY_C, KEY_V, KEY_D:
-			if key.ctrl_pressed:
+			if key.is_command_or_control_pressed():
 				match key.keycode:
 					KEY_X: cut_selection()
 					KEY_C: copy_selection()
@@ -742,15 +742,15 @@ func _on_key(key: InputEventKey) -> void:
 				move_selection(unit * (1 if key.keycode == KEY_RIGHT else -1))
 				accept_event()
 		KEY_R:
-			if not key.ctrl_pressed and not LiveInput.pc_keyboard and not selection.is_empty():
+			if not key.is_command_or_control_pressed() and not LiveInput.pc_keyboard and not selection.is_empty():
 				toggle_reverse_selection()
 				accept_event()
 		KEY_B, KEY_P:
-			if not key.ctrl_pressed and not key.shift_pressed and not LiveInput.pc_keyboard:
+			if not key.is_command_or_control_pressed() and not key.shift_pressed and not LiveInput.pc_keyboard:
 				set_tool(Tool.DRAW if key.keycode == KEY_P else Tool.SELECT)
 				accept_event()
 		KEY_A:
-			if key.ctrl_pressed:
+			if key.is_command_or_control_pressed():
 				select_all()
 				queue_redraw()
 				accept_event()

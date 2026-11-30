@@ -13,8 +13,13 @@ SDFX Music Maker — デスクトップの汎用 DAW（Godot 4.7 ＋ C++ GDExten
 
 ## 環境
 
-- Godot: `%USERPROFILE%\tools\Godot_v4.7-stable_win64\`（`tools/run_tests.sh` は環境変数 `GODOT`、無ければここを使う）
-- C++: MSVC（VS 2022 / Build Tools 2026）＋ CMake。**SCons は入れていない**（godot-cpp は CMake でビルド）
+- Windows と macOS の両方で開発する。`tools/build_engine.sh` は OS を見てジェネレータを切り替える
+- Godot: Windows は `%USERPROFILE%\tools\Godot_v4.7-stable_win64\`、macOS は `/Applications/Godot*.app`
+  （`tools/run_tests.sh` は環境変数 `GODOT`、無ければ PATH の `godot`、その次にこれらを使う）
+- C++: Windows は MSVC（VS 2022 / Build Tools 2026）、macOS は Apple Clang ＋ Ninja。どちらも CMake。
+  **SCons は入れていない**（godot-cpp は CMake でビルド）
+- macOS のライブラリは arm64 + x86_64 のユニバーサル（`CMAKE_OSX_ARCHITECTURES`）。`.gdextension` の `macos.*` がこれを指す
+- CMake 4 以降は libogg の古い `cmake_minimum_required` を拒否するので、CMakeLists.txt で `CMAKE_POLICY_VERSION_MINIMUM` を一時的に設定している
 - godot-cpp: submodule。4.7 用ブランチが無いため master を固定し、`GODOTCPP_API_VERSION=4.7` で同梱 API を使う
 - libogg / libvorbis: submodule（`gdextension/thirdparty/`、リリースタグに固定）。libvorbis は CMake を使わずソースを直接ビルド
 - 開発用 DLL（`build_engine.sh` の debug）は RelWithDebInfo で最適化している（Debug だとシンセの再生・書き出しが重い）
@@ -65,6 +70,7 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 - ヘッドレスでも Dummy ドライバがミックスするので、録音テストはヘッドレスで回る（44.1kHz）。
   ウィンドウ付きだと WASAPI の 48kHz になる。**サンプルレートは固定で考えないこと**。
 - Godot エディタを開いたまま DLL を再ビルドすると、ファイルロックで失敗することがある。
+- macOS には `timeout` が無いので、`run_tests.sh` は `gtimeout` か perl の alarm で代わりにする。
 
 ## アプリ側の約束ごと
 
@@ -77,6 +83,11 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 - `UndoRedo.MERGE_ENDS` は「同じ名前の直前の操作」とまとめる。対象が違う操作がまとまらないよう、
   名前に対象（チャンネル名など）を含める。
 - 色は `AppTheme` の定数を使う。
+- Ctrl 付きの操作は `ctrl_pressed` ではなく `is_command_or_control_pressed()` で判定する（macOS では Cmd）。
+  ショートカットやテストで作るイベントは `command_or_control_autoremap = true` にする（`ctrl_pressed` を直接立てない）。
+  macOS の Godot は Ctrl+クリックを右クリックに変えるので、Ctrl のままだとマウス操作が効かない。
+- MIDI 入力: macOS の CoreMIDI ドライバは `OS.close_midi_inputs()` の後に開き直せない。`LiveInput.rescan_midi()` は macOS では最初の 1 回だけ開く。
+- メニューバーは `prefer_global_menu = false`（macOS でもウィンドウ内に出す）。
 - テストや書き出し確認の出力は tests/out に置く（ユーザーのフォルダや本物の SDFX2 のユーザー曲フォルダに書かない）。
 - 音量・エフェクトは**エンジン内のミキサー**で処理する（書き出しと同じ音にするため）。Godot の AudioBus には何も挿さない。
   エフェクトのつまみはドラッグ中 `preview_effect_param()`、離したら `set_effect_param(..., p_old)`。
@@ -102,7 +113,8 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 
 - `engine_core.*` / `effects.*` は Godot に依存させない（将来のオフライン書き出しや単体テストのため）。
 - エフェクトのバッファはメインスレッドで生成時に確保する（`create_effect`）。`process()` 内で確保しない。
-- MSVC は `/utf-8` でビルドする（エフェクト名などの日本語リテラルのため）。
+- MSVC は `/utf-8` でビルドする（エフェクト名などの日本語リテラルのため）。Clang は既定で UTF-8。
+- デノーマルの切り捨ては x86 は MXCSR、arm64（Apple Silicon）は FPCR の FZ ビット（`EngineCore::render`）。
 - オーディオスレッド（`EngineCore::render`）では**ロック待ち・メモリ確保・解放をしない**。
   共有データはポインタ差し替え＋`try_lock`、旧データは `retired_*` に預けてメインスレッドで解放する。
 - 再生位置は**整数フレーム＋テンポ基準点（anchor）**で数える。tick を浮動小数で積算すると

@@ -11,7 +11,10 @@ set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(INSTALL_DOCS OFF CACHE BOOL "" FORCE)
 set(INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 set(INSTALL_CMAKE_PACKAGE_MODULE OFF CACHE BOOL "" FORCE)
+# libogg 1.3.5 の cmake_minimum_required(VERSION 2.8.12) は CMake 4 以降で拒否されるため、ポリシーの下限を上げて通す
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 add_subdirectory(thirdparty/ogg EXCLUDE_FROM_ALL)
+unset(CMAKE_POLICY_VERSION_MINIMUM)
 set(VORBIS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/vorbis)
 add_library(vorbis_enc STATIC
     ${VORBIS_DIR}/lib/analysis.c ${VORBIS_DIR}/lib/bitrate.c ${VORBIS_DIR}/lib/block.c
@@ -54,6 +57,7 @@ set_target_properties(sfx_engine PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "$<1:${SFX_OUTPUT_DIR}>"
     PDB_OUTPUT_DIRECTORY     "$<1:${SFX_OUTPUT_DIR}>"
     OUTPUT_NAME "sfx_engine${GODOTCPP_SUFFIX}"
+    PREFIX ""
 )
 
 # ソースは UTF-8（エフェクト名などの日本語の文字列リテラルを含む）

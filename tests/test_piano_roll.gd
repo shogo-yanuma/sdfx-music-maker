@@ -69,7 +69,7 @@ func _btn(button: MouseButton, pressed: bool, pos: Vector2, shift := false, ctrl
 	ev.pressed = pressed
 	ev.position = pos
 	ev.shift_pressed = shift
-	ev.ctrl_pressed = ctrl
+	ev.command_or_control_autoremap = ctrl
 	view._gui_input(ev)
 
 
@@ -84,7 +84,7 @@ func _key(code: Key, shift := false, ctrl := false) -> void:
 	ev.keycode = code
 	ev.pressed = true
 	ev.shift_pressed = shift
-	ev.ctrl_pressed = ctrl
+	ev.command_or_control_autoremap = ctrl
 	view._gui_input(ev)
 
 
@@ -393,7 +393,7 @@ func _test_zoom() -> void:
 	var ev := InputEventMouseButton.new()
 	ev.button_index = MOUSE_BUTTON_WHEEL_UP
 	ev.pressed = true
-	ev.ctrl_pressed = true
+	ev.command_or_control_autoremap = true
 	ev.position = p
 	view._gui_input(ev)
 	_check(view.zoom_x > z0, "拡大した (%.2f → %.2f)" % [z0, view.zoom_x])

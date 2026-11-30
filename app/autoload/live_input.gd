@@ -28,6 +28,7 @@ var velocity_curve := 0
 const VELOCITY_CURVES := ["そのまま", "強め（軽く弾いても大きめに鳴る）", "とても強め（鍵盤が重い・普段 50〜60 くらいのとき）", "いつも最大（強さを無視）"]
 var last_midi_velocity := -1 ## 最後に受けた MIDI のベロシティ（0..127。表示用）
 var midi_devices := PackedStringArray()
+var _midi_opened := false # macOS で MIDI 入力を開いたか（rescan_midi を参照）
 
 var _held := {} # 入力元（"midi:60" / "pc:90"）-> {channel_id, key, velocity, start}
 var _take: Array[NoteData] = [] # この録音で書き込んだノート（停止で 1 回の Undo にする）
@@ -62,8 +63,15 @@ func rescan_midi() -> void:
 		midi_devices = PackedStringArray()
 		settings_changed.emit()
 		return
-	OS.close_midi_inputs()
-	OS.open_midi_inputs()
+	if OS.has_feature("macos"):
+		# macOS の CoreMIDI ドライバは一度閉じると開き直せない（"MIDIDriverCoreMidi cannot be reopened" で失敗する）。
+		# 開くのは最初の 1 回だけにして、以降は一覧を読み直すだけにする
+		if not _midi_opened:
+			OS.open_midi_inputs()
+			_midi_opened = true
+	else:
+		OS.close_midi_inputs()
+		OS.open_midi_inputs()
 	midi_devices = OS.get_connected_midi_inputs()
 	settings_changed.emit()
 
