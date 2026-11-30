@@ -12,4 +12,5 @@ fi
 git clone --depth 1 --branch 1.1.0 https://github.com/sgossner/VSCO-2-CE.git "$DEST"
 rm -rf "$DEST/.git"
 touch "$DEST/.gdignore"
-echo "取得しました: $DEST（$(find "$DEST" -name '*.sfz' | wc -l) 個の SFZ）"
+# ${DEST} と括る（macOS の bash 3.2 は直後の全角文字まで変数名として読んでしまう）
+echo "取得しました: ${DEST}（$(find "$DEST" -name '*.sfz' | wc -l) 個の SFZ）"
