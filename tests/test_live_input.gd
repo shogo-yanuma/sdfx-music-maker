@@ -50,7 +50,7 @@ func _key(code: Key, pressed: bool, ctrl := false) -> void:
 	ev.keycode = code
 	ev.physical_keycode = code
 	ev.pressed = pressed
-	ev.ctrl_pressed = ctrl
+	ev.command_or_control_autoremap = ctrl
 	live._unhandled_key_input(ev)
 
 

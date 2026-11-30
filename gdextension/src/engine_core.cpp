@@ -6,6 +6,9 @@
 #if defined(_M_X64) || defined(__x86_64__) || defined(__SSE__)
 #include <xmmintrin.h>
 #define SFX_HAS_SSE 1
+#elif (defined(__aarch64__) || defined(__arm64__)) && !defined(_MSC_VER)
+#include <cstdint>
+#define SFX_HAS_ARM64_FPCR 1
 #endif
 
 namespace sfx {
@@ -587,12 +590,19 @@ void EngineCore::render(float *p_out, int p_frames) {
 	// デノーマル（極小の浮動小数）で処理が重くならないよう、このスレッドだけ 0 に丸める
 	const unsigned int old_csr = _mm_getcsr();
 	_mm_setcsr(old_csr | 0x8040);
+#elif defined(SFX_HAS_ARM64_FPCR)
+	// Apple Silicon など: FPCR の FZ ビット（24）で同じくデノーマルを 0 に丸める
+	uint64_t old_fpcr;
+	__asm__ __volatile__("mrs %0, fpcr" : "=r"(old_fpcr));
+	__asm__ __volatile__("msr fpcr, %0" : : "r"(old_fpcr | (uint64_t(1) << 24)));
 #endif
 	for (int done = 0; done < p_frames; done += CHUNK) {
 		render_chunk(p_out + (size_t)done * 2, std::min(CHUNK, p_frames - done));
 	}
 #ifdef SFX_HAS_SSE
 	_mm_setcsr(old_csr);
+#elif defined(SFX_HAS_ARM64_FPCR)
+	__asm__ __volatile__("msr fpcr, %0" : : "r"(old_fpcr));
 #endif
 }
 

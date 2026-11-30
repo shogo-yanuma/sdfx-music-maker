@@ -65,7 +65,7 @@ func _btn(button: MouseButton, pressed: bool, pos: Vector2, shift := false, ctrl
 	ev.pressed = pressed
 	ev.position = pos
 	ev.shift_pressed = shift
-	ev.ctrl_pressed = ctrl
+	ev.command_or_control_autoremap = ctrl
 	view._gui_input(ev)
 
 

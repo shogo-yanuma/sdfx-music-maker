@@ -453,7 +453,7 @@ func _on_mouse_button(mb: InputEventMouseButton) -> void:
 
 func _on_wheel(mb: InputEventMouseButton) -> void:
 	var dir := -1.0 if mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT] else 1.0
-	if mb.ctrl_pressed:
+	if mb.is_command_or_control_pressed():
 		var tick_at_mouse := x_to_tick(mb.position.x)
 		zoom_x = clampf(zoom_x * (0.85 if dir > 0 else 1.0 / 0.85), MIN_ZOOM, MAX_ZOOM)
 		set_scroll(tick_at_mouse * zoom_x - (mb.position.x - HEADER_W), scroll_y)
@@ -465,7 +465,7 @@ func _on_wheel(mb: InputEventMouseButton) -> void:
 
 func _on_grid_left_press(mb: InputEventMouseButton) -> void:
 	var hit := clip_at(mb.position)
-	if mb.ctrl_pressed:
+	if mb.is_command_or_control_pressed():
 		if hit:
 			if selection.has(hit):
 				selection.erase(hit)
@@ -691,7 +691,7 @@ func _on_key(key: InputEventKey) -> void:
 				selection.clear()
 				accept_event()
 		KEY_A:
-			if key.ctrl_pressed:
+			if key.is_command_or_control_pressed():
 				selection = ProjectMgr.project.clips.duplicate()
 				queue_redraw()
 				accept_event()

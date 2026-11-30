@@ -464,7 +464,7 @@ func _route_to_free_track(p_ch: ChannelData) -> void:
 ## Ctrl+L: 選択中のチャンネルを空いているミキサートラックへ送る（FL Studio と同じ）
 func _unhandled_key_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
-	if key and key.pressed and not key.echo and key.ctrl_pressed and key.keycode == KEY_L and is_visible_in_tree():
+	if key and key.pressed and not key.echo and key.is_command_or_control_pressed() and key.keycode == KEY_L and is_visible_in_tree():
 		var ch := ProjectMgr.selected_channel()
 		if ch:
 			_route_to_free_track(ch)

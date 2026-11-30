@@ -8,6 +8,12 @@ bin/*.dll
 bin/*.pdb
 bin/*.lib
 bin/*.exp
+bin/*.dylib
+bin/*.dSYM/
+bin/*.so
+
+# macOS
+.DS_Store
 
 # テスト出力
 tests/out/

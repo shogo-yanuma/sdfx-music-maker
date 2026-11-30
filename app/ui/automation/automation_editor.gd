@@ -257,7 +257,7 @@ func _canvas_input(event: InputEvent) -> void:
 	if mm:
 		if _drag_index >= 0:
 			var pts := a.points.duplicate()
-			var np := to_point(mm.position, not mm.ctrl_pressed)
+			var np := to_point(mm.position, not mm.is_command_or_control_pressed())
 			# 前後の点は追い越さない（順番を保つ）
 			var lo := pts[_drag_index - 1].x if _drag_index > 0 else 0.0
 			var hi := pts[_drag_index + 1].x if _drag_index < pts.size() - 1 else float(a.length_ticks)

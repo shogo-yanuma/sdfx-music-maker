@@ -12,13 +12,23 @@
 ```bash
 git clone --recursive <repo>        # 既に clone 済みなら: git submodule update --init
 python tools/gen_kit_basic.py       # 検証用ドラムキットを合成（samples/kit_basic/）
-tools/build_engine.sh               # 音声エンジンをビルド → bin/*.dll
+tools/build_engine.sh               # 音声エンジンをビルド → bin/ に .dll（Windows）/ .dylib（macOS）
 ```
 
-必要なもの: Godot 4.7、Visual Studio 2022 以降の C++ ツール、CMake 3.17+、Python 3。
-DLL が無い状態で Godot エディタを開くと `SfxEngineStream` が見つからないエラーになる。
+必要なもの: Godot 4.7、CMake 3.17+、Python 3 と、C++ コンパイラ。
 
-オーケストラ音源（任意、約 3.1GB）: `tools/fetch_vsco2.sh`。テスト: `GODOT=<Godot 4.7 の console 実行ファイル> tools/run_tests.sh`。
+| OS | C++ | 出力されるライブラリ |
+|---|---|---|
+| Windows | Visual Studio 2022 以降の C++ ツール（Git Bash などから `tools/build_engine.sh`） | `bin/sfx_engine.windows.template_*.x86_64.dll` |
+| macOS | Xcode または Command Line Tools（`xcode-select --install`）。Ninja があれば使う（`brew install cmake ninja`） | `bin/sfx_engine.macos.template_*.universal.dylib`（Apple Silicon / Intel 両対応） |
+
+ライブラリが無い状態で Godot エディタを開くと `SfxEngineStream` が見つからないエラーになる。
+
+オーケストラ音源（任意、約 3.1GB）: `tools/fetch_vsco2.sh`。テスト: `tools/run_tests.sh`（Godot は環境変数 `GODOT` で指定。
+無ければ PATH の `godot`、macOS は `/Applications/Godot*.app`、Windows は `~/tools/Godot_v4.7-stable_win64/` を探す）。
+
+macOS ではショートカットの **Ctrl を Cmd に読み替える**（Cmd+S で保存、Cmd+ドラッグで範囲選択、Cmd+ホイールでズームなど）。
+Ctrl+クリックは macOS では右クリックとして扱われるため。F5〜F12 はキーボードの設定によっては fn を押しながら使う。
 
 ## ディレクトリ構成
 
@@ -47,7 +57,7 @@ app/
 ├── mcp/          MCP のツール（McpTools: AI から呼べる操作の定義と実行）
 ├── scenes/main/  メイン画面（レイアウト・メニュー・ファイル操作）
 └── ui/           transport_bar / channel_rack / piano_roll / playlist / mixer / synth / automation / export / midi / sample_editor / browser / common
-bin/              GDExtension の .gdextension と、ビルドした DLL（DLL は git 管理外）
+bin/              GDExtension の .gdextension と、ビルドした DLL / dylib（git 管理外）
 gdextension/
 ├── CMakeLists.txt
 ├── godot-cpp/    submodule（Godot 4.7 の API 定義を同梱した master を固定）

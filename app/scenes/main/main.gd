@@ -143,6 +143,9 @@ func _build_menu_bar() -> Control:
 	wrap.add_theme_stylebox_override("panel", AppTheme.flat(AppTheme.PANEL_DARK, 0, Vector4(4, 0, 4, 0)))
 	var bar := MenuBar.new()
 	bar.flat = true
+	# macOS では既定で画面上部のシステムメニューに移るが、Windows と同じくウィンドウ内に出す
+	# （最近使ったプロジェクトをメニューを開くたびに作り直しているなど、PopupMenu として動く前提のため）
+	bar.prefer_global_menu = false
 	wrap.add_child(bar)
 
 	_file_menu = _add_menu(bar, "ファイル")
@@ -197,7 +200,8 @@ func _add_item(p_menu: PopupMenu, p_label: String, p_id: int, p_key: Key, p_ctrl
 	p_menu.add_item(p_label, p_id)
 	var ev := InputEventKey.new()
 	ev.keycode = p_key
-	ev.ctrl_pressed = p_ctrl
+	# Ctrl は macOS では Cmd に読み替える（Cmd+S で保存など）
+	ev.command_or_control_autoremap = p_ctrl
 	ev.shift_pressed = p_shift
 	var sc := Shortcut.new()
 	sc.events = [ev]
@@ -380,11 +384,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
 		return
-	# Ctrl+Shift+Z もやり直しとして受け付ける
-	if key.keycode == KEY_Z and key.ctrl_pressed and key.shift_pressed:
+	# Ctrl+Shift+Z（macOS は Cmd+Shift+Z）もやり直しとして受け付ける
+	if key.keycode == KEY_Z and key.is_command_or_control_pressed() and key.shift_pressed:
 		_on_menu(MenuId.REDO)
 		get_viewport().set_input_as_handled()
-	elif key.keycode == KEY_SPACE and not key.ctrl_pressed:
+	elif key.keycode == KEY_SPACE and not key.is_command_or_control_pressed():
 		AudioEngine.toggle_play()
 		get_viewport().set_input_as_handled()
 

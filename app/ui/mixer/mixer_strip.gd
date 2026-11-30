@@ -183,9 +183,9 @@ func _gui_input(event: InputEvent) -> void:
 	var mm := event as InputEventMouseMotion
 	if mm and _drag_fader:
 		var fr := _fader_rect()
-		var scale := 0.2 if mm.ctrl_pressed else 1.0
+		var scale := 0.2 if mm.is_command_or_control_pressed() else 1.0
 		var pos := _drag_start_pos - (mm.position.y - _drag_start_y) / fr.size.y * scale
-		if mm.ctrl_pressed:
+		if mm.is_command_or_control_pressed():
 			# Ctrl を押した瞬間に飛ばないよう、基準を取り直す
 			_drag_start_pos = clampf(pos, 0.0, 1.0)
 			_drag_start_y = mm.position.y

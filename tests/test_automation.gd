@@ -60,7 +60,7 @@ func _btn(target: Control, button: MouseButton, pressed: bool, pos: Vector2, ctr
 	ev.button_index = button
 	ev.pressed = pressed
 	ev.position = pos
-	ev.ctrl_pressed = ctrl
+	ev.command_or_control_autoremap = ctrl
 	target.gui_input.emit(ev)
 
 

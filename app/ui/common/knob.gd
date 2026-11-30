@@ -89,7 +89,7 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	var mm := event as InputEventMouseMotion
 	if mm and _dragging:
-		var scale := (max_value - min_value) / DRAG_PIXELS * (0.2 if mm.ctrl_pressed else 1.0)
+		var scale := (max_value - min_value) / DRAG_PIXELS * (0.2 if mm.is_command_or_control_pressed() else 1.0)
 		_set_and_emit(value - mm.relative.y * scale)
 		accept_event()
 
