@@ -4,9 +4,11 @@ extends VBoxContainer
 ## クリックで試聴、チャンネルラックへドラッグでチャンネル追加／サンプル差し替え。
 
 const BUILTIN_ROOT := "res://samples/"
-const SAMPLE_EXTENSIONS := ["wav", "sfz"]
+const SAMPLE_EXTENSIONS := ["wav", "flac", "sfz"]
 const MENU_REMOVE_FOLDER := 1
 const MENU_REFRESH := 2
+
+signal sound_packs_requested ## 「＋ 音源を追加...」が押された（ツール → 音源の追加 を開く）
 
 var _tree: Tree
 var _menu: PopupMenu
@@ -103,6 +105,7 @@ func refresh() -> void:
 	_add_root(root, "同梱サンプル", BUILTIN_ROOT, false)
 	_add_orchestra(root)
 	_add_guitars(root)
+	_add_pack_link(root)
 	for dir in AppSettings.browser_folders():
 		_add_root(root, dir.get_file() if not dir.get_file().is_empty() else dir, dir, true)
 
@@ -145,6 +148,18 @@ func _add_orchestra(p_parent: TreeItem) -> void:
 				item.set_text(0, inst[0] if parent == f else (art[0] if art[0] != "" else "通常"))
 				item.set_tooltip_text(0, "%s\n%s\nクリック: 試聴 / チャンネルラックへドラッグ: チャンネルに追加" % [display_name(art[1]), art[1].get_file()])
 				item.set_metadata(0, art[1])
+
+
+## まだ入れていない音源があれば「＋ 音源を追加...」を出す（クリックで「音源の追加」を開く）
+func _add_pack_link(p_parent: TreeItem) -> void:
+	var missing := SoundPacks.PACKS.filter(func(p: Dictionary) -> bool: return not SoundPacks.is_available(p.id))
+	if missing.is_empty():
+		return
+	var item := _tree.create_item(p_parent)
+	item.set_text(0, "＋ 音源を追加（%s）..." % "・".join(missing.map(func(p: Dictionary) -> String: return p.name.get_slice("（", 0))))
+	item.set_tooltip_text(0, "生楽器の音源をダウンロードして使えるようにします（ツール → 音源の追加）")
+	item.set_custom_color(0, AppTheme.ACCENT)
+	item.set_metadata(0, {"action": "sound_packs"})
 
 
 ## ギター・ベース（FreePats）: 楽器ごとに 1 項目（元の WAV は見せない）
@@ -198,6 +213,8 @@ func _on_item_clicked(_pos: Vector2, p_button: int) -> void:
 		UiUtil.popup_at_mouse(_menu, self)
 	elif meta is String:
 		AudioEngine.preview_file(meta)
+	elif meta is Dictionary and meta.get("action") == "sound_packs":
+		sound_packs_requested.emit()
 
 
 func _on_menu(p_id: int) -> void:

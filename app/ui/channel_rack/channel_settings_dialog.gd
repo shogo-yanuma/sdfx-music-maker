@@ -74,7 +74,7 @@ func _init() -> void:
 	_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	_file_dialog.use_native_dialog = true
 	_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	_file_dialog.filters = PackedStringArray(["*.wav ; WAV"])
+	_file_dialog.filters = PackedStringArray(["*.wav, *.flac ; WAV / FLAC"])
 	_file_dialog.file_selected.connect(_on_sample_selected)
 	add_child(_file_dialog)
 

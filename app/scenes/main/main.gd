@@ -16,7 +16,7 @@ enum MenuId {
 	CLEAR_RECENT,
 	UNDO, REDO,
 	VIEW_PLAYLIST, VIEW_CHANNEL_RACK, VIEW_PIANO_ROLL, VIEW_MIXER, VIEW_SYNTH, VIEW_AUTOMATION, VIEW_SAMPLE, VIEW_BROWSER,
-	MCP_TOGGLE, MCP_COPY_COMMAND,
+	MCP_TOGGLE, MCP_COPY_COMMAND, SOUND_PACKS,
 }
 
 const TAB_CHANNEL_RACK := 0
@@ -42,6 +42,8 @@ var _after_confirm: Callable # 未保存確認のあとに実行する処理
 var _file_dialog_mode := MenuId.OPEN
 var export_dialog: ExportDialog
 var midi_dialog: MidiImportDialog
+var sound_pack_dialog: SoundPackDialog
+var sample_browser: SampleBrowser
 
 
 func _ready() -> void:
@@ -52,6 +54,7 @@ func _ready() -> void:
 
 	get_window().files_dropped.connect(_on_files_dropped)
 	ProjectMgr.project_replaced.connect(_update_title)
+	ProjectMgr.project_replaced.connect(func() -> void: _hint_missing_packs.call_deferred())
 	ProjectMgr.dirty_changed.connect(func(_d: bool) -> void: _update_title())
 	UndoMgr.history_changed.connect(_update_edit_menu)
 	McpServer.tool_called.connect(func(name: String, ok: bool) -> void:
@@ -85,7 +88,9 @@ func _build_layout() -> void:
 	hsplit.split_offset = 0
 	root.add_child(hsplit)
 
-	_browser = _wrap_panel(SampleBrowser.new())
+	sample_browser = SampleBrowser.new()
+	sample_browser.sound_packs_requested.connect(func() -> void: sound_pack_dialog.popup_centered())
+	_browser = _wrap_panel(sample_browser)
 	_browser.custom_minimum_size = Vector2(220, 0)
 	hsplit.add_child(_browser)
 
@@ -184,6 +189,8 @@ func _build_menu_bar() -> Control:
 	_tools_menu.add_check_item("MCP サーバー（Claude などの AI から操作）", MenuId.MCP_TOGGLE)
 	_tools_menu.set_item_tooltip(0, "オンにすると、この PC の AI ツールから曲を編集できるようになります（127.0.0.1 のみ）")
 	_tools_menu.add_item("Claude Code への登録コマンドをコピー", MenuId.MCP_COPY_COMMAND)
+	_tools_menu.add_separator()
+	_tools_menu.add_item("音源の追加（オーケストラ・ギター・ベース）...", MenuId.SOUND_PACKS)
 	_tools_menu.about_to_popup.connect(_refresh_tools_menu)
 	return wrap
 
@@ -224,6 +231,12 @@ func _add_tab(p_content: Control, p_title: String) -> void:
 func _build_dialogs() -> void:
 	export_dialog = ExportDialog.new()
 	add_child(export_dialog)
+	sound_pack_dialog = SoundPackDialog.new()
+	sound_pack_dialog.packs_changed.connect(func() -> void:
+		sample_browser.refresh()
+		AudioEngine.reload_samples() # 入れた音源を使っているチャンネルを鳴るようにする
+		set_status("音源を更新しました。ブラウザに出ています"))
+	add_child(sound_pack_dialog)
 	midi_dialog = MidiImportDialog.new()
 	midi_dialog.failed.connect(_show_error)
 	midi_dialog.imported.connect(func(plan: Dictionary) -> void:
@@ -279,6 +292,8 @@ func _on_menu(p_id: int) -> void:
 		MenuId.MCP_COPY_COMMAND:
 			DisplayServer.clipboard_set(McpServer.claude_command())
 			set_status("コピーしました: %s" % McpServer.claude_command())
+		MenuId.SOUND_PACKS:
+			sound_pack_dialog.popup_centered()
 		MenuId.IMPORT_MIDI:
 			midi_dialog.pick_file()
 		MenuId.EXPORT_AUDIO:
@@ -391,6 +406,25 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	elif key.keycode == KEY_SPACE and not key.is_command_or_control_pressed():
 		AudioEngine.toggle_play()
 		get_viewport().set_input_as_handled()
+
+
+## 開いた曲が、まだ入れていない追加音源を使っていたら案内する（その楽器は鳴らないため）
+func _hint_missing_packs() -> void:
+	var names := missing_packs_for(ProjectMgr.project)
+	if not names.is_empty():
+		set_status("この曲は「%s」の音源を使っています。ツール → 音源の追加 で入れると鳴ります" % "」「".join(names))
+
+
+## 曲が使っていて、まだ入っていない追加音源の名前
+static func missing_packs_for(p_project: SongProject) -> PackedStringArray:
+	var out := PackedStringArray()
+	for p in SoundPacks.PACKS:
+		if SoundPacks.is_available(p.id):
+			continue
+		var prefix: String = SoundPacks.RES_ROOT + p.id + "/"
+		if p_project.channels.any(func(c: ChannelData) -> bool: return c.sample_path.begins_with(prefix)):
+			out.append(p.name)
+	return out
 
 
 func _refresh_tools_menu() -> void:

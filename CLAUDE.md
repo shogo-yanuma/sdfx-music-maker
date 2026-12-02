@@ -54,6 +54,7 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_mcp` | MCP の JSON-RPC（initialize・tools/list・通知・エラー）と全ツールでの曲づくり・保存・書き出し、HTTP（Origin・GET・壊れた JSON） |
 | `test_sfz` | SFZ の解析（見出しの上書き・同じ行の opcode・音名・キースイッチ）、同梱オーケストラとギター・ベースの一覧・表示名・ブラウザ・チャンネル・書き出し・保存（音源が無ければ一部を飛ばす） |
 | `test_sample_edit` | サンプルの編集: エンジンの切り取り・逆再生・音量・ピッチ・チョップ・波形・立ち上がり・ノートごとの逆再生、画面の操作・Undo・ピアノロールへ並べる・保存・差し替えでリセット |
+| `test_sound_packs` | FLAC の読み込み・音源の置き場所の読み替え・zip からの展開（軽量版を除く）・失敗と取り消し・削除・「音源の追加」画面・ブラウザの案内・使っている音源が無い曲の案内（ダウンロードはしない） |
 | `test_ui_main` | メイン画面を組み立て、ステップのドラッグ・ノブ・ドロップ・ソロ・ベロシティ → Undo、起動時に前回のプロジェクトを開く |
 
 - テストは最後に `RESULT: PASS` / `FAIL` を出す。出力物は `tests/out/`（git 管理外）。
@@ -102,6 +103,11 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
   WAV は `FileAccess` で直接読むので動くが、**エクスポートしたアプリには入らない**（配布するときは別の扱いが必要）。
   マルチサンプルは `SfzInstrument` → エンジンの `load_multisample()`。同じ WAV は `load_wav_cached` で共有する。
   ギター・ベース（`samples/freepats`、FreePats、`tools/fetch_freepats.sh`）も同じ扱い（git 管理外・`.gdignore`・エクスポートに入らない）。
+- exe 向けには「ツール → 音源の追加」（`SoundPacks` / `SoundPackInstaller` / `SoundPackDialog`）が `user://sound_packs/<id>` にダウンロードする。
+  **曲に保存するパスは常に `res://samples/<id>/...`**。読むときは `SoundPacks.resolve()` を通す（`SfzInstrument.parse_file`・`ChannelLoader` は済み）。
+  テストでは `SoundPacks.user_root` / `dev_root` を tests/out に向ける（本物の user://sound_packs を触らない）。本当のダウンロードの確認は `tests/helpers/download_pack.gd`。
+- サンプルの読み込みは `decode_audio()`（先頭の `fLaC` で FLAC、それ以外は WAV）。FLAC は `thirdparty/dr_libs/dr_flac.h`（1 ファイルをそのまま置いている）。
+  テスト用の FLAC は `tools/make_test_flac.py` で作る（`tests/fixtures/`）。
 - チャンネルの音の読み込みは `ChannelLoader.load()` に一本化している（AudioEngine と SongRenderer の両方から）。
   サンプルの編集（`ChannelData` の sample_start / slices など）は非破壊で、エンジンの `load_sample_edit()` が加工した写しを作る。
   `slices` は配列なので、変えるときは `duplicate(true)` してから `update_channel` に渡す（Undo の履歴と共有しない）。

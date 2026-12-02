@@ -264,7 +264,7 @@ func _t_add_channel(a: Dictionary) -> Dictionary:
 		ch = ProjectMgr.add_synth_channel(name, preset)
 	else:
 		var path := str(a.get("sample_path", ""))
-		if path.is_empty() or not FileAccess.file_exists(path):
+		if path.is_empty() or not FileAccess.file_exists(SoundPacks.resolve(path)):
 			return {"error": "サンプルが見つかりません: %s" % path}
 		ch = ProjectMgr.add_channel(name, path)
 	return {"channel_id": ch.id, "name": ch.name, "mixer_track": ch.mixer_track}

@@ -29,7 +29,8 @@ tools/build_engine.sh               # 音声エンジンをビルド → bin/ �
 
 Windows の実行ファイルの書き出し: Godot に 4.7 のエクスポートテンプレートを入れ、`tools/build_engine.sh release` で
 release 版の DLL を作ってから、エディタの「プロジェクト → エクスポート」（プリセット「Windows Desktop」）で書き出す。
-書き出し先は `dist/`（git 管理外）。exe・.pck・DLL の 3 つを一緒に配る。オーケストラ音源（VSCO 2）は入らない。
+書き出し先は `dist/`（git 管理外）。exe・.pck・DLL の 3 つを一緒に配る。オーケストラ・ギター・ベースの音源は入らない
+（exe では「ツール → 音源の追加」でダウンロードする）。
 アイコンは `app/icon/icon.svg`（16・24 px 用は `icon_small.svg`）。描き直したら `"$GODOT" --headless --path . -s res://tools/make_icon.gd` で exe 用の `icon.ico` を作り直す。
 
 macOS ではショートカットの **Ctrl を Cmd に読み替える**（Cmd+S で保存、Cmd+ドラッグで範囲選択、Cmd+ホイールでズームなど）。
@@ -177,6 +178,19 @@ WAV のチャンネルを、元のファイルを変えずに（非破壊で）�
 ブラウザの「ギター・ベース（FreePats）」には、エレキギター（クリーン。強さ 2 段階・同じ音でも 4 種類の録音からランダム）と、
 エレキベース（指弾き・ピック）が並ぶ。使い方はオーケストラと同じ。`tools/fetch_freepats.sh` で取得する（7z 形式なので 7-Zip が必要）。
 
+### 音源の追加（ツール → 音源の追加）
+
+オーケストラ・ギター・ベースの音源を、アプリの中でダウンロードして入れる（Python や 7-Zip は不要。Godot の HTTPRequest と ZIPReader だけ）。
+エクスポートした exe ではこれで入れる。ブラウザに「＋ 音源を追加...」が出ているときは、それを押しても開く。
+
+- 置き場所はユーザーのデータフォルダ（`user://sound_packs/<id>`、Windows では `%APPDATA%\Godot\app_userdata\SDFX Music Maker\sound_packs`）。
+  入れた音源は画面の「消す」で消せる。
+- 曲には `res://samples/<id>/...` のパスを保存し、読むときに実際の場所へ読み替える（`SoundPacks.resolve()`）。
+  開発用に `samples/` に置いた音源（`tools/fetch_*.sh`）とダウンロードした音源のどちらでも、同じ曲が開ける。
+- ギター・ベースは FreePats の GitHub リポジトリから FLAC のまま落とす（約 130MB。音質は WAV と同じ）。
+  サンプルは WAV のほか FLAC も読める（ブラウザ・ファイルの選択・ドラッグ）。
+- 入れていない音源を使う曲を開くと、ステータスに入れ方を出す。
+
 ### 鍵盤での演奏と録音（上のバーの ● と「入力 ▼」）
 
 - MIDI キーボードはつなぐだけで、選択中のチャンネルが鳴る（起動後につないだら「入力 ▼」→「MIDI キーボードを再検出」）。
@@ -303,5 +317,6 @@ engine.get_synth_catalog()                                                  # �
 | `samples/vsco2/*`（`tools/fetch_vsco2.sh` で取得。リポジトリには含まない） | [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) | CC0 |
 | `samples/freepats/*`（`tools/fetch_freepats.sh` で取得。リポジトリには含まない） | [FreePats](https://freepats.zenvoid.org/ElectricGuitar/)（Electric Guitar FSBS Clean #1、Bass Guitar YR） | CC0 |
 | `gdextension/godot-cpp` | [godot-cpp](https://github.com/godotengine/godot-cpp)（submodule） | MIT |
+| `gdextension/thirdparty/dr_libs/dr_flac.h` | [dr_libs](https://github.com/mackron/dr_libs)（dr_flac、FLAC の読み込み） | パブリックドメイン / MIT-0 |
 | `gdextension/thirdparty/ogg` | [libogg](https://github.com/xiph/ogg) v1.3.5（submodule） | BSD 3-Clause（配布時は `COPYING` を同梱） |
 | `gdextension/thirdparty/vorbis` | [libvorbis](https://github.com/xiph/vorbis) v1.3.7（submodule） | BSD 3-Clause（配布時は `COPYING` を同梱） |

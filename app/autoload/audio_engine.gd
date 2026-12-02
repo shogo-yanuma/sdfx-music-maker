@@ -265,6 +265,15 @@ func _sync_samples() -> void:
 			_loaded.erase(id)
 
 
+## サンプルを全部読み込み直す（音源を入れた・消したとき。パスは同じでも中身の場所が変わるため）
+func reload_samples() -> void:
+	for id in _loaded:
+		stream.unload_sample(id)
+	_loaded.clear()
+	_preview_path = ""
+	_sync_samples()
+
+
 ## 再生中・停止中を問わず、SONG モードの開始位置を決める。再生中ならそこへ飛ぶ
 func set_song_start(p_tick: int) -> void:
 	song_start_tick = maxi(0, p_tick)

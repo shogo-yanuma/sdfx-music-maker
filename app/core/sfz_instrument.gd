@@ -53,11 +53,13 @@ static func preview_key(p_path: String) -> int:
 	return mid
 
 
+## p_path は曲に保存する形（res://samples/...）でよい。ダウンロードした音源なら実際の場所から読む
 static func parse_file(p_path: String) -> Dictionary:
-	var f := FileAccess.open(p_path, FileAccess.READ)
+	var real := SoundPacks.resolve(p_path)
+	var f := FileAccess.open(real, FileAccess.READ)
 	if f == null:
 		return {"zones": [], "error": "ファイルを開けません"}
-	return parse_text(f.get_as_text(), p_path.get_base_dir())
+	return parse_text(f.get_as_text(), real.get_base_dir())
 
 
 static func parse_text(p_text: String, p_base_dir: String) -> Dictionary:
@@ -226,7 +228,10 @@ static func vsco_display_name(p_file: String) -> String:
 ## 系統 → 楽器 → 奏法の一覧 [[系統名, [[楽器名, [[奏法名, パス], ...]], ...]], ...]（キースイッチ版の -KS は除く）
 ## 奏法が 1 つで名前も無い楽器（ハープなど）は [楽器名, [["", パス]]]
 static func vsco_catalog() -> Array:
-	var d := DirAccess.open(VSCO_DIR)
+	var real := SoundPacks.dir_of("vsco2") # 開発用の samples か、ダウンロードした場所
+	if real.is_empty():
+		return []
+	var d := DirAccess.open(real)
 	if d == null:
 		return []
 	var files := Array(d.get_files()).filter(func(f: String) -> bool: return is_sfz(f) and not f.get_basename().ends_with("-KS"))
@@ -268,46 +273,51 @@ static func vsco_flat() -> Array:
 # ------------------------------------------------------------
 
 const FREEPATS_DIR := "res://samples/freepats"
-## フォルダ名 → 表示名（並びもこの順）
+## SFZ のファイル名の先頭 → 表示名（並びもこの順）。軽量版（small）は使わない
 const FREEPATS_NAMES := [
-	["guitar_clean", "エレキギター（クリーン）"],
-	["bass_finger", "エレキベース（指弾き）"],
-	["bass_pick", "エレキベース（ピック）"],
+	["EGuitarFSBS-clean", "エレキギター（クリーン）"],
+	["FingerBassYR", "エレキベース（指弾き）"],
+	["PickedBassYR", "エレキベース（ピック）"],
 ]
 
 
-## [[表示名, SFZ のパス], ...]（取得していなければ空。知らないフォルダはフォルダ名で後ろに並べる）
+## [[表示名, SFZ のパス（res://samples/freepats/...）], ...]。取得していなければ空。
+## フォルダの分け方は問わない（tools/fetch_freepats.sh と「音源の追加」で違うため）。知らない SFZ はファイル名で後ろに並べる
 static func freepats_catalog() -> Array:
-	var d := DirAccess.open(FREEPATS_DIR)
-	if d == null:
+	var real := SoundPacks.dir_of("freepats")
+	if real.is_empty():
 		return []
-	var dirs := Array(d.get_directories()).filter(func(n: String) -> bool: return not n.begins_with("."))
-	var order := FREEPATS_NAMES.map(func(e: Array) -> String: return e[0])
-	dirs.sort_custom(func(a: String, b: String) -> bool:
-		var ia := order.find(a)
-		var ib := order.find(b)
-		ia = ia if ia >= 0 else 1000
-		ib = ib if ib >= 0 else 1000
-		return ia < ib if ia != ib else a < b)
-	var out := []
-	for dir in dirs:
-		var sub := DirAccess.open(FREEPATS_DIR.path_join(dir))
+	var found := [] # [並び順, 表示名, パス]
+	var d := DirAccess.open(real)
+	for dir in d.get_directories():
+		if dir.begins_with("."):
+			continue
+		var sub := DirAccess.open(real.path_join(dir))
 		if sub == null:
 			continue
 		for f in sub.get_files():
-			if is_sfz(f):
-				out.append([freepats_display_name(FREEPATS_DIR.path_join(dir).path_join(f)), FREEPATS_DIR.path_join(dir).path_join(f)])
-				break
-	return out
+			if not is_sfz(f) or f.containsn("small"):
+				continue
+			var path := FREEPATS_DIR.path_join(dir).path_join(f)
+			found.append([_freepats_order(f), freepats_display_name(path), path])
+	found.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] if a[0] != b[0] else a[1] < b[1])
+	return found.map(func(e: Array) -> Array: return [e[1], e[2]])
 
 
-## "res://samples/freepats/bass_pick/PickedBassYR 20190930.sfz" → "エレキベース（ピック）"
+## "res://samples/freepats/bass/PickedBassYR 20190930.sfz" → "エレキベース（ピック）"
 static func freepats_display_name(p_path: String) -> String:
-	var dir := p_path.get_base_dir().get_file()
+	var f := p_path.get_file()
 	for e in FREEPATS_NAMES:
-		if e[0] == dir:
+		if f.begins_with(e[0]):
 			return e[1]
-	return dir
+	return f.get_basename()
+
+
+static func _freepats_order(p_file: String) -> int:
+	for i in FREEPATS_NAMES.size():
+		if p_file.begins_with(FREEPATS_NAMES[i][0]):
+			return i
+	return 1000
 
 
 ## 同梱の生楽器（オーケストラ＋ギター・ベース）を平らにしたもの [{family, name, path}]（MCP の get_catalog 用）

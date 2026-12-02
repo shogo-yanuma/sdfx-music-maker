@@ -39,6 +39,7 @@ add_library(sfx_engine SHARED
     src/synth.cpp
     src/ogg_writer.cpp
     src/wav_loader.cpp
+    src/flac_loader.cpp
     src/sample_edit.cpp
     src/sfx_engine_stream.cpp
 )

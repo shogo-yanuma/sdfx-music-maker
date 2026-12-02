@@ -95,7 +95,7 @@ bool SfxEngineStream::load_sample(int p_id, const String &p_path, int p_root_key
 	}
 	auto smp = std::make_shared<sfx::SampleData>();
 	std::string err;
-	if (!sfx::decode_wav(bytes.ptr(), (size_t)bytes.size(), *smp, err)) {
+	if (!sfx::decode_audio(bytes.ptr(), (size_t)bytes.size(), *smp, err)) {
 		UtilityFunctions::push_error("SfxEngineStream: ", p_path, ": ", String(err.c_str()));
 		return false;
 	}
@@ -122,7 +122,7 @@ sfx::SamplePtr SfxEngineStream::load_wav_cached(const String &p_path, String &r_
 	}
 	auto smp = std::make_shared<sfx::SampleData>();
 	std::string err;
-	if (!sfx::decode_wav(bytes.ptr(), (size_t)bytes.size(), *smp, err)) {
+	if (!sfx::decode_audio(bytes.ptr(), (size_t)bytes.size(), *smp, err)) {
 		r_error = p_path + String(": ") + String(err.c_str());
 		return nullptr;
 	}

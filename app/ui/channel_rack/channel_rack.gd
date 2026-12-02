@@ -188,7 +188,7 @@ func _make_wav_dialog(p_multi: bool) -> FileDialog:
 	d.access = FileDialog.ACCESS_FILESYSTEM
 	d.use_native_dialog = true
 	d.file_mode = FileDialog.FILE_MODE_OPEN_FILES if p_multi else FileDialog.FILE_MODE_OPEN_FILE
-	d.filters = PackedStringArray(["*.wav ; WAV"])
+	d.filters = PackedStringArray(["*.wav, *.flac ; WAV / FLAC"])
 	return d
 
 

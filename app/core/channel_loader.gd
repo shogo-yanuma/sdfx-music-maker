@@ -21,9 +21,9 @@ static func load(p_engine: SfxEngineStream, p_ch: ChannelData) -> bool:
 	elif SfzInstrument.is_sfz(p_ch.sample_path):
 		ok = SfzInstrument.load_into(p_engine, p_ch.id, p_ch.sample_path) > 0
 	elif p_ch.has_edits():
-		ok = p_engine.load_sample_edit(p_ch.id, p_ch.sample_path, p_ch.edit_options())
+		ok = p_engine.load_sample_edit(p_ch.id, SoundPacks.resolve(p_ch.sample_path), p_ch.edit_options())
 	else:
-		ok = p_engine.load_sample(p_ch.id, p_ch.sample_path, p_ch.root_key, p_ch.one_shot, p_ch.release)
+		ok = p_engine.load_sample(p_ch.id, SoundPacks.resolve(p_ch.sample_path), p_ch.root_key, p_ch.one_shot, p_ch.release)
 	if not ok:
 		p_engine.unload_sample(p_ch.id)
 	return ok
