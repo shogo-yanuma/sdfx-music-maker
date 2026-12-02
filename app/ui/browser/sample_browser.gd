@@ -29,6 +29,8 @@ static func is_sample_file(p_path: String) -> bool:
 static func display_name(p_path: String) -> String:
 	if SfzInstrument.is_sfz(p_path) and p_path.begins_with(SfzInstrument.VSCO_DIR):
 		return SfzInstrument.vsco_display_name(p_path)
+	if SfzInstrument.is_sfz(p_path) and p_path.begins_with(SfzInstrument.FREEPATS_DIR):
+		return SfzInstrument.freepats_display_name(p_path)
 	return p_path.get_file().get_basename()
 
 
@@ -100,6 +102,7 @@ func refresh() -> void:
 	var root := _tree.create_item()
 	_add_root(root, "同梱サンプル", BUILTIN_ROOT, false)
 	_add_orchestra(root)
+	_add_guitars(root)
 	for dir in AppSettings.browser_folders():
 		_add_root(root, dir.get_file() if not dir.get_file().is_empty() else dir, dir, true)
 
@@ -144,6 +147,22 @@ func _add_orchestra(p_parent: TreeItem) -> void:
 				item.set_metadata(0, art[1])
 
 
+## ギター・ベース（FreePats）: 楽器ごとに 1 項目（元の WAV は見せない）
+func _add_guitars(p_parent: TreeItem) -> void:
+	var cat := SfzInstrument.freepats_catalog()
+	if cat.is_empty():
+		return
+	var root := _tree.create_item(p_parent)
+	root.set_text(0, "ギター・ベース（FreePats）")
+	root.set_tooltip_text(0, "ギター・ベースのマルチサンプル音源（CC0）。音域・強さごとに録音を切り替えて鳴らします")
+	root.collapsed = true
+	for e in cat:
+		var item := _tree.create_item(root)
+		item.set_text(0, e[0])
+		item.set_tooltip_text(0, "%s\n%s\nクリック: 試聴 / チャンネルラックへドラッグ: チャンネルに追加" % [e[0], (e[1] as String).get_file()])
+		item.set_metadata(0, e[1])
+
+
 func _scan(p_dir: String, p_parent: TreeItem, p_depth: int) -> void:
 	var dir := DirAccess.open(p_dir)
 	if dir == null or p_depth > 6:
@@ -151,8 +170,8 @@ func _scan(p_dir: String, p_parent: TreeItem, p_depth: int) -> void:
 	for d in dir.get_directories():
 		if d.begins_with("."):
 			continue
-		if p_dir.path_join(d) == SfzInstrument.VSCO_DIR:
-			continue # オーケストラは別の見出しで楽器ごとに出す
+		if SfzInstrument.is_bundled_instrument_dir(p_dir.path_join(d)):
+			continue # オーケストラ・ギター・ベースは別の見出しで楽器ごとに出す
 		var item := _tree.create_item(p_parent)
 		item.set_text(0, d)
 		item.collapsed = p_depth >= 1

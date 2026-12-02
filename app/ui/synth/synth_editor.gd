@@ -30,6 +30,7 @@ func _ready() -> void:
 	var names := SynthCatalog.preset_names()
 	for i in names.size():
 		pm.add_item(names[i], i)
+	_hook_preview(pm)
 	pm.id_pressed.connect(func(i: int) -> void:
 		var ch := _channel()
 		if ch:
@@ -95,11 +96,22 @@ func _build_empty() -> Control:
 	var names := SynthCatalog.preset_names()
 	for i in names.size():
 		add.get_popup().add_item(names[i], i)
+	_hook_preview(add.get_popup())
 	add.get_popup().id_pressed.connect(func(i: int) -> void:
 		var n: String = SynthCatalog.preset_names()[i]
 		ProjectMgr.add_synth_channel(n if n != "初期化" else "Synth", n))
 	v.add_child(add)
 	return v
+
+
+## プリセットの一覧（項目の id = プリセットの番号）で、マウスが乗った音色を試聴する
+func _hook_preview(p_menu: PopupMenu) -> void:
+	UiUtil.on_menu_hover(p_menu, func(i: int) -> void:
+		if i >= 0:
+			AudioEngine.preview_synth_preset_soon(SynthCatalog.preset_names()[i])
+		else:
+			AudioEngine.cancel_synth_preview())
+	p_menu.popup_hide.connect(AudioEngine.cancel_synth_preview)
 
 
 func _channel() -> ChannelData:

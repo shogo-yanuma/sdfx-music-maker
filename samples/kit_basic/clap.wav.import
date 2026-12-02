@@ -1,24 +1,3 @@
 [remap]
 
-importer="wav"
-type="AudioStreamWAV"
-uid="uid://bjyvic0331xmf"
-path="res://.godot/imported/clap.wav-67d642c9f72eb137a16788e6bcd5be11.sample"
-
-[deps]
-
-source_file="res://samples/kit_basic/clap.wav"
-dest_files=["res://.godot/imported/clap.wav-67d642c9f72eb137a16788e6bcd5be11.sample"]
-
-[params]
-
-force/8_bit=false
-force/mono=false
-force/max_rate=false
-force/max_rate_hz=44100
-edit/trim=false
-edit/normalize=false
-edit/loop_mode=0
-edit/loop_begin=0
-edit/loop_end=-1
-compress/mode=2
+importer="keep"

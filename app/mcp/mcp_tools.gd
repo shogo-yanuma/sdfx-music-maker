@@ -191,7 +191,7 @@ func _t_get_catalog(_a: Dictionary) -> Dictionary:
 		"synth_presets": SynthCatalog.preset_names(),
 		"synth_params": synth_params,
 		"effects": effects,
-		"samples": _list_samples("res://samples").filter(func(s: String) -> bool: return not s.begins_with(SfzInstrument.VSCO_DIR)),
+		"samples": _list_samples("res://samples").filter(func(s: String) -> bool: return not s.begins_with(SfzInstrument.VSCO_DIR) and not s.begins_with(SfzInstrument.FREEPATS_DIR)),
 		"orchestra": _orchestra(),
 		"automation_targets": [
 			{"kind": "mixer_volume", "track": "ミキサートラック番号", "value": "倍率 0..2（1 = 0dB）"},
@@ -204,9 +204,9 @@ func _t_get_catalog(_a: Dictionary) -> Dictionary:
 	}
 
 
-## 同梱オーケストラ（生楽器のマルチサンプル）。add_channel の kind=sample, sample_path=path で使う
+## 同梱の生楽器（オーケストラ・ギター・ベースのマルチサンプル）。add_channel の kind=sample, sample_path=path で使う
 func _orchestra() -> Array:
-	return SfzInstrument.vsco_flat().map(func(o: Dictionary) -> Dictionary: return {"family": o.family, "name": o.name, "path": o.path})
+	return SfzInstrument.instruments_flat()
 
 
 func _param_summary(pi: Dictionary) -> Dictionary:

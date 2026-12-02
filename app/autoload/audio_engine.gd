@@ -10,6 +10,8 @@ signal song_start_changed(tick: int)
 signal metronome_changed(on: bool)
 
 const PREVIEW_SAMPLE_ID := 1_000_000 ## ブラウザでの試聴用
+const PREVIEW_SYNTH_ID := 1_000_001 ## シンセのプリセットの試聴用（メニューで選んでいる間）
+const SYNTH_PREVIEW_DELAY := 0.12 ## メニューの上をなぞっただけで次々鳴らないよう、止まってから鳴らすまでの秒数
 
 var stream := SfxEngineStream.new()
 var play_mode := PlayMode.PATTERN
@@ -22,6 +24,8 @@ var _play_started_msec := 0
 var _loop_start := 0
 var _loop_end := 0
 var _preview_path := ""
+var _synth_preview_timer := Timer.new()
+var _synth_preview_name := ""
 var _automation_active := false
 var metronome := false ## 再生中に拍ごとにクリックを鳴らす（書き出しには入らない）
 var _count_in_ticks := 0 ## 今回の再生のカウントインの長さ（tick）。0 ならカウントインなし
@@ -35,6 +39,9 @@ func _ready() -> void:
 	_player.name = "EnginePlayer"
 	add_child(_player)
 	_player.play()
+	_synth_preview_timer.one_shot = true
+	_synth_preview_timer.timeout.connect(func() -> void: preview_synth_preset(_synth_preview_name))
+	add_child(_synth_preview_timer)
 	metronome = bool(AppSettings.get_value("transport", "metronome", false))
 	stream.set_metronome(metronome)
 	stream.set_metronome_volume(0.5)
@@ -156,6 +163,30 @@ func preview_channel(p_channel: ChannelData, p_key := 60, p_length_ticks := -1, 
 	var length := p_length_ticks if p_length_ticks >= 0 else ProjectMgr.project.ppq / 2
 	var vel := p_velocity if p_velocity >= 0.0 else 1.0
 	stream.preview_note(p_channel.id, p_key, vel * p_channel.volume, length, p_channel.mixer_track, vel, p_reverse)
+
+
+## シンセのプリセットを、チャンネルを作らずに 1 拍鳴らす（ベースは低い音で）
+func preview_synth_preset(p_name: String) -> void:
+	_synth_preview_timer.stop()
+	if not SynthCatalog.preset_names().has(p_name):
+		return
+	stream.set_synth(PREVIEW_SYNTH_ID, SynthCatalog.preset_params(p_name))
+	stream.preview_note(PREVIEW_SYNTH_ID, synth_preview_key(p_name), 0.8, ProjectMgr.project.ppq)
+
+
+## メニューの項目にマウスが乗ったとき用。少し止まってから鳴らす（なぞっている途中の項目は鳴らさない）
+func preview_synth_preset_soon(p_name: String) -> void:
+	_synth_preview_name = p_name
+	_synth_preview_timer.start(SYNTH_PREVIEW_DELAY)
+
+
+## メニューを閉じた・プリセット以外の項目に移ったとき
+func cancel_synth_preview() -> void:
+	_synth_preview_timer.stop()
+
+
+static func synth_preview_key(p_name: String) -> int:
+	return 36 if p_name.containsn("bass") else 60
 
 
 func preview_file(p_path: String) -> void:

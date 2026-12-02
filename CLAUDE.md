@@ -45,14 +45,14 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_mixer_engine` | エンジン単体のミキサー（振り分け・音量・パン・メーター）と各エフェクト（コーラス・フランジャー・フェイザー・ビットクラッシャー・トランスゲートを含む）・サイドチェイン |
 | `test_mixer` | ミキサー画面の操作・エフェクトのコピーと貼り付け・Undo・再生中のメーター・保存と読み込み |
 | `test_synth_engine` | エンジン単体のシンセ（音程・リリース・フィルター・ユニゾン・LFO 同期・モノとグライド・全プリセットが鳴って発散しないこと） |
-| `test_synth` | シンセのチャンネルの追加・つまみと Undo・プリセット・再生・保存 |
+| `test_synth` | シンセのプリセットをメニューで選んでいる間の試聴・チャンネルの追加・つまみと Undo・プリセット・再生・保存 |
 | `test_export` | 曲の描画・OGG/WAV・ファイル名・ソロ・書き出し画面（書き出し先は tests/out） |
 | `test_automation_engine` | エンジン単体のオートメーション（音量・パン・エフェクト・シンセ・チャンネルの音量とピッチ） |
 | `test_automation` | オートメーションの作成・曲線の編集と Undo・プレイリスト・再生・保存・書き出し |
 | `test_live_input` | 鍵盤の演奏（PC キーボード・MIDI）・録音と Undo・カウントイン・メトロノーム・トランスポートの ● と入力メニュー |
 | `test_midi_import` | MIDI の解析（フォーマット 0/1・ランニングステータス）・パターンへの分割と使い回し・取り込みと Undo・ダイアログ |
 | `test_mcp` | MCP の JSON-RPC（initialize・tools/list・通知・エラー）と全ツールでの曲づくり・保存・書き出し、HTTP（Origin・GET・壊れた JSON） |
-| `test_sfz` | SFZ の解析（見出しの上書き・同じ行の opcode・音名・キースイッチ）、同梱オーケストラの一覧・表示名・ブラウザ・チャンネル・書き出し・保存（音源が無ければ一部を飛ばす） |
+| `test_sfz` | SFZ の解析（見出しの上書き・同じ行の opcode・音名・キースイッチ）、同梱オーケストラとギター・ベースの一覧・表示名・ブラウザ・チャンネル・書き出し・保存（音源が無ければ一部を飛ばす） |
 | `test_sample_edit` | サンプルの編集: エンジンの切り取り・逆再生・音量・ピッチ・チョップ・波形・立ち上がり・ノートごとの逆再生、画面の操作・Undo・ピアノロールへ並べる・保存・差し替えでリセット |
 | `test_ui_main` | メイン画面を組み立て、ステップのドラッグ・ノブ・ドロップ・ソロ・ベロシティ → Undo、起動時に前回のプロジェクトを開く |
 
@@ -101,6 +101,7 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 - オーケストラ音源（`samples/vsco2`、VSCO 2 CE）は**git 管理外**で `.gdignore` を置いている（3000 個の WAV を Godot に取り込ませない）。
   WAV は `FileAccess` で直接読むので動くが、**エクスポートしたアプリには入らない**（配布するときは別の扱いが必要）。
   マルチサンプルは `SfzInstrument` → エンジンの `load_multisample()`。同じ WAV は `load_wav_cached` で共有する。
+  ギター・ベース（`samples/freepats`、FreePats、`tools/fetch_freepats.sh`）も同じ扱い（git 管理外・`.gdignore`・エクスポートに入らない）。
 - チャンネルの音の読み込みは `ChannelLoader.load()` に一本化している（AudioEngine と SongRenderer の両方から）。
   サンプルの編集（`ChannelData` の sample_start / slices など）は非破壊で、エンジンの `load_sample_edit()` が加工した写しを作る。
   `slices` は配列なので、変えるときは `duplicate(true)` してから `update_channel` に渡す（Undo の履歴と共有しない）。
@@ -108,6 +109,9 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 - 同梱サンプルを足すときは `tools/import_samples.py`（16bit 化・無音カット・正規化）を通し、
   音程楽器は `--detect-pitch` で原音を実測して samples.cfg に書く。**VCSL はファイル名の音名と
   実際の高さが 1〜2 オクターブずれているものが多い**（実測で確認済み）。
+- **同梱サンプルの WAV の `.import` は `importer="keep"`**（変換せずそのまま書き出しに入れる）。エンジンは元の WAV を
+  `FileAccess` で直接読むので、Godot の既定（wav に変換）のままだとエクスポートした exe で無音になる。
+  新しく足した WAV も `.import` を keep に書き換えること。`samples.cfg` などは export_presets.cfg の include_filter で入れている。
 
 ## 音声エンジンの約束ごと
 

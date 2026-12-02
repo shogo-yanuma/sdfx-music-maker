@@ -57,6 +57,13 @@ func _ready() -> void:
 	var presets := SynthCatalog.preset_names()
 	for i in presets.size():
 		ap.add_item("シンセ: %s" % presets[i], 100 + i)
+	# 選んでいる間（マウスが乗った項目）のシンセを試聴する
+	UiUtil.on_menu_hover(ap, func(id: int) -> void:
+		if id >= 100:
+			AudioEngine.preview_synth_preset_soon(SynthCatalog.preset_names()[id - 100])
+		else:
+			AudioEngine.cancel_synth_preview())
+	ap.popup_hide.connect(AudioEngine.cancel_synth_preview)
 	ap.id_pressed.connect(func(id: int) -> void:
 		if id == 0:
 			_add_dialog.popup_centered_ratio(0.6)

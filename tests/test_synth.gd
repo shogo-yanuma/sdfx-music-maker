@@ -36,6 +36,7 @@ func _run() -> void:
 	rack = main.find_children("*", "ChannelRack", true, false)[0]
 
 	_test_empty_state()
+	await _test_menu_preview()
 	var ch := _test_add_from_rack()
 	_test_knob(ch)
 	_test_option(ch)
@@ -186,3 +187,70 @@ func _test_undo_add() -> void:
 	_check(track > 0 and pm.project.mixer_track(track).name == "Bass", "インサートの名前を引き継ぐ")
 	um.undo()
 	_check(pm.project.channels.size() == before and pm.project.mixer_track(track).has_default_name(track), "Undo でチャンネルもトラック名も戻る")
+
+
+func _voices_within(p_sec: float) -> bool:
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < int(p_sec * 1000):
+		await create_timer(0.02).timeout
+		if engine.stream.get_active_voice_count() > 0:
+			return true
+	return false
+
+
+## 開いたメニューの中でマウスを動かし、id の項目に乗せる（本物のマウスと同じく、メインのウィンドウへの入力で。
+## 動きの速さが 0 の移動は PopupMenu が無視するので velocity も付ける）。乗せられたら true
+func _hover_item(p_menu: PopupMenu, p_id: int) -> bool:
+	var target := p_menu.get_item_index(p_id)
+	var y := 2.0
+	while y < p_menu.size.y:
+		var ev := InputEventMouseMotion.new()
+		ev.position = Vector2(p_menu.position) + Vector2(20, y)
+		ev.global_position = ev.position
+		ev.relative = Vector2(0, 2)
+		ev.velocity = Vector2(0, 100)
+		root.push_input(ev)
+		await process_frame
+		if p_menu.get_focused_item() == target:
+			return true
+		y += 2.0
+	return false
+
+
+func _test_menu_preview() -> void:
+	print("[preview] メニューでプリセットを選んでいる間に試聴する（マウスを乗せる）")
+	var add: MenuButton = rack.find_child("AddChannel", true, false)
+	var pop := add.get_popup()
+	var before: int = pm.project.channels.size()
+	# ヘッドレスはウィンドウが小さくメニューが途中までしか見えないので、いちばん上のプリセット（初期化）に乗せる
+	var pad_id := 100 + Array(SynthCatalog.preset_names()).find("初期化")
+	engine.stream.all_notes_off()
+	await create_timer(0.3).timeout
+	pop.popup(Rect2i(0, 0, 0, 0))
+	await process_frame
+	_check(await _hover_item(pop, pad_id), "メニューのプリセットにマウスを乗せられる")
+	await process_frame
+	_check(engine.stream.get_active_voice_count() == 0, "乗せた瞬間はまだ鳴らさない（なぞっただけで鳴らないように）")
+	_check(await _voices_within(1.0), "少し止まると、乗せたプリセットが鳴る")
+	_check(pm.project.channels.size() == before, "チャンネルは増えない")
+	_check(engine.synth_preview_key("Wobble Bass") == 36 and engine.synth_preview_key("Pad") == 60, "ベースは低い音で鳴らす")
+
+	# 「サンプルを選ぶ...」に移ったら取り消す
+	engine.stream.all_notes_off()
+	await create_timer(0.3).timeout
+	await _hover_item(pop, 101)
+	await _hover_item(pop, 0)
+	_check(not await _voices_within(0.4), "プリセット以外の項目に移ったら鳴らさない")
+	# 乗せてすぐ閉じたら鳴らさない
+	await _hover_item(pop, 101)
+	pop.hide()
+	_check(not await _voices_within(0.4), "メニューを閉じたら鳴らさない")
+
+	# シンセの編集画面の「プリセット ▼」でも（音色は変えない）
+	var ed_pop: PopupMenu = editor._preset.get_popup()
+	ed_pop.popup(Rect2i(0, 0, 0, 0))
+	await process_frame
+	_check(await _hover_item(ed_pop, 1), "編集画面のプリセット一覧にも乗せられる")
+	_check(await _voices_within(1.0), "編集画面のプリセット一覧でも試聴できる")
+	ed_pop.hide()
+	engine.stream.all_notes_off()

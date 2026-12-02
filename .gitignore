@@ -23,6 +23,11 @@ __pycache__/
 
 # 大きい外部音源（tools/fetch_vsco2.sh で取得。CC0）
 samples/vsco2/
+samples/freepats/
 
 # 手元の試作プロジェクト
 test_projects/
+
+# エクスポートした exe（dist/.gdignore だけ管理する）
+dist/*
+!dist/.gdignore

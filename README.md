@@ -24,8 +24,12 @@ tools/build_engine.sh               # 音声エンジンをビルド → bin/ �
 
 ライブラリが無い状態で Godot エディタを開くと `SfxEngineStream` が見つからないエラーになる。
 
-オーケストラ音源（任意、約 3.1GB）: `tools/fetch_vsco2.sh`。テスト: `tools/run_tests.sh`（Godot は環境変数 `GODOT` で指定。
+オーケストラ音源（任意、約 3.1GB）: `tools/fetch_vsco2.sh`。ギター・ベース（任意、約 650MB、要 7-Zip）: `tools/fetch_freepats.sh`。テスト: `tools/run_tests.sh`（Godot は環境変数 `GODOT` で指定。
 無ければ PATH の `godot`、macOS は `/Applications/Godot*.app`、Windows は `~/tools/Godot_v4.7-stable_win64/` を探す）。
+
+Windows の実行ファイルの書き出し: Godot に 4.7 のエクスポートテンプレートを入れ、`tools/build_engine.sh release` で
+release 版の DLL を作ってから、エディタの「プロジェクト → エクスポート」（プリセット「Windows Desktop」）で書き出す。
+書き出し先は `dist/`（git 管理外）。exe・.pck・DLL の 3 つを一緒に配る。オーケストラ音源（VSCO 2）は入らない。
 
 macOS ではショートカットの **Ctrl を Cmd に読み替える**（Cmd+S で保存、Cmd+ドラッグで範囲選択、Cmd+ホイールでズームなど）。
 Ctrl+クリックは macOS では右クリックとして扱われるため。F5〜F12 はキーボードの設定によっては fn を押しながら使う。
@@ -72,6 +76,7 @@ gdextension/
     └── sample_edit.*        サンプルの非破壊編集（切り取り・逆再生・フェード）・波形・立ち上がりの検出
 samples/          同梱音源。各フォルダの samples.cfg に原音の鍵盤・ワンショット・リリースを書く
   vsco2/          オーケストラ音源 VSCO 2 CE（CC0、約 3.1GB）。git 管理外。tools/fetch_vsco2.sh で取得
+  freepats/       ギター・ベース音源 FreePats（CC0、約 650MB）。git 管理外。tools/fetch_freepats.sh で取得
 tests/            ヘッドレスで回す検証スクリプト（tools/run_tests.sh で一括実行）
 tools/            ビルド・素材生成スクリプト
 docs/             計画と設計メモ
@@ -167,6 +172,9 @@ WAV のチャンネルを、元のファイルを変えずに（非破壊で）�
   1 つの録音の高さをずらすより自然に鳴る。ピアノロールのベロシティで、弱く・強く吹いた録音が切り替わる。
 - 中身は SFZ 形式（`.sfz`）。ほかの SFZ 音源も、フォルダをブラウザに追加すれば同じように使える（対応する opcode は `SfzInstrument` の説明）。
 - 音源は大きいので git に入れていない。別の PC では `tools/fetch_vsco2.sh` で取得する。
+
+ブラウザの「ギター・ベース（FreePats）」には、エレキギター（クリーン。強さ 2 段階・同じ音でも 4 種類の録音からランダム）と、
+エレキベース（指弾き・ピック）が並ぶ。使い方はオーケストラと同じ。`tools/fetch_freepats.sh` で取得する（7z 形式なので 7-Zip が必要）。
 
 ### 鍵盤での演奏と録音（上のバーの ● と「入力 ▼」）
 
@@ -292,6 +300,7 @@ engine.get_synth_catalog()                                                  # �
 | `samples/kit_basic/*` | `tools/gen_kit_basic.py` で合成（自作） | CC0 |
 | `samples/vcsl/*` | [VCSL](https://github.com/sgossner/VCSL)（一覧は `samples/vcsl/README.md`） | CC0 |
 | `samples/vsco2/*`（`tools/fetch_vsco2.sh` で取得。リポジトリには含まない） | [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) | CC0 |
+| `samples/freepats/*`（`tools/fetch_freepats.sh` で取得。リポジトリには含まない） | [FreePats](https://freepats.zenvoid.org/ElectricGuitar/)（Electric Guitar FSBS Clean #1、Bass Guitar YR） | CC0 |
 | `gdextension/godot-cpp` | [godot-cpp](https://github.com/godotengine/godot-cpp)（submodule） | MIT |
 | `gdextension/thirdparty/ogg` | [libogg](https://github.com/xiph/ogg) v1.3.5（submodule） | BSD 3-Clause（配布時は `COPYING` を同梱） |
 | `gdextension/thirdparty/vorbis` | [libvorbis](https://github.com/xiph/vorbis) v1.3.7（submodule） | BSD 3-Clause（配布時は `COPYING` を同梱） |

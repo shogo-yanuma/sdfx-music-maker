@@ -261,3 +261,63 @@ static func vsco_flat() -> Array:
 				out.append({"family": fam[0], "instrument": inst[0], "articulation": art[0],
 					"name": inst[0] + (": " + art[0] if art[0] != "" else ""), "path": art[1]})
 	return out
+
+
+# ------------------------------------------------------------
+# ギター・ベース（FreePats、CC0。tools/fetch_freepats.sh で取得）
+# ------------------------------------------------------------
+
+const FREEPATS_DIR := "res://samples/freepats"
+## フォルダ名 → 表示名（並びもこの順）
+const FREEPATS_NAMES := [
+	["guitar_clean", "エレキギター（クリーン）"],
+	["bass_finger", "エレキベース（指弾き）"],
+	["bass_pick", "エレキベース（ピック）"],
+]
+
+
+## [[表示名, SFZ のパス], ...]（取得していなければ空。知らないフォルダはフォルダ名で後ろに並べる）
+static func freepats_catalog() -> Array:
+	var d := DirAccess.open(FREEPATS_DIR)
+	if d == null:
+		return []
+	var dirs := Array(d.get_directories()).filter(func(n: String) -> bool: return not n.begins_with("."))
+	var order := FREEPATS_NAMES.map(func(e: Array) -> String: return e[0])
+	dirs.sort_custom(func(a: String, b: String) -> bool:
+		var ia := order.find(a)
+		var ib := order.find(b)
+		ia = ia if ia >= 0 else 1000
+		ib = ib if ib >= 0 else 1000
+		return ia < ib if ia != ib else a < b)
+	var out := []
+	for dir in dirs:
+		var sub := DirAccess.open(FREEPATS_DIR.path_join(dir))
+		if sub == null:
+			continue
+		for f in sub.get_files():
+			if is_sfz(f):
+				out.append([freepats_display_name(FREEPATS_DIR.path_join(dir).path_join(f)), FREEPATS_DIR.path_join(dir).path_join(f)])
+				break
+	return out
+
+
+## "res://samples/freepats/bass_pick/PickedBassYR 20190930.sfz" → "エレキベース（ピック）"
+static func freepats_display_name(p_path: String) -> String:
+	var dir := p_path.get_base_dir().get_file()
+	for e in FREEPATS_NAMES:
+		if e[0] == dir:
+			return e[1]
+	return dir
+
+
+## 同梱の生楽器（オーケストラ＋ギター・ベース）を平らにしたもの [{family, name, path}]（MCP の get_catalog 用）
+static func instruments_flat() -> Array:
+	var out := vsco_flat().map(func(o: Dictionary) -> Dictionary: return {"family": o.family, "name": o.name, "path": o.path})
+	for e in freepats_catalog():
+		out.append({"family": "ギター・ベース", "name": e[0], "path": e[1]})
+	return out
+
+
+## 同梱の大きい外部音源のフォルダか（ブラウザの「同梱サンプル」には出さず、楽器ごとの見出しで出す）
+static func is_bundled_instrument_dir(p_dir: String) -> bool:
+	return p_dir == VSCO_DIR or p_dir == FREEPATS_DIR

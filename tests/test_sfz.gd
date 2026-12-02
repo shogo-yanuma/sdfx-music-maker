@@ -1,6 +1,6 @@
 extends SceneTree
 ## SFZ（マルチサンプル楽器）: 解析（見出しの上書き・同じ行の opcode・音名・キースイッチ・リリーストリガー）、
-## 同梱オーケストラ（VSCO 2 CE。無い環境では飛ばす）の一覧・表示名、ブラウザからのチャンネル追加・再生・書き出し。
+## 同梱オーケストラ（VSCO 2 CE）とギター・ベース（FreePats。どちらも無い環境では飛ばす）の一覧・表示名、ブラウザからのチャンネル追加・再生・書き出し。
 ## 実行: Godot --headless --path . -s res://tests/test_sfz.gd
 ## （autoload を参照する UI クラスは型注釈に書かない。CLAUDE.md 参照）
 
@@ -34,6 +34,7 @@ func _run() -> void:
 	engine = root.get_node("AudioEngine")
 	await process_frame
 	await _test_channel_and_playback()
+	await _test_freepats()
 	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
 	quit(1 if _failed > 0 else 0)
 
@@ -182,3 +183,67 @@ func _test_channel_and_playback() -> void:
 	var cat: Dictionary = await tools.call_tool("get_catalog", {})
 	_check((cat.orchestra as Array).any(func(o: Dictionary) -> bool: return o.name == "トランペット: ロングトーン" and o.path == path), "MCP の get_catalog に orchestra")
 	_check(not (cat.samples as Array).any(func(s: String) -> bool: return s.begins_with(SfzInstrument.VSCO_DIR)), "samples には元の WAV を出さない")
+
+
+func _test_freepats() -> void:
+	print("[freepats] ギター・ベース（FreePats）")
+	_check(SfzInstrument.freepats_display_name(SfzInstrument.FREEPATS_DIR + "/bass_pick/PickedBassYR 20190930.sfz") == "エレキベース（ピック）", "表示名: ベース（ピック）")
+	var cat := SfzInstrument.freepats_catalog()
+	if cat.is_empty():
+		print("  （samples/freepats が無いので一覧の確認は飛ばします。tools/fetch_freepats.sh で取得できます）")
+		return
+	var names := cat.map(func(e: Array) -> String: return e[0])
+	_check(names == ["エレキギター（クリーン）", "エレキベース（指弾き）", "エレキベース（ピック）"], "楽器の並び %s" % [names])
+	var bad := []
+	for e in cat:
+		var r := SfzInstrument.load_zones(e[1])
+		if r.zones.is_empty() or r.missing > 0:
+			bad.append(e[1])
+	_check(bad.is_empty(), "全部の SFZ が読める %s" % [bad])
+	var gz: Array = SfzInstrument.load_zones(cat[0][1]).zones
+	var soft := gz.filter(func(z: Dictionary) -> bool: return z.hivel <= 92)
+	var rr := gz.filter(func(z: Dictionary) -> bool: return z.lorand > 0.0)
+	_check(gz.size() == 120 and soft.size() == 44 and rr.size() == 90, "ギター: 120 区画・強さ 2 段階（11 の音域）・4 種類のランダム (%d / soft %d / rand %d)" % [gz.size(), soft.size(), rr.size()])
+	var bz: Array = SfzInstrument.load_zones(cat[1][1]).zones
+	_check(bz.any(func(z: Dictionary) -> bool: return z.lokey == 29 and z.hikey == 29 and z.keycenter == 29), "ベース: key= の区画")
+
+	# ブラウザ: 見出しの下に楽器が並び、「同梱サンプル」には元の WAV を出さない
+	var browser = main.find_children("*", "SampleBrowser", true, false)[0]
+	browser.refresh()
+	var found := []
+	var it: TreeItem = browser._tree.get_root()
+	while it:
+		var meta = it.get_metadata(0)
+		if it.get_text(0) == "ギター・ベース（FreePats）":
+			found.append("見出し")
+		if meta is String and (meta as String).begins_with(SfzInstrument.FREEPATS_DIR):
+			found.append(it.get_text(0) if SfzInstrument.is_sfz(meta) else "RAW")
+		it = it.get_next_in_tree()
+	_check(found == ["見出し", "エレキギター（クリーン）", "エレキベース（指弾き）", "エレキベース（ピック）"], "ブラウザの並び（元の WAV は出さない） %s" % [found])
+
+	# チャンネルにすると日本語の名前、書き出しで鳴る
+	var rack = main.find_children("*", "ChannelRack", true, false)[0]
+	pm.new_project()
+	var n_ch: int = pm.project.channels.size()
+	rack.add_channel_from_file(cat[0][1])
+	var ch: ChannelData = pm.project.channels[n_ch]
+	_check(ch.name == "エレキギター（クリーン）" and ch.sample_path == cat[0][1], "チャンネル名 (%s)" % ch.name)
+	var notes: Array[NoteData] = [NoteData.create(ch.id, 0, pm.project.ppq, 52, 0.5), NoteData.create(ch.id, pm.project.ppq * 2, pm.project.ppq, 52, 1.0)]
+	pm.edit_notes("テスト", pm.current_pattern(), notes, [] as Array[NoteData])
+	for c in pm.project.channels:
+		if c != ch:
+			pm.set_channel_muted(c, true)
+	var e := SongRenderer.create_engine(pm.project)
+	e.transport_play()
+	var out := e.render_offline(SongRenderer.RATE * 2, SongRenderer.RATE)
+	var peak := 0.0
+	for v in out:
+		peak = maxf(peak, absf(v.x))
+	_check(peak > 0.05, "書き出しでギターが鳴る (peak %.3f)" % peak)
+
+	# MCP の get_catalog: orchestra に「ギター・ベース」、samples には元の WAV を出さない
+	var tools = root.get_node("McpServer").tools
+	var mc: Dictionary = await tools.call_tool("get_catalog", {})
+	_check((mc.orchestra as Array).any(func(o: Dictionary) -> bool: return o.family == "ギター・ベース" and o.name == "エレキベース（ピック）"), "MCP の get_catalog にギター・ベース")
+	_check(not (mc.samples as Array).any(func(x: String) -> bool: return x.begins_with(SfzInstrument.FREEPATS_DIR)), "samples には FreePats の WAV を出さない")
+	pm.new_project()

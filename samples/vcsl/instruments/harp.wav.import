@@ -1,24 +1,3 @@
 [remap]
 
-importer="wav"
-type="AudioStreamWAV"
-uid="uid://b5ejub30illu2"
-path="res://.godot/imported/harp.wav-1207e2afd3c93f3bd9ae9ca7f47e6a3b.sample"
-
-[deps]
-
-source_file="res://samples/vcsl/instruments/harp.wav"
-dest_files=["res://.godot/imported/harp.wav-1207e2afd3c93f3bd9ae9ca7f47e6a3b.sample"]
-
-[params]
-
-force/8_bit=false
-force/mono=false
-force/max_rate=false
-force/max_rate_hz=44100
-edit/trim=false
-edit/normalize=false
-edit/loop_mode=0
-edit/loop_begin=0
-edit/loop_end=-1
-compress/mode=2
+importer="keep"
