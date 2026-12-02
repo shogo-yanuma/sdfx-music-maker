@@ -12,6 +12,7 @@
 ```bash
 git clone --recursive <repo>        # 既に clone 済みなら: git submodule update --init
 python tools/gen_kit_basic.py       # 検証用ドラムキットを合成（samples/kit_basic/）
+python tools/make_analog_kit.py     # 808 / 909 タイプのアナログ風ドラムキットを合成（samples/analog_kit/、要 numpy）
 tools/build_engine.sh               # 音声エンジンをビルド → bin/ に .dll（Windows）/ .dylib（macOS）
 ```
 
@@ -313,6 +314,7 @@ engine.get_synth_catalog()                                                  # �
 | アセット | 出典 | ライセンス |
 |---|---|---|
 | `samples/kit_basic/*` | `tools/gen_kit_basic.py` で合成（自作） | CC0 |
+| `samples/analog_kit/*` | `tools/make_analog_kit.py` で合成（自作。808 / 909 タイプの音を一から合成し、実機の録音は使っていない） | CC0 |
 | `samples/vcsl/*` | [VCSL](https://github.com/sgossner/VCSL)（一覧は `samples/vcsl/README.md`） | CC0 |
 | `samples/vsco2/*`（`tools/fetch_vsco2.sh` で取得。リポジトリには含まない） | [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) | CC0 |
 | `samples/freepats/*`（`tools/fetch_freepats.sh` で取得。リポジトリには含まない） | [FreePats](https://freepats.zenvoid.org/ElectricGuitar/)（Electric Guitar FSBS Clean #1、Bass Guitar YR） | CC0 |
