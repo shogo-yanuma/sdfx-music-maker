@@ -30,6 +30,7 @@ tools/build_engine.sh               # 音声エンジンをビルド → bin/ �
 Windows の実行ファイルの書き出し: Godot に 4.7 のエクスポートテンプレートを入れ、`tools/build_engine.sh release` で
 release 版の DLL を作ってから、エディタの「プロジェクト → エクスポート」（プリセット「Windows Desktop」）で書き出す。
 書き出し先は `dist/`（git 管理外）。exe・.pck・DLL の 3 つを一緒に配る。オーケストラ音源（VSCO 2）は入らない。
+アイコンは `app/icon/icon.svg`（16・24 px 用は `icon_small.svg`）。描き直したら `"$GODOT" --headless --path . -s res://tools/make_icon.gd` で exe 用の `icon.ico` を作り直す。
 
 macOS ではショートカットの **Ctrl を Cmd に読み替える**（Cmd+S で保存、Cmd+ドラッグで範囲選択、Cmd+ホイールでズームなど）。
 Ctrl+クリックは macOS では右クリックとして扱われるため。F5〜F12 はキーボードの設定によっては fn を押しながら使う。

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- 16〜24 ピクセル用に線を太く・鍵盤を減らした版（tools/make_icon.gd が小さいサイズに使う） -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#262b38"/><stop offset="1" stop-color="#14161c"/></linearGradient>
+    <linearGradient id="wave" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffb347"/><stop offset="1" stop-color="#ff7a1a"/></linearGradient>
+  </defs>
+  <rect x="0" y="0" width="256" height="256" rx="48" fill="url(#bg)"/>
+  <path d="M30 100 C56 100 58 40 86 40 C116 40 112 150 142 150 C170 150 172 62 196 62 C216 62 218 100 230 100"
+        fill="none" stroke="url(#wave)" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="24" y="168" width="208" height="68" rx="10" fill="#e6e9f0"/>
+  <g stroke="#14161c" stroke-width="8">
+    <line x1="76" y1="168" x2="76" y2="236"/><line x1="128" y1="168" x2="128" y2="236"/><line x1="180" y1="168" x2="180" y2="236"/>
+  </g>
+  <g fill="#14161c">
+    <rect x="60" y="168" width="32" height="40" rx="4"/><rect x="112" y="168" width="32" height="40" rx="4"/>
+  </g>
+</svg>
