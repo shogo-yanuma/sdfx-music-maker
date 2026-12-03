@@ -28,6 +28,9 @@ samples/freepats/
 # 手元の試作プロジェクト
 test_projects/
 
+# poke プラグインの作業記録（/poke:commit のコミットレポートなど）
+.poke/
+
 # エクスポートした exe（dist/.gdignore だけ管理する）
 dist/*
 !dist/.gdignore
