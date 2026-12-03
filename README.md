@@ -7,6 +7,8 @@
 - 音声エンジン: **C++ GDExtension**（`gdextension/`、godot-cpp を submodule で同梱）
 - 操作感の目標: FL Studio（モバイル版を含む）のパターン → プレイリストの流れ
 
+![SDFX Music Maker の画面（macOS）](docs/images/screenshot.png)
+
 ## セットアップ
 
 ```bash
