@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.17)
 project(sfx_engine LANGUAGES C CXX)
 
-# godot-cpp に同梱されている Godot 4.7 の API 定義を使う
+# godot-cpp に同梱されている Godot 4.7 の API 定義を使う（4.7 以降で読み込める。プロジェクトは 4.8 で開いている）
 set(GODOTCPP_API_VERSION "4.7" CACHE STRING "Godot API version" FORCE)
 add_subdirectory(godot-cpp)
 

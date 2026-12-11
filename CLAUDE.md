@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-SDFX Music Maker — デスクトップの汎用 DAW（Godot 4.7 ＋ C++ GDExtension）。SoundFreaX（SDFX2、`../sdfx2/sdfx-2-client`）の
+SDFX Music Maker — デスクトップの汎用 DAW（Godot 4.8 ＋ C++ GDExtension）。SoundFreaX（SDFX2、`../sdfx2/sdfx-2-client`）の
 楽曲づくりがきっかけだが、特定のゲームに特化させない方針（2026-11-30 にユーザー判断で SDFX 曲フォルダ・KSH の書き出しを外した）。
 書き出しは一般的な OGG / WAV。
 
@@ -14,20 +14,22 @@ SDFX Music Maker — デスクトップの汎用 DAW（Godot 4.7 ＋ C++ GDExten
 ## 環境
 
 - Windows と macOS の両方で開発する。`tools/build_engine.sh` は OS を見てジェネレータを切り替える
-- Godot: Windows は `%USERPROFILE%\tools\Godot_v4.7-stable_win64\`、macOS は `/Applications/Godot*.app`
+- Godot: Windows は `%USERPROFILE%\tools\Godot_v4.8-stable_win64\`、macOS は `/Applications/Godot*.app`
   （`tools/run_tests.sh` は環境変数 `GODOT`、無ければ PATH の `godot`、その次にこれらを使う）
 - C++: Windows は MSVC（VS 2022 / Build Tools 2026）、macOS は Apple Clang ＋ Ninja。どちらも CMake。
   **SCons は入れていない**（godot-cpp は CMake でビルド）
 - macOS のライブラリは arm64 + x86_64 のユニバーサル（`CMAKE_OSX_ARCHITECTURES`）。`.gdextension` の `macos.*` がこれを指す
 - CMake 4 以降は libogg の古い `cmake_minimum_required` を拒否するので、CMakeLists.txt で `CMAKE_POLICY_VERSION_MINIMUM` を一時的に設定している
-- godot-cpp: submodule。4.7 用ブランチが無いため master を固定し、`GODOTCPP_API_VERSION=4.7` で同梱 API を使う
+- godot-cpp: submodule。版ごとのブランチが無いため master を固定し、`GODOTCPP_API_VERSION=4.7` で同梱 API を使う。
+  2026-12-12 に Godot 4.8 へ移ったが、拡張は 4.7 の API のままビルドしている（4.7 以降ならそのまま読み込める。4.8 の全テストで確認済み）。
+  4.8 の新しい API が必要になったら 4.8 に上げる（同梱の extension_api-4-8.json がある。`compatibility_minimum` も 4.8 に）
 - libogg / libvorbis: submodule（`gdextension/thirdparty/`、リリースタグに固定）。libvorbis は CMake を使わずソースを直接ビルド
 - 開発用 DLL（`build_engine.sh` の debug）は RelWithDebInfo で最適化している（Debug だとシンセの再生・書き出しが重い）
 
 ## ビルドと検証
 
 ```bash
-GODOT=$HOME/tools/Godot_v4.7-stable_win64/Godot_v4.7-stable_win64_console.exe
+GODOT=$HOME/tools/Godot_v4.8-stable_win64/Godot_v4.8-stable_win64_console.exe
 
 tools/build_engine.sh            # C++ を変えたら必ず
 tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り込み: tools/run_tests.sh project）
@@ -132,7 +134,7 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 - `render_offline()` は同じエンジン状態を進めるので、リアルタイム再生中のストリームには呼ばない。
 - `AudioStream` には既に `get_bpm()` があるため、テンポは `set_tempo/get_tempo` という名前にしている。
 
-## Godot 4.7 / GDScript の引っかかりどころ
+## Godot 4.x / GDScript の引っかかりどころ
 
 - **Packed 配列（PackedVector2Array など）も GDScript では参照渡し**。`var pts := a.points` を書き換えると元も変わる。
   Undo に渡す・取っておく値は `duplicate()` する（オートメーションの点で実際に履歴が壊れた）。

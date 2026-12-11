@@ -3,7 +3,7 @@
 自作リズムゲーム **SoundFreaX** 用の楽曲制作をきっかけに作っている、デスクトップ向けの汎用 DAW。
 書き出しは一般的な OGG / WAV（特定のゲームの形式には依存しない）。
 
-- Engine: **Godot 4.7**（UI・データは GDScript）
+- Engine: **Godot 4.8**（UI・データは GDScript）
 - 音声エンジン: **C++ GDExtension**（`gdextension/`、godot-cpp を submodule で同梱）
 - 操作感の目標: FL Studio（モバイル版を含む）のパターン → プレイリストの流れ
 
@@ -18,7 +18,7 @@ python tools/make_analog_kit.py     # 808 / 909 タイプのアナログ風ド�
 tools/build_engine.sh               # 音声エンジンをビルド → bin/ に .dll（Windows）/ .dylib（macOS）
 ```
 
-必要なもの: Godot 4.7、CMake 3.17+、Python 3 と、C++ コンパイラ。
+必要なもの: Godot 4.8、CMake 3.17+、Python 3 と、C++ コンパイラ。
 
 | OS | C++ | 出力されるライブラリ |
 |---|---|---|
@@ -28,9 +28,9 @@ tools/build_engine.sh               # 音声エンジンをビルド → bin/ �
 ライブラリが無い状態で Godot エディタを開くと `SfxEngineStream` が見つからないエラーになる。
 
 オーケストラ音源（任意、約 3.1GB）: `tools/fetch_vsco2.sh`。ギター・ベース（任意、約 650MB、要 7-Zip）: `tools/fetch_freepats.sh`。テスト: `tools/run_tests.sh`（Godot は環境変数 `GODOT` で指定。
-無ければ PATH の `godot`、macOS は `/Applications/Godot*.app`、Windows は `~/tools/Godot_v4.7-stable_win64/` を探す）。
+無ければ PATH の `godot`、macOS は `/Applications/Godot*.app`、Windows は `~/tools/Godot_v4.8-stable_win64/` を探す）。
 
-Windows の実行ファイルの書き出し: Godot に 4.7 のエクスポートテンプレートを入れ、`tools/build_engine.sh release` で
+Windows の実行ファイルの書き出し: Godot に 4.8 のエクスポートテンプレートを入れ、`tools/build_engine.sh release` で
 release 版の DLL を作ってから、エディタの「プロジェクト → エクスポート」（プリセット「Windows Desktop」）で書き出す。
 書き出し先は `dist/`（git 管理外）。exe・.pck・DLL の 3 つを一緒に配る。オーケストラ・ギター・ベースの音源は入らない
 （exe では「ツール → 音源の追加」でダウンロードする）。
@@ -69,7 +69,7 @@ app/
 bin/              GDExtension の .gdextension と、ビルドした DLL / dylib（git 管理外）
 gdextension/
 ├── CMakeLists.txt
-├── godot-cpp/    submodule（Godot 4.7 の API 定義を同梱した master を固定）
+├── godot-cpp/    submodule（Godot の API 定義を同梱した master を固定。拡張は 4.7 の API でビルドし、4.7 以降で動く）
 ├── thirdparty/   submodule: libogg / libvorbis（曲の書き出しで OGG を作る）
 └── src/
     ├── engine_core.*        Godot 非依存のエンジン本体（シーケンサー・ボイス・ミキサー）

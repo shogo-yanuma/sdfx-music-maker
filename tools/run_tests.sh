@@ -4,20 +4,20 @@
 #   tools/run_tests.sh project     # 名前に project を含むものだけ
 set -uo pipefail
 cd "$(dirname "$0")/.."
-# Godot 4.7 の実行ファイル。環境変数 GODOT で指定する（無ければ PATH の godot、OS ごとの既定の置き場所の順に探す）
+# Godot 4.8 の実行ファイル。環境変数 GODOT で指定する（無ければ PATH の godot、OS ごとの既定の置き場所の順に探す）
 if [ -z "${GODOT:-}" ]; then
 	if command -v godot >/dev/null 2>&1; then
 		GODOT=godot
 	elif [ "$(uname -s)" = Darwin ]; then
-		# /Applications/Godot*.app のうち名前が最も新しいもの（Godot_v4.7.2.app など）
+		# /Applications/Godot*.app のうち名前が最も新しいもの（Godot_v4.8.1.app など）
 		app=$(ls -d /Applications/Godot*.app 2>/dev/null | sort -V | tail -1)
 		GODOT="${app:-/Applications/Godot.app}/Contents/MacOS/Godot"
 	else
-		GODOT="$HOME/tools/Godot_v4.7-stable_win64/Godot_v4.7-stable_win64_console.exe"
+		GODOT="$HOME/tools/Godot_v4.8-stable_win64/Godot_v4.8-stable_win64_console.exe"
 	fi
 fi
 if [ ! -x "$GODOT" ] && ! command -v "$GODOT" >/dev/null 2>&1; then
-	echo "Godot が見つかりません。GODOT=<Godot 4.7 の実行ファイル（Windows は console 版）> を指定してください" >&2
+	echo "Godot が見つかりません。GODOT=<Godot 4.8 の実行ファイル（Windows は console 版）> を指定してください" >&2
 	exit 2
 fi
 
