@@ -159,6 +159,9 @@ func _test_install() -> void:
 	var guitar: String = cat[0][1] if not cat.is_empty() else ""
 	_check(guitar == "res://samples/freepats/guitar_clean/EGuitarFSBS-clean bridge 20260807.sfz", "曲に保存するパスは res://samples/... のまま (%s)" % guitar)
 	_check(SoundPacks.resolve(guitar).begins_with(SoundPacks.user_root), "読むときはダウンロードした場所へ読み替える")
+	_check(SoundPacks.resolve("res://samples/freepats/bass_pick/PickedBassYR 20190930.sfz") == dir.path_join("bass/PickedBassYR 20190930.sfz"),
+		"取り込みスクリプトの音源（bass_pick）で作った曲でも、ダウンロードした音源（bass）で鳴る")
+	_check(SoundPacks.resolve("res://samples/freepats/bass/nope.sfz") == "res://samples/freepats/bass/nope.sfz", "無い SFZ は読み替えない")
 	var zones: Array = SfzInstrument.load_zones(guitar).zones
 	_check(zones.size() == 1 and (zones[0].path as String).ends_with("C4.flac"), "SFZ と FLAC の区画を読める")
 

@@ -27,7 +27,7 @@ tools/build_engine.sh               # 音声エンジンをビルド → bin/ �
 
 ライブラリが無い状態で Godot エディタを開くと `SfxEngineStream` が見つからないエラーになる。
 
-オーケストラ音源（任意、約 3.1GB）: `tools/fetch_vsco2.sh`。ギター・ベース（任意、約 650MB、要 7-Zip）: `tools/fetch_freepats.sh`。テスト: `tools/run_tests.sh`（Godot は環境変数 `GODOT` で指定。
+オーケストラ・ギター・ベースの音源（任意）: アプリの「ツール → 音源の追加」（Godot から起動したときも exe も同じ音源を使う）。テスト: `tools/run_tests.sh`（Godot は環境変数 `GODOT` で指定。
 無ければ PATH の `godot`、macOS は `/Applications/Godot*.app`、Windows は `~/tools/Godot_v4.8-stable_win64/` を探す）。
 
 Windows の実行ファイルの書き出し: Godot に 4.8 のエクスポートテンプレートを入れ、`tools/build_engine.sh release` で
@@ -80,8 +80,6 @@ gdextension/
     ├── wav_loader.*         WAV デコーダ
     └── sample_edit.*        サンプルの非破壊編集（切り取り・逆再生・フェード）・波形・立ち上がりの検出
 samples/          同梱音源。各フォルダの samples.cfg に原音の鍵盤・ワンショット・リリースを書く
-  vsco2/          オーケストラ音源 VSCO 2 CE（CC0、約 3.1GB）。git 管理外。tools/fetch_vsco2.sh で取得
-  freepats/       ギター・ベース音源 FreePats（CC0、約 650MB）。git 管理外。tools/fetch_freepats.sh で取得
 tests/            ヘッドレスで回す検証スクリプト（tools/run_tests.sh で一括実行）
 tools/            ビルド・素材生成スクリプト
 docs/             計画と設計メモ
@@ -176,10 +174,10 @@ WAV のチャンネルを、元のファイルを変えずに（非破壊で）�
 - 音域ごと・強さ（ベロシティ）ごとに別の録音を鳴らし、同じ音の連打では録音を切り替える（ラウンドロビン）ので、
   1 つの録音の高さをずらすより自然に鳴る。ピアノロールのベロシティで、弱く・強く吹いた録音が切り替わる。
 - 中身は SFZ 形式（`.sfz`）。ほかの SFZ 音源も、フォルダをブラウザに追加すれば同じように使える（対応する opcode は `SfzInstrument` の説明）。
-- 音源は大きいので git に入れていない。別の PC では `tools/fetch_vsco2.sh` で取得する。
+- 音源は大きいので git に入れていない。「ツール → 音源の追加」でダウンロードする。
 
 ブラウザの「ギター・ベース（FreePats）」には、エレキギター（クリーン。強さ 2 段階・同じ音でも 4 種類の録音からランダム）と、
-エレキベース（指弾き・ピック）が並ぶ。使い方はオーケストラと同じ。`tools/fetch_freepats.sh` で取得する（7z 形式なので 7-Zip が必要）。
+エレキベース（指弾き・ピック）が並ぶ。使い方はオーケストラと同じ。「ツール → 音源の追加」でダウンロードする。
 
 ### 音源の追加（ツール → 音源の追加）
 
@@ -189,7 +187,8 @@ WAV のチャンネルを、元のファイルを変えずに（非破壊で）�
 - 置き場所はユーザーのデータフォルダ（`user://sound_packs/<id>`、Windows では `%APPDATA%\Godot\app_userdata\SDFX Music Maker\sound_packs`）。
   入れた音源は画面の「消す」で消せる。
 - 曲には `res://samples/<id>/...` のパスを保存し、読むときに実際の場所へ読み替える（`SoundPacks.resolve()`）。
-  開発用に `samples/` に置いた音源（`tools/fetch_*.sh`）とダウンロードした音源のどちらでも、同じ曲が開ける。
+  Godot から起動したときも exe も、ここでダウンロードした 1 つの音源を共有する。`tools/fetch_*.sh` で `samples/` にも置けるが、
+  Godot から起動したときはそちらが優先され（exe からは見えず、画面から消せない）、二重になるので普段は使わない。
 - ギター・ベースは FreePats の GitHub リポジトリから FLAC のまま落とす（約 130MB。音質は WAV と同じ）。
   サンプルは WAV のほか FLAC も読める（ブラウザ・ファイルの選択・ドラッグ）。
 - 入れていない音源を使う曲を開くと、ステータスに入れ方を出す。
@@ -318,8 +317,8 @@ engine.get_synth_catalog()                                                  # �
 | `samples/kit_basic/*` | `tools/gen_kit_basic.py` で合成（自作） | CC0 |
 | `samples/analog_kit/*` | `tools/make_analog_kit.py` で合成（自作。808 / 909 タイプの音を一から合成し、実機の録音は使っていない） | CC0 |
 | `samples/vcsl/*` | [VCSL](https://github.com/sgossner/VCSL)（一覧は `samples/vcsl/README.md`） | CC0 |
-| `samples/vsco2/*`（`tools/fetch_vsco2.sh` で取得。リポジトリには含まない） | [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) | CC0 |
-| `samples/freepats/*`（`tools/fetch_freepats.sh` で取得。リポジトリには含まない） | [FreePats](https://freepats.zenvoid.org/ElectricGuitar/)（Electric Guitar FSBS Clean #1、Bass Guitar YR） | CC0 |
+| オーケストラ音源（「音源の追加」でダウンロード。リポジトリには含まない） | [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) | CC0 |
+| ギター・ベース音源（「音源の追加」でダウンロード。リポジトリには含まない） | [FreePats](https://freepats.zenvoid.org/ElectricGuitar/)（Electric Guitar FSBS Clean #1、Bass Guitar YR） | CC0 |
 | `gdextension/godot-cpp` | [godot-cpp](https://github.com/godotengine/godot-cpp)（submodule） | MIT |
 | `gdextension/thirdparty/dr_libs/dr_flac.h` | [dr_libs](https://github.com/mackron/dr_libs)（dr_flac、FLAC の読み込み） | パブリックドメイン / MIT-0 |
 | `gdextension/thirdparty/ogg` | [libogg](https://github.com/xiph/ogg) v1.3.5（submodule） | BSD 3-Clause（配布時は `COPYING` を同梱） |

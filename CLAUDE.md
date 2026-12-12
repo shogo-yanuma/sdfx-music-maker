@@ -105,7 +105,8 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
   WAV は `FileAccess` で直接読むので動くが、**エクスポートしたアプリには入らない**（配布するときは別の扱いが必要）。
   マルチサンプルは `SfzInstrument` → エンジンの `load_multisample()`。同じ WAV は `load_wav_cached` で共有する。
   ギター・ベース（`samples/freepats`、FreePats、`tools/fetch_freepats.sh`）も同じ扱い（git 管理外・`.gdignore`・エクスポートに入らない）。
-- exe 向けには「ツール → 音源の追加」（`SoundPacks` / `SoundPackInstaller` / `SoundPackDialog`）が `user://sound_packs/<id>` にダウンロードする。
+- 音源は「ツール → 音源の追加」（`SoundPacks` / `SoundPackInstaller` / `SoundPackDialog`）で `user://sound_packs/<id>` に入れ、Godot 起動と exe で共有する
+  （2026-12-13 に統一。`samples/` にも置くとそちらが優先されて二重になるので、`tools/fetch_*.sh` は普段使わない）。
   **曲に保存するパスは常に `res://samples/<id>/...`**。読むときは `SoundPacks.resolve()` を通す（`SfzInstrument.parse_file`・`ChannelLoader` は済み）。
   テストでは `SoundPacks.user_root` / `dev_root` を tests/out に向ける（本物の user://sound_packs を触らない）。本当のダウンロードの確認は `tests/helpers/download_pack.gd`。
 - サンプルの読み込みは `decode_audio()`（先頭の `fLaC` で FLAC、それ以外は WAV）。FLAC は `thirdparty/dr_libs/dr_flac.h`（1 ファイルをそのまま置いている）。

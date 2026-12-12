@@ -82,16 +82,25 @@ static func dir_of(p_id: String) -> String:
 	return ""
 
 
-## 曲に保存されたパス（res://samples/<id>/...）を、実際に読める場所へ読み替える。読み替え先が無ければそのまま
+## 曲に保存されたパス（res://samples/<id>/...）を、実際に読める場所へ読み替える。読み替え先が無ければそのまま。
+## SFZ は、フォルダの分け方が違っても（tools/fetch_freepats.sh は bass_finger・bass_pick、ダウンロードは bass）同じ名前のものを探す
 static func resolve(p_path: String) -> String:
 	if not p_path.begins_with(RES_ROOT):
 		return p_path
 	var rel := p_path.trim_prefix(RES_ROOT)
 	var id := rel.get_slice("/", 0)
-	if pack(id).is_empty() or status(id) != "installed":
+	var dir := "" if pack(id).is_empty() else dir_of(id)
+	if dir.is_empty():
 		return p_path
-	var alt := user_root.path_join(rel)
-	return alt if FileAccess.file_exists(alt) else p_path
+	var real := dir.path_join(rel.trim_prefix(id + "/"))
+	if FileAccess.file_exists(real):
+		return real
+	if real.get_extension().to_lower() == "sfz":
+		for sub in DirAccess.get_directories_at(dir):
+			var moved := dir.path_join(sub).path_join(real.get_file())
+			if FileAccess.file_exists(moved):
+				return moved
+	return p_path
 
 
 ## 実際の場所のパスを、曲に保存する形（res://samples/...）に戻す
