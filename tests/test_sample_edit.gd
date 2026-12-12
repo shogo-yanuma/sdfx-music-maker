@@ -1,6 +1,6 @@
 extends SceneTree
 ## サンプルの編集（非破壊）: エンジンの切り取り・逆再生・音量・ピッチ・チョップ・波形・立ち上がりの検出、
-## 画面（サンプルのタブ）の操作・Undo・ピアノロールへの並べ・保存。
+## 音程補正（ケロケロ）・画面（サンプルのタブ）の操作・Undo・ピアノロールへの並べ・保存。
 ## 実行: Godot --headless --path . -s res://tests/test_sample_edit.gd
 ## （autoload を参照する UI クラスは型注釈に書かない。CLAUDE.md 参照）
 
@@ -29,6 +29,7 @@ func _run() -> void:
 	TestUtil.isolate_settings()
 	_path = _make_voice()
 	_test_engine()
+	_test_tune()
 	main = load("res://app/scenes/main/main.tscn").instantiate()
 	root.add_child(main)
 	pm = root.get_node("ProjectMgr")
@@ -142,6 +143,96 @@ func _test_engine() -> void:
 	_check(absf(_rms(rr, 200, 1800) - 0.5 / sqrt(2.0)) < 0.03, "同じ断片を、別のノートでは逆再生のまま鳴らせる")
 
 
+## 音程の揺れた声の代わり（倍音つき・ビブラート）。0.5 秒ずつ C4+30 セント → D4+30 → E4-35、間に 0.1 秒の息（雑音）
+func _make_singing() -> String:
+	var f := PackedVector2Array()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1
+	var ph := 0.0
+	for m in [60.3, -1.0, 62.3, -1.0, 63.65]:
+		var n := RATE / 2 if m > 0.0 else RATE / 10
+		for i in n:
+			var v := 0.0
+			if m > 0.0:
+				var note: float = m + 0.25 * sin(TAU * 5.5 * i / RATE)
+				ph += 440.0 * pow(2.0, (note - 69.0) / 12.0) / RATE
+				for h in range(1, 9):
+					v += sin(TAU * h * ph) / h
+				v *= 0.25 * clampf(minf(i, n - i) / 400.0, 0.0, 1.0)
+			else:
+				v = rng.randf_range(-0.05, 0.05)
+			f.append(Vector2(v, v))
+	var p := ProjectSettings.globalize_path("res://tests/out/edit_singing.wav")
+	TestUtil.save_wav(f, RATE, p)
+	return p
+
+
+## p_opts で補正して鳴らした音を保存し、その高さ（5ms ごと）を返す
+func _tuned_pitch(p_engine: SfxEngineStream, p_path: String, p_opts: Dictionary, p_out: String) -> PackedFloat32Array:
+	var frames := int(p_engine.get_sample_info(p_path).frames)
+	p_engine.load_sample_edit(7, p_path, {"one_shot": true, "autotune": p_opts})
+	var out := ProjectSettings.globalize_path("res://tests/out/" + p_out)
+	var f := _render(p_engine, 60, frames)
+	TestUtil.save_wav(f, RATE, out)
+	return p_engine.get_pitch(out)
+
+
+## 一番近い許された音からの外れ（半音）の、小さいほうから p_rank（0..1）の値
+func _off_scale(p_pitch: PackedFloat32Array, p_mask: int, p_rank: float) -> float:
+	var off := []
+	for m in p_pitch:
+		if m < 0.0:
+			continue
+		var best := 99.0
+		for k in range(int(m) - 12, int(m) + 13):
+			if (p_mask >> posmod(k, 12)) & 1:
+				best = minf(best, absf(m - k))
+		off.append(best)
+	off.sort()
+	return off[int((off.size() - 1) * p_rank)] if not off.is_empty() else 99.0
+
+
+func _test_tune() -> void:
+	print("[tune] 音程補正（ケロケロ）")
+	var path := _make_singing()
+	var e := _new_engine()
+	var raw := e.get_pitch(path)
+	var voiced := Array(raw).filter(func(m: float) -> bool: return m >= 0.0).size()
+	_check(absi(voiced - 300) < 25, "声の所だけ音程を見つける（1.5 秒 = 300 フレーム） (%d)" % voiced)
+	_check(absf(raw[50] - 60.3) < 0.3 and raw[110] < 0.0, "高さ (%.2f)、息の所は音程なし" % raw[50])
+	_check(_off_scale(raw, 0xfff, 0.5) > 0.2, "補正前は音階から外れている (%.2f 半音)" % _off_scale(raw, 0xfff, 0.5))
+	_check(e.guess_major_key(path) == 0, "C・D・E の声からキー C を推定")
+	_check(e.guess_major_key(_path.replace("edit_voice", "nothing_here")) == -1, "読めないファイルは -1")
+
+	var major := 0xab5 # C メジャー
+	var hard := _tuned_pitch(e, path, {"scale_mask": major, "speed": 0.0, "mix": 1.0}, "edit_tuned.wav")
+	_check(_off_scale(hard, major, 0.9) < 0.04, "最速: ビブラートも消えて音階にぴったり (9 割が %.3f 半音以内)" % _off_scale(hard, major, 0.9))
+	_check(absf(hard[50] - 60.0) < 0.05 and absf(hard[170] - 62.0) < 0.05 and absf(hard[290] - 64.0) < 0.05, "C4・D4・E4 になる (%.2f / %.2f / %.2f)" % [hard[50], hard[170], hard[290]])
+	var penta := _tuned_pitch(e, path, {"scale_mask": 1 << 7, "speed": 0.0, "mix": 1.0}, "edit_tuned_g.wav")
+	_check(_off_scale(penta, 1 << 7, 0.5) < 0.05, "1 つの音だけにもできる（G） (%.2f)" % penta[50])
+	var soft := _tuned_pitch(e, path, {"scale_mask": major, "speed": 80.0, "mix": 1.0}, "edit_tuned_soft.wav")
+	_check(_off_scale(soft, major, 0.5) > 0.05, "遅くすると揺れが残る (%.2f 半音)" % _off_scale(soft, major, 0.5))
+
+	var plain := _render_opts(e, path, {})
+	var tuned := _render_opts(e, path, {"scale_mask": major, "speed": 0.0, "mix": 1.0})
+	var dry := _render_opts(e, path, {"scale_mask": major, "speed": 0.0, "mix": 0.0})
+	_check(_length(tuned) == _length(plain) and absf(_rms(tuned, 4000, 20000) / _rms(plain, 4000, 20000) - 1.0) < 0.1, "長さと音量は変わらない")
+	_check(_max_diff(plain, tuned, 23000, 25500) < 1e-4, "息の所は元のまま")
+	_check(_max_diff(plain, dry, 0, plain.size()) < 1e-4 and _max_diff(plain, tuned, 4000, 20000) > 0.05, "かかり具合 0% なら元の声")
+
+
+func _render_opts(p_engine: SfxEngineStream, p_path: String, p_tune: Dictionary) -> PackedVector2Array:
+	p_engine.load_sample_edit(7, p_path, {"one_shot": true, "autotune": p_tune})
+	return _render(p_engine, 60, int(p_engine.get_sample_info(p_path).frames))
+
+
+func _max_diff(a: PackedVector2Array, b: PackedVector2Array, from: int, to: int) -> float:
+	var d := 0.0
+	for i in range(from, to):
+		d = maxf(d, absf(a[i].x - b[i].x))
+	return d
+
+
 func _test_ui() -> void:
 	print("[ui] サンプルのタブ")
 	var p: SongProject = pm.project
@@ -182,6 +273,25 @@ func _test_ui() -> void:
 	_check(ch.reverse, "逆再生のチェック")
 	um.undo()
 	um.undo()
+
+	# ケロケロ: オン・声から推定・音階・つまみ
+	_check(ed._tune_scale.disabled and ch.edit_options().autotune.is_empty(), "ケロケロは最初はオフ")
+	ed._tune_on.button_pressed = true
+	_check(ch.tune_on and ch.edit_options().autotune.scale_mask == 0xfff and not ed._tune_scale.disabled and ed._tune_key.disabled, "オンにすると、すべての音が対象（キーは選べない）")
+	ed._tune_guess.pressed.emit()
+	_check(ch.tune_scale == "major" and not ed._tune_key.disabled and (ch.tune_scale_mask() >> 9) & 1, "声（440Hz = A）から、A を含むメジャーのキーを選ぶ (%d)" % ch.tune_key)
+	ed._tune_key.item_selected.emit(9)
+	ed._tune_scale.item_selected.emit(ChannelData.TUNE_SCALES.keys().find("minor"))
+	_check(ch.tune_scale_mask() == 0xab5, "A マイナーは C メジャーと同じ 7 音 (%x)" % ch.tune_scale_mask())
+	ed._controls["tune_speed"].previewed.emit(40.0)
+	ed._controls["tune_speed"].committed.emit(40.0, 0.0)
+	_check(ed._controls["tune_mix"].value_text() == "100%", "かかり具合の表示 (%s)" % ed._controls["tune_mix"].value_text())
+	var d: Dictionary = JSON.parse_string(JSON.stringify(ch.to_dict("")))
+	var back := ChannelData.from_dict(d, "")
+	_check(back.tune_on and back.tune_key == 9 and back.tune_scale == "minor" and is_equal_approx(back.tune_speed, 40.0) and is_equal_approx(back.tune_mix, 1.0), "保存して読み込める")
+	for i in 4: # オン・推定・音階・つまみ（キーは推定と同じ A なので履歴に入らない）
+		um.undo()
+	_check(not ch.tune_on and not ch.has_edits(), "Undo で元に戻る")
 
 	# チョップ: 等分・言葉の頭・拍
 	ed.chop_equal(4)

@@ -10,12 +10,21 @@ const PARAMS := [
 	{"name": "fade_in", "label": "フェードイン", "min": 0.0, "max": 2000.0, "default": 0.0, "unit": "ms", "log": false},
 	{"name": "fade_out", "label": "フェードアウト", "min": 0.0, "max": 2000.0, "default": 0.0, "unit": "ms", "log": false},
 ]
+## 音程補正（ケロケロ）のつまみ
+const TUNE_PARAMS := [
+	{"name": "tune_speed", "label": "補正の速さ", "min": 0.0, "max": 200.0, "default": 0.0, "unit": "ms", "log": false},
+	{"name": "tune_mix", "label": "かかり具合", "min": 0.0, "max": 1.0, "default": 1.0, "unit": "%", "log": false},
+]
 const EQUAL_CHOICES := [2, 4, 8, 16, 32]
 const BEAT_CHOICES := [["1 拍", 1.0], ["1/2 拍", 0.5], ["1/4 拍", 0.25], ["1 小節", 4.0]]
 
 var waveform: WaveformView
 var _title: Label
 var _reverse: CheckBox
+var _tune_on: CheckBox
+var _tune_key: OptionButton
+var _tune_scale: OptionButton
+var _tune_guess: Button
 var _one_shot: CheckBox
 var _controls := {}
 var _body: Control
@@ -57,7 +66,7 @@ func _ready() -> void:
 	_one_shot.tooltip_text = "オン: ノートの長さに関係なく最後まで鳴らす / オフ: ノートを離したら止める（チョップを刻むときはオフが便利）"
 	_one_shot.toggled.connect(func(on: bool) -> void: _apply_values({"one_shot": on}, "鳴らし方"))
 	head.add_child(_one_shot)
-	var reset := _button("編集をリセット", "切り取り・逆再生・ピッチ・音量・フェード・チョップを元に戻す（元の WAV のまま）")
+	var reset := _button("編集をリセット", "切り取り・逆再生・ピッチ・音量・フェード・ケロケロ・チョップを元に戻す（元の WAV のまま）")
 	reset.pressed.connect(func() -> void: _apply_values(ChannelData.EDIT_DEFAULTS.duplicate(true), "サンプルの編集のリセット"))
 	head.add_child(reset)
 	_info = Label.new()
@@ -71,19 +80,10 @@ func _ready() -> void:
 	row.add_theme_constant_override("separation", 6)
 	_body.add_child(row)
 	for pi in PARAMS:
-		var pc := ParamControl.new(pi, float(pi.default))
-		var pname: String = pi.name
-		pc.previewed.connect(func(v: float) -> void:
-			var ch := waveform.channel()
-			if ch:
-				ProjectMgr.preview_channel_values(ch, {pname: v}))
-		pc.committed.connect(func(v: float, old: float) -> void:
-			var ch := waveform.channel()
-			if ch:
-				ProjectMgr.update_channel(ch, {pname: v}, "サンプルの%s" % pi.label, {pname: old}))
-		_controls[pname] = pc
-		row.add_child(pc)
+		row.add_child(_param(pi))
 
+	row.add_child(VSeparator.new())
+	_build_tune(row)
 	row.add_child(VSeparator.new())
 	var chop := VBoxContainer.new()
 	chop.add_theme_constant_override("separation", 4)
@@ -158,6 +158,69 @@ func _ready() -> void:
 	_refresh()
 
 
+func _param(p_info: Dictionary) -> ParamControl:
+	var pc := ParamControl.new(p_info, float(p_info.default))
+	var pname: String = p_info.name
+	pc.previewed.connect(func(v: float) -> void:
+		var ch := waveform.channel()
+		if ch:
+			ProjectMgr.preview_channel_values(ch, {pname: v}))
+	pc.committed.connect(func(v: float, old: float) -> void:
+		var ch := waveform.channel()
+		if ch:
+			ProjectMgr.update_channel(ch, {pname: v}, "サンプルの%s" % p_info.label, {pname: old}))
+	_controls[pname] = pc
+	return pc
+
+
+## 音程補正（ケロケロボイス）: オン・キー・音階・声から推定、つまみ 2 つ
+func _build_tune(p_row: Control) -> void:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	p_row.add_child(box)
+	_tune_on = CheckBox.new()
+	_tune_on.text = "ケロケロ（音程補正）"
+	_tune_on.focus_mode = Control.FOCUS_NONE
+	_tune_on.tooltip_text = "声の音程を、選んだ音階の一番近い音に吸い付かせる。\n伴奏やリバーブの無い、1 人の声できれいにかかる"
+	_tune_on.toggled.connect(func(on: bool) -> void: _apply_values({"tune_on": on}, "ケロケロ" if on else "ケロケロをやめる"))
+	box.add_child(_tune_on)
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 4)
+	box.add_child(line)
+	_tune_key = OptionButton.new()
+	_tune_key.focus_mode = Control.FOCUS_NONE
+	_tune_key.tooltip_text = "曲のキー（主音）"
+	for i in 12:
+		_tune_key.add_item(NoteUtil.key_name(60 + i).trim_suffix("4"), i)
+	_tune_key.item_selected.connect(func(i: int) -> void: _apply_values({"tune_key": i}, "ケロケロのキー"))
+	line.add_child(_tune_key)
+	_tune_scale = OptionButton.new()
+	_tune_scale.focus_mode = Control.FOCUS_NONE
+	_tune_scale.tooltip_text = "吸い付く先の音。音の数が少ないほど、大きくカクッと動いてケロケロが目立つ"
+	for k in ChannelData.TUNE_SCALES:
+		_tune_scale.add_item(ChannelData.TUNE_SCALES[k][0])
+	_tune_scale.item_selected.connect(func(i: int) -> void: _apply_values({"tune_scale": ChannelData.TUNE_SCALES.keys()[i]}, "ケロケロの音階"))
+	line.add_child(_tune_scale)
+	_tune_guess = _button("声から推定", "声の音程を調べて、よく合うメジャーのキーを選ぶ（目安。曲のキーが分かっていれば、それを選ぶ）")
+	_tune_guess.pressed.connect(guess_tune_key)
+	line.add_child(_tune_guess)
+	for pi in TUNE_PARAMS:
+		p_row.add_child(_param(pi))
+	_controls["tune_speed"].tooltip_text = "0 ms: 一瞬で吸い付く（ケロケロ） / 大きくすると自然な補正"
+	_controls["tune_mix"].tooltip_text = "100%: 補正した声だけ / 下げると元の声を混ぜる"
+
+
+func guess_tune_key() -> void:
+	var ch := waveform.channel()
+	if ch == null:
+		return
+	var key := AudioEngine.stream.guess_major_key(SoundPacks.resolve(ch.sample_path))
+	if key < 0:
+		_info.text = "声の音程が見つかりませんでした（伴奏の無い声で試してください）"
+		return
+	_apply_values({"tune_key": key, "tune_scale": "major"}, "ケロケロのキーを推定")
+
+
 func _button(p_text: String, p_tip: String) -> Button:
 	var b := Button.new()
 	b.text = p_text
@@ -181,6 +244,14 @@ func _refresh() -> void:
 	_title.text = "サンプル: %s" % ch.name
 	_reverse.set_pressed_no_signal(ch.reverse)
 	_one_shot.set_pressed_no_signal(ch.one_shot)
+	_tune_on.set_pressed_no_signal(ch.tune_on)
+	_tune_key.select(ch.tune_key)
+	_tune_scale.select(ChannelData.TUNE_SCALES.keys().find(ch.tune_scale))
+	_tune_key.disabled = not ch.tune_on or ch.tune_scale == "chromatic" # すべての音ならキーは関係ない
+	_tune_scale.disabled = not ch.tune_on
+	_tune_guess.disabled = not ch.tune_on
+	for k in ["tune_speed", "tune_mix"]:
+		_controls[k].modulate.a = 1.0 if ch.tune_on else 0.4
 	for k in _controls:
 		(_controls[k] as ParamControl).set_value_no_signal(float(ch.get(k)))
 	var info: Dictionary = AudioEngine.stream.get_sample_info(ch.sample_path)

@@ -41,6 +41,7 @@ add_library(sfx_engine SHARED
     src/wav_loader.cpp
     src/flac_loader.cpp
     src/sample_edit.cpp
+    src/pitch_tune.cpp
     src/sfx_engine_stream.cpp
 )
 

@@ -7,7 +7,16 @@ const TYPE_SYNTH := "synth"
 const DEFAULT_RELEASE := 0.005
 const SLICE_KEY := 60 ## チョップした断片の 1 つ目の鍵盤（C4）。2 つ目は C#4 …
 ## サンプルの編集（非破壊。元の WAV は変えない）の既定値。値を書き換えるときは丸ごと差し替える（slices は配列なので複製）
-const EDIT_DEFAULTS := {"sample_start": 0.0, "sample_end": 1.0, "reverse": false, "fade_in": 0.0, "fade_out": 0.0, "gain_db": 0.0, "pitch": 0.0, "slices": []}
+const EDIT_DEFAULTS := {"sample_start": 0.0, "sample_end": 1.0, "reverse": false, "fade_in": 0.0, "fade_out": 0.0, "gain_db": 0.0, "pitch": 0.0, "slices": [],
+	"tune_on": false, "tune_key": 0, "tune_scale": "chromatic", "tune_speed": 0.0, "tune_mix": 1.0}
+## 音程補正（ケロケロ）の音階: 名前 -> [表示名, 主音からの半音]
+const TUNE_SCALES := {
+	"chromatic": ["すべての音", [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]],
+	"major": ["メジャー", [0, 2, 4, 5, 7, 9, 11]],
+	"minor": ["マイナー", [0, 2, 3, 5, 7, 8, 10]],
+	"major_penta": ["メジャーペンタ（5 音）", [0, 2, 4, 7, 9]],
+	"minor_penta": ["マイナーペンタ（5 音）", [0, 3, 5, 7, 10]],
+}
 
 var id := 0
 var name := "Channel"
@@ -33,6 +42,12 @@ var gain_db := 0.0
 var pitch := 0.0 ## 半音（早回し・遅回し）
 var slices: Array = [] ## チョップ: [{start, end, reverse}]（0..1）。あれば SLICE_KEY から順に鍵盤に割り当てる
 
+var tune_on := false ## 音程補正（ケロケロボイス）。声の音程を、音階の一番近い音に吸い付かせる
+var tune_key := 0 ## 主音（0 = C … 11 = B）
+var tune_scale := "chromatic" ## TUNE_SCALES の名前
+var tune_speed := 0.0 ## ms。0 なら一瞬で吸い付く（ケロケロ）、大きいほど自然
+var tune_mix := 1.0 ## 0..1。補正した声と元の声を混ぜる割合（1 なら補正した声だけ）
+
 
 func is_synth() -> bool:
 	return type == TYPE_SYNTH
@@ -57,11 +72,20 @@ func is_chopped() -> bool:
 	return not slices.is_empty()
 
 
+## 音程補正で使う音（bit 0 = C … bit 11 = B）
+func tune_scale_mask() -> int:
+	var mask := 0
+	for i in TUNE_SCALES[tune_scale][1]:
+		mask |= 1 << ((tune_key + int(i)) % 12)
+	return mask
+
+
 ## エンジンの load_sample_edit に渡す形
 func edit_options() -> Dictionary:
 	return {"start": sample_start, "end": sample_end, "reverse": reverse, "fade_in": fade_in, "fade_out": fade_out,
 		"gain": gain_db, "tune": pitch, "root_key": root_key, "one_shot": one_shot, "release": release,
-		"slices": slices, "slice_key": SLICE_KEY}
+		"slices": slices, "slice_key": SLICE_KEY,
+		"autotune": {"scale_mask": tune_scale_mask(), "speed": tune_speed, "mix": tune_mix} if tune_on else {}}
 
 
 func to_dict(p_project_dir: String) -> Dictionary:
@@ -86,7 +110,7 @@ func to_dict(p_project_dir: String) -> Dictionary:
 
 func _edit_dict() -> Dictionary:
 	var d := edit_values()
-	for k in ["sample_start", "sample_end", "fade_in", "fade_out", "gain_db", "pitch"]:
+	for k in ["sample_start", "sample_end", "fade_in", "fade_out", "gain_db", "pitch", "tune_speed", "tune_mix"]:
 		d[k] = snappedf(d[k], 0.00001)
 	var sl := []
 	for s in slices:
@@ -133,4 +157,10 @@ static func from_dict(d: Dictionary, p_project_dir: String) -> ChannelData:
 			if typeof(s) == TYPE_DICTIONARY:
 				sl.append({"start": clampf(float(s.get("start", 0.0)), 0.0, 1.0), "end": clampf(float(s.get("end", 1.0)), 0.0, 1.0), "reverse": bool(s.get("reverse", false))})
 		c.slices = sl
+		c.tune_on = bool(ed.get("tune_on", false))
+		c.tune_key = posmod(int(ed.get("tune_key", 0)), 12)
+		var scale := str(ed.get("tune_scale", "chromatic"))
+		c.tune_scale = scale if TUNE_SCALES.has(scale) else "chromatic"
+		c.tune_speed = maxf(0.0, float(ed.get("tune_speed", 0.0)))
+		c.tune_mix = clampf(float(ed.get("tune_mix", 1.0)), 0.0, 1.0)
 	return c

@@ -1,6 +1,9 @@
 #pragma once
 
 #include "engine_core.h"
+#include "pitch_tune.h"
+
+#include <list>
 
 #include <godot_cpp/classes/audio_stream.hpp>
 #include <godot_cpp/classes/audio_stream_playback.hpp>
@@ -26,6 +29,17 @@ class SfxEngineStream : public AudioStream {
 	std::unordered_map<int64_t, sfx::SynthPtr> synths;
 	// 読み込んだ WAV の使い回し（同じファイルを複数のチャンネル・楽器で共有する）
 	std::unordered_map<std::string, std::weak_ptr<const sfx::SampleData>> sample_cache;
+	// 音程補正の解析結果と、最後に作った補正済みの音（つまみを動かすたびに解析し直さないため。最近使ったものだけ）
+	struct TuneCache {
+		std::string key;
+		uint64_t modified = 0; // ファイルの更新時刻（録り直して上書きしたら解析し直す）
+		sfx::SamplePtr source;
+		sfx::PitchTrack track;
+		sfx::TuneSettings settings;
+		sfx::SamplePtr tuned;
+	};
+	std::list<TuneCache> tune_cache;
+	TuneCache *analyze_cached(const String &p_path, String &r_error);
 	sfx::SamplePtr load_wav_cached(const String &p_path, String &r_error);
 
 protected:
@@ -45,6 +59,7 @@ public:
 	// マルチサンプル（SFZ を GDScript で読んだ区画の並び）。読み込めた区画の数を返す
 	int load_multisample(int p_id, const Array &p_zones);
 	// サンプルの編集（非破壊）。opts: {start, end (0..1), reverse, fade_in, fade_out (ms), gain (dB), tune (半音),
+	//   autotune: {scale_mask (bit 0 = C), speed (ms), mix (0..1)}（空なら音程補正なし。切り取りの前の元の音に掛ける）,
 	//   root_key, one_shot, release (秒), slices: [{start, end, reverse}], slice_key (最初の断片の鍵盤)}
 	// slices があればチョップ（断片を slice_key から順に鍵盤へ。どれも元の高さで鳴る）
 	bool load_sample_edit(int p_id, const String &p_path, const Dictionary &p_opts);
@@ -54,6 +69,10 @@ public:
 	PackedFloat32Array get_waveform(const String &p_path, double p_from, double p_to, int p_buckets);
 	// 音の立ち上がりの位置（0..1）
 	PackedFloat64Array detect_onsets(const String &p_path, double p_sensitivity);
+	// 声の高さ（5ms ごとの MIDI ノート番号。音程の無い所は -1）
+	PackedFloat32Array get_pitch(const String &p_path);
+	// 声によく合うメジャーの主音（0 = C … 11 = B）。音程が見つからなければ -1
+	int guess_major_key(const String &p_path);
 
 	// シンセ（id はサンプルと同じ空間。同じ id のサンプルは置き換わる）
 	Array get_synth_catalog() const;

@@ -29,6 +29,8 @@ void SfxEngineStream::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_sample_info", "path"), &SfxEngineStream::get_sample_info);
 	ClassDB::bind_method(D_METHOD("get_waveform", "path", "from", "to", "buckets"), &SfxEngineStream::get_waveform);
 	ClassDB::bind_method(D_METHOD("detect_onsets", "path", "sensitivity"), &SfxEngineStream::detect_onsets, DEFVAL(0.5));
+	ClassDB::bind_method(D_METHOD("get_pitch", "path"), &SfxEngineStream::get_pitch);
+	ClassDB::bind_method(D_METHOD("guess_major_key", "path"), &SfxEngineStream::guess_major_key);
 	ClassDB::bind_method(D_METHOD("get_synth_catalog"), &SfxEngineStream::get_synth_catalog);
 	ClassDB::bind_method(D_METHOD("set_synth", "id", "params"), &SfxEngineStream::set_synth);
 	ClassDB::bind_method(D_METHOD("set_synth_param", "id", "name", "value"), &SfxEngineStream::set_synth_param);
@@ -175,6 +177,52 @@ int SfxEngineStream::load_multisample(int p_id, const Array &p_zones) {
 	return n;
 }
 
+SfxEngineStream::TuneCache *SfxEngineStream::analyze_cached(const String &p_path, String &r_error) {
+	const std::string key = p_path.utf8().get_data();
+	const uint64_t modified = FileAccess::get_modified_time(p_path);
+	for (auto it = tune_cache.begin(); it != tune_cache.end(); ++it) {
+		if (it->key == key) {
+			if (it->modified != modified) {
+				tune_cache.erase(it); // 古い音を放してから読み直す
+				break;
+			}
+			tune_cache.splice(tune_cache.begin(), tune_cache, it);
+			return &tune_cache.front();
+		}
+	}
+	sfx::SamplePtr src = load_wav_cached(p_path, r_error);
+	if (!src) {
+		return nullptr;
+	}
+	TuneCache c;
+	c.key = key;
+	c.modified = modified;
+	c.source = src;
+	c.track = sfx::analyze_pitch(*src);
+	tune_cache.push_front(std::move(c));
+	while (tune_cache.size() > 4) {
+		tune_cache.pop_back();
+	}
+	return &tune_cache.front();
+}
+
+PackedFloat32Array SfxEngineStream::get_pitch(const String &p_path) {
+	PackedFloat32Array out;
+	String err;
+	if (TuneCache *c = analyze_cached(p_path, err)) {
+		for (float v : c->track.note) {
+			out.push_back(v);
+		}
+	}
+	return out;
+}
+
+int SfxEngineStream::guess_major_key(const String &p_path) {
+	String err;
+	TuneCache *c = analyze_cached(p_path, err);
+	return c ? sfx::guess_major_key(c->track) : -1;
+}
+
 static sfx::SampleEdit edit_from(const Dictionary &d, double p_start, double p_end, bool p_reverse) {
 	sfx::SampleEdit e;
 	e.start = p_start;
@@ -192,6 +240,21 @@ bool SfxEngineStream::load_sample_edit(int p_id, const String &p_path, const Dic
 	if (!src) {
 		UtilityFunctions::push_error("SfxEngineStream: ", err);
 		return false;
+	}
+	const Dictionary at = p_opts.get("autotune", Dictionary());
+	if (!at.is_empty()) {
+		sfx::TuneSettings ts;
+		ts.scale_mask = (uint16_t)(int64_t)at.get("scale_mask", 0x0fff);
+		ts.speed_ms = (double)at.get("speed", 0.0);
+		ts.mix = (float)(double)at.get("mix", 1.0);
+		TuneCache *c = analyze_cached(p_path, err);
+		if (c) {
+			if (!c->tuned || c->settings.scale_mask != ts.scale_mask || c->settings.speed_ms != ts.speed_ms || c->settings.mix != ts.mix) {
+				c->tuned = sfx::tune_pitch(*c->source, c->track, ts);
+				c->settings = ts;
+			}
+			src = c->tuned;
+		}
 	}
 	const float tune = (float)(double)p_opts.get("tune", 0.0);
 	const double release = std::max(0.005, (double)p_opts.get("release", 0.005));
