@@ -8,7 +8,6 @@ extends Control
 ## │        │ [チャンネルラック|ピアノロール|ミキサー] │
 ## ├ ステータス ──────────────────────────┤
 
-const APP_NAME := "SDFX Music Maker"
 const FILE_FILTER := "*.sfxproj ; SDFX Music Maker プロジェクト"
 
 enum MenuId {
@@ -16,7 +15,7 @@ enum MenuId {
 	CLEAR_RECENT,
 	UNDO, REDO,
 	VIEW_PLAYLIST, VIEW_CHANNEL_RACK, VIEW_PIANO_ROLL, VIEW_MIXER, VIEW_SYNTH, VIEW_AUTOMATION, VIEW_SAMPLE, VIEW_BROWSER,
-	MCP_TOGGLE, MCP_COPY_COMMAND, SOUND_PACKS,
+	MCP_TOGGLE, MCP_COPY_COMMAND, SOUND_PACKS, ABOUT,
 }
 
 const TAB_CHANNEL_RACK := 0
@@ -43,6 +42,7 @@ var _file_dialog_mode := MenuId.OPEN
 var export_dialog: ExportDialog
 var midi_dialog: MidiImportDialog
 var sound_pack_dialog: SoundPackDialog
+var about_dialog: AboutDialog
 var sample_browser: SampleBrowser
 
 
@@ -192,6 +192,8 @@ func _build_menu_bar() -> Control:
 	_tools_menu.add_separator()
 	_tools_menu.add_item("音源の追加（オーケストラ・ギター・ベース）...", MenuId.SOUND_PACKS)
 	_tools_menu.about_to_popup.connect(_refresh_tools_menu)
+
+	_add_menu(bar, "ヘルプ").add_item("このアプリについて...", MenuId.ABOUT)
 	return wrap
 
 
@@ -237,6 +239,8 @@ func _build_dialogs() -> void:
 		AudioEngine.reload_samples() # 入れた音源を使っているチャンネルを鳴るようにする
 		set_status("音源を更新しました。ブラウザに出ています"))
 	add_child(sound_pack_dialog)
+	about_dialog = AboutDialog.new()
+	add_child(about_dialog)
 	midi_dialog = MidiImportDialog.new()
 	midi_dialog.failed.connect(_show_error)
 	midi_dialog.imported.connect(func(plan: Dictionary) -> void:
@@ -253,7 +257,7 @@ func _build_dialogs() -> void:
 	add_child(_file_dialog)
 
 	_confirm = ConfirmationDialog.new()
-	_confirm.title = APP_NAME
+	_confirm.title = AppInfo.NAME
 	_confirm.ok_button_text = "保存する"
 	_confirm.cancel_button_text = "キャンセル"
 	_confirm.add_button("保存しない", true, "discard")
@@ -263,7 +267,7 @@ func _build_dialogs() -> void:
 	add_child(_confirm)
 
 	_error_dialog = AcceptDialog.new()
-	_error_dialog.title = APP_NAME
+	_error_dialog.title = AppInfo.NAME
 	add_child(_error_dialog)
 
 
@@ -294,6 +298,8 @@ func _on_menu(p_id: int) -> void:
 			set_status("コピーしました: %s" % McpServer.claude_command())
 		MenuId.SOUND_PACKS:
 			sound_pack_dialog.popup_centered()
+		MenuId.ABOUT:
+			about_dialog.popup_centered()
 		MenuId.IMPORT_MIDI:
 			midi_dialog.pick_file()
 		MenuId.EXPORT_AUDIO:
@@ -443,7 +449,7 @@ func set_status(p_text: String) -> void:
 
 
 func _update_title() -> void:
-	var t := "%s%s - %s" % [ProjectMgr.display_name(), " *" if ProjectMgr.is_dirty() else "", APP_NAME]
+	var t := "%s%s - %s" % [ProjectMgr.display_name(), " *" if ProjectMgr.is_dirty() else "", AppInfo.full_name()]
 	get_window().title = t
 
 

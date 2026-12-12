@@ -86,6 +86,8 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 - `UndoRedo.MERGE_ENDS` は「同じ名前の直前の操作」とまとめる。対象が違う操作がまとまらないよう、
   名前に対象（チャンネル名など）を含める。
 - 色は `AppTheme` の定数を使う。
+- アプリのバージョンは `project.godot` の `config/version` だけに書き、`AppInfo` で読む（exe を書き出すときに上げる）。
+  曲ファイルの形式の番号（`SongProject.FORMAT_VERSION`）とは別。ライブラリを足したら `app/ui/about/licenses/` と `AboutDialog.LICENSES` にも足す。
 - Ctrl 付きの操作は `ctrl_pressed` ではなく `is_command_or_control_pressed()` で判定する（macOS では Cmd）。
   ショートカットやテストで作るイベントは `command_or_control_autoremap = true` にする（`ctrl_pressed` を直接立てない）。
   macOS の Godot は Ctrl+クリックを右クリックに変えるので、Ctrl のままだとマウス操作が効かない。

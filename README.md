@@ -34,6 +34,8 @@ Windows の実行ファイルの書き出し: Godot に 4.8 のエクスポー�
 release 版の DLL を作ってから、エディタの「プロジェクト → エクスポート」（プリセット「Windows Desktop」）で書き出す。
 書き出し先は `dist/`（git 管理外）。exe・.pck・DLL の 3 つを一緒に配る。オーケストラ・ギター・ベースの音源は入らない
 （exe では「ツール → 音源の追加」でダウンロードする）。
+バージョンは `project.godot` の `config/version` だけに書く（タイトルバー・「ヘルプ → このアプリについて」・exe のプロパティに出る）。
+書き出すときに上げ（不具合の修正は 0.1.0 → 0.1.1、機能の追加は 0.1.1 → 0.2.0）、そのコミットに `v0.1.0` のようなタグを付ける。
 アイコンは `app/icon/icon.svg`（16・24 px 用は `icon_small.svg`）。描き直したら `"$GODOT" --headless --path . -s res://tools/make_icon.gd` で exe 用の `icon.ico` を作り直す。
 
 macOS ではショートカットの **Ctrl を Cmd に読み替える**（Cmd+S で保存、Cmd+ドラッグで範囲選択、Cmd+ホイールでズームなど）。

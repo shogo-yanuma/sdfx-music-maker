@@ -10,7 +10,6 @@ signal tool_called(name: String, ok: bool) ## ステータスバーに出す用
 
 const DEFAULT_PORT := 47820
 const SERVER_NAME := "sdfx-music-maker"
-const SERVER_VERSION := "0.11.0"
 const SUPPORTED_VERSIONS := ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 const MAX_REQUEST := 8 * 1024 * 1024
 const INSTRUCTIONS := "SDFX Music Maker（SoundFreaX 用の DAW）を操作する。最初に get_project で曲の構成と tick の単位（ppq・ticks_per_bar）を確かめ、" \
@@ -243,7 +242,7 @@ func handle_message(p_msg) -> Variant:
 			return _result(id, {
 				"protocolVersion": want if SUPPORTED_VERSIONS.has(want) else SUPPORTED_VERSIONS[0],
 				"capabilities": {"tools": {"listChanged": false}},
-				"serverInfo": {"name": SERVER_NAME, "title": "SDFX Music Maker", "version": SERVER_VERSION},
+				"serverInfo": {"name": SERVER_NAME, "title": "SDFX Music Maker", "version": AppInfo.version()},
 				"instructions": INSTRUCTIONS,
 			})
 		"ping":

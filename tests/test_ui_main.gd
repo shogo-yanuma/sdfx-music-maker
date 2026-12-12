@@ -158,6 +158,13 @@ func _run() -> void:
 	pm.set_bpm(128.0)
 	await process_frame
 	_check(main.get_window().title.contains("*"), "変更後はタイトルに * が付く: %s" % main.get_window().title)
+	_check(not AppInfo.version().is_empty() and main.get_window().title.ends_with("SDFX Music Maker " + AppInfo.version()), "タイトルにバージョンが出る")
+	main._on_menu(main.MenuId.ABOUT)
+	var about = main.about_dialog
+	_check(about.visible and about.version_label.text.contains(AppInfo.version()), "ヘルプ → このアプリについて にバージョンが出る")
+	var lic: String = about.license_text.text
+	_check(lic.count("Xiph.org Foundation") >= 2 and lic.contains("shogo-yanuma") and lic.contains("Godot Engine contributors"), "ライブラリのライセンスが出る (%d 文字)" % lic.length())
+	about.hide()
 
 	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
 	quit(1 if _failed > 0 else 0)
