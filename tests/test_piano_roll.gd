@@ -44,6 +44,7 @@ func _run() -> void:
 
 	_test_place_and_move(piano)
 	_test_resize()
+	_test_last_length(piano)
 	_test_erase()
 	_test_duplicate()
 	_test_box_select_delete()
@@ -54,6 +55,7 @@ func _run() -> void:
 	_test_chord_audition()
 	_test_zoom()
 	_test_channel_switch()
+	await _test_loop(piano)
 
 	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
 	quit(1 if _failed > 0 else 0)
@@ -147,6 +149,30 @@ func _test_resize() -> void:
 	um.undo()
 	_check(n.length == 48, "Undo で元の長さ")
 	view.last_length = 48
+
+
+func _test_last_length(p_piano: ChannelData) -> void:
+	print("[last length] 次に置くノートは、最後にさわったノートと同じ長さ")
+	var pat: PatternData = pm.current_pattern()
+	var keep: int = view.last_length
+	var a := NoteData.create(p_piano.id, 0, 72, 70, 0.8)
+	var b := NoteData.create(p_piano.id, 0, 36, 68, 0.8)
+	pm.edit_notes("テスト", pat, [a, b] as Array[NoteData], [] as Array[NoteData])
+	for e in [[a, 72], [b, 36]]:
+		_btn(MOUSE_BUTTON_LEFT, true, _pos(10, e[0].key))
+		_btn(MOUSE_BUTTON_LEFT, false, _pos(10, e[0].key))
+		_check(e[0].length == e[1] and view.last_length == e[1], "クリックしただけで、その長さ (%d) を覚える" % e[1])
+	_btn(MOUSE_BUTTON_LEFT, true, _pos(200, 70))
+	_btn(MOUSE_BUTTON_LEFT, false, _pos(200, 70))
+	var placed := _find(192, 70)
+	_check(placed != null and placed.length == 36, "置いたノートが同じ長さになる")
+	var roll = main.find_children("*", "PianoRoll", true, false)[0]
+	roll._apply_snap()
+	_check(view.last_length == 36, "スナップを変えても、覚えた長さのまま")
+	um.undo()
+	um.undo()
+	view.last_length = keep
+	view.selection.clear()
 
 
 func _test_erase() -> void:
@@ -407,3 +433,102 @@ func _test_channel_switch() -> void:
 	pm.select_channel(kick.id)
 	_check(view.selection.is_empty(), "選択が解除される")
 	_check(view.notes().all(func(n: NoteData) -> bool: return n.channel_id == kick.id) and view.notes().size() == 4, "Kick のノート 4 つが対象")
+
+
+## 条件が満たされるまで時間で待つ（ヘッドレスはフレームが速く回るため）
+func _wait_until(p_cond: Callable, p_timeout := 5.0) -> bool:
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < p_timeout * 1000.0:
+		if p_cond.call():
+			return true
+		await process_frame
+	return p_cond.call()
+
+
+func _test_loop(p_piano: ChannelData) -> void:
+	print("[loop] ルーラーのドラッグ・選択したノートで、PAT のループ範囲を決める")
+	var engine = root.get_node("AudioEngine")
+	var live = root.get_node("LiveInput")
+	var roll = main.find_children("*", "PianoRoll", true, false)[0]
+	pm.select_channel(p_piano.id)
+	pm.set_bpm(240.0)
+	var pat: PatternData = pm.current_pattern()
+	pm.set_pattern_length(pat, 2)
+	pm.set_pattern_loop(pat, 0, 0) # 前のテストのドラッグがルーラーにかかっていることがある
+	view.snap_ticks = 24
+	view.set_scroll(0, view.scroll_y)
+	var bar: int = pm.project.ticks_per_bar()
+	_check(engine.loop_range() == Vector2i(0, bar * 2) and not view.has_loop() and roll._loop_clear.disabled, "はじめはパターン全体 %s" % [[engine.loop_range(), view.has_loop(), roll._loop_clear.disabled, engine.play_mode]])
+
+	# ルーラー: さわったマスを全部含める
+	_btn(MOUSE_BUTTON_LEFT, true, Vector2(view.tick_to_x(100), 10))
+	_move(Vector2(view.tick_to_x(180), 10))
+	_check(view._shown_loop() == Vector2i(96, 192), "ドラッグ中に範囲が見える %s" % view._shown_loop())
+	_btn(MOUSE_BUTTON_LEFT, false, Vector2(view.tick_to_x(180), 10))
+	_check(pat.loop_start == 96 and pat.loop_end == 192 and engine.loop_range() == Vector2i(96, 192), "範囲が決まり、エンジンにも届く")
+	_check(not roll._loop_clear.disabled, "「ループ解除」が押せる")
+	_btn(MOUSE_BUTTON_LEFT, true, Vector2(view.tick_to_x(300), 10))
+	_btn(MOUSE_BUTTON_LEFT, false, Vector2(view.tick_to_x(300), 10))
+	_check(pat.loop_end == 192, "クリックだけでは変わらない")
+	var copy := PatternData.from_dict(JSON.parse_string(JSON.stringify(pat.to_dict())))
+	_check(copy.loop_start == 96 and copy.loop_end == 192, "保存して読み込める")
+
+	# 再生: 範囲の頭から始まり、範囲の中だけを回る
+	engine.play()
+	await _wait_until(func() -> bool: return engine.stream.get_position_tick() >= 96.0, 1.0)
+	_check(absf(engine.stream.get_position_tick() - 96.0) < 48.0, "範囲の頭から始まる (%.0f)" % engine.stream.get_position_tick())
+	var seen := {"min": 1e9, "max": 0.0, "wraps": 0, "last": 0.0}
+	await _wait_until(func() -> bool:
+		var t: float = engine.stream.get_position_tick()
+		if t < seen.last:
+			seen.wraps += 1
+		seen.last = t
+		seen.min = minf(seen.min, t)
+		seen.max = maxf(seen.max, t)
+		return seen.wraps >= 3)
+	_check(seen.wraps >= 3 and seen.min >= 95.0 and seen.max <= 193.0, "範囲の中だけを繰り返す %s" % seen)
+	# 再生中に、今の位置より前の範囲に変える
+	pm.set_pattern_loop(pat, 0, 48)
+	await _wait_until(func() -> bool: return engine.stream.get_position_tick() < 49.0, 1.0)
+	_check(engine.stream.get_position_tick() < 49.0, "再生中に範囲を変えると、すぐその範囲へ移る (%.0f)" % engine.stream.get_position_tick())
+	engine.stop()
+	um.undo()
+	_check(pat.loop_start == 96 and pat.loop_end == 192, "Undo で前の範囲に戻る")
+
+	# 録音: カウントインは範囲の 1 小節前から。その間だけクリックを鳴らす
+	pm.set_pattern_loop(pat, bar, bar + 96)
+	live.set_count_in(true)
+	live.set_recording(true)
+	engine.play()
+	await _wait_until(func() -> bool: return engine.stream.get_position_tick() < bar - 100, 0.5)
+	_check(engine._count_in_clicks and not engine.metronome and engine.stream.get_position_tick() < bar - 100, "カウントインは範囲の 1 小節前から (%.0f)" % engine.stream.get_position_tick())
+	await _wait_until(func() -> bool: return not engine._count_in_clicks)
+	_check(not engine._count_in_clicks and engine.stream.get_position_tick() >= bar, "範囲に入ったらクリックを止める")
+	await _wait_until(func() -> bool: return engine.get_display_tick() > bar + 30, 2.0)
+	var before: int = pat.notes.size()
+	live.note_on("test", 64, 0.8)
+	var t1 := Time.get_ticks_msec()
+	await _wait_until(func() -> bool: return Time.get_ticks_msec() - t1 > 60)
+	live.note_off("test")
+	var rec: NoteData = pat.notes[-1]
+	_check(pat.notes.size() == before + 1 and rec.tick >= bar and rec.tick < bar + 96 and rec.length <= 96, "録音したノートは範囲の中に入る (tick %d, 長さ %d)" % [rec.tick, rec.length])
+	engine.stop()
+	live.set_recording(false)
+	um.undo()
+
+	# 選択したノートから（拍の単位に広げる）
+	var n := NoteData.create(p_piano.id, bar + 100, 60, 72, 0.8)
+	pm.edit_notes("テスト", pat, [n] as Array[NoteData], [] as Array[NoteData])
+	view.selection = [n] as Array[NoteData]
+	_check(not roll._loop_button.disabled, "ノートを選ぶと「選択をループ」が押せる")
+	roll._loop_button.pressed.emit()
+	_check(pat.loop_start == bar + 96 and pat.loop_end == bar + 192, "選択したノートを含む拍がループ範囲になる (%d-%d)" % [pat.loop_start, pat.loop_end])
+	# パターンを範囲より短くすると全体に戻り、長さを戻すと範囲も戻る
+	pm.set_pattern_length(pat, 1)
+	_check(engine.loop_range() == Vector2i(0, bar) and not view.has_loop(), "範囲より短くしたら全体を繰り返す")
+	um.undo()
+	_check(engine.loop_range() == Vector2i(bar + 96, bar + 192), "長さを戻すと範囲も戻る")
+	# 右クリックで解除
+	_btn(MOUSE_BUTTON_RIGHT, true, Vector2(view.tick_to_x(50), 10))
+	_btn(MOUSE_BUTTON_RIGHT, false, Vector2(view.tick_to_x(50), 10))
+	_check(not view.has_loop() and engine.loop_range() == Vector2i(0, bar * 2) and roll._loop_clear.disabled, "ルーラーの右クリックで解除")

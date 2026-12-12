@@ -29,6 +29,7 @@ var _synth_preview_name := ""
 var _automation_active := false
 var metronome := false ## 再生中に拍ごとにクリックを鳴らす（書き出しには入らない）
 var _count_in_ticks := 0 ## 今回の再生のカウントインの長さ（tick）。0 ならカウントインなし
+var _count_in_clicks := false ## カウントインの間だけ、メトロノームがオフでもクリックを鳴らしている
 var _fx_signatures := {} # トラック番号 -> エフェクトの並び（id と種類）。構造が変わったときだけエンジンへ送る
 
 
@@ -69,6 +70,10 @@ func play() -> void:
 		return
 	# 録音のカウントイン: 1 小節前から再生する（負の位置の間はエンジンがクリックだけ鳴らす）
 	_count_in_ticks = ProjectMgr.project.ticks_per_bar() if LiveInput.wants_count_in() else 0
+	# 負の位置のクリックはエンジンが必ず鳴らす。ループ範囲の手前（0 以降）から始まるときは、その間だけメトロノームを鳴らす
+	_count_in_clicks = _count_in_ticks > 0 and _start_tick() > 0
+	if _count_in_clicks:
+		stream.set_metronome(true)
 	stream.transport_seek(_start_tick() - _count_in_ticks)
 	stream.transport_play()
 	_play_started_msec = Time.get_ticks_msec()
@@ -76,11 +81,24 @@ func play() -> void:
 	transport_changed.emit(true)
 
 
+func _process(_delta: float) -> void:
+	# 再生を始めた直後は、位置がまだ前回のまま（次のミックスで変わる）なので見ない
+	if _count_in_clicks and Time.get_ticks_msec() - _play_started_msec > 150 and stream.get_position_tick() >= _start_tick():
+		_end_count_in_clicks()
+
+
+func _end_count_in_clicks() -> void:
+	_count_in_clicks = false
+	stream.set_metronome(metronome)
+
+
 ## FL Studio と同じく、停止すると開始位置に戻る
 func stop() -> void:
 	if not _playing:
 		return
 	stream.transport_stop()
+	if _count_in_clicks:
+		_end_count_in_clicks()
 	stream.transport_seek(_start_tick())
 	_restore_automated_values()
 	_playing = false
@@ -149,7 +167,10 @@ func get_display_tick() -> float:
 		var count_in_sec := _count_in_ticks / ticks_per_sec
 		if since_start < count_in_sec + AudioServer.get_output_latency() + 0.05:
 			return maxf(float(_start_tick()), t)
-	if t < _loop_start and _loop_end > _loop_start and since_start > AudioServer.get_output_latency() + 0.05:
+	if since_start <= AudioServer.get_output_latency() + 0.05:
+		return maxf(float(_start_tick()), t)
+	# （ループの手前から再生しているとき = エンジンの位置もまだ手前のときは、そのまま）
+	if t < _loop_start and _loop_end > _loop_start and stream.get_position_tick() >= _loop_start:
 		t += _loop_end - _loop_start
 	return maxf(0.0, t)
 
@@ -283,7 +304,10 @@ func set_song_start(p_tick: int) -> void:
 
 
 func _start_tick() -> int:
-	return song_start_tick if play_mode == PlayMode.SONG else 0
+	if play_mode == PlayMode.SONG:
+		return song_start_tick
+	var pat := ProjectMgr.current_pattern()
+	return pat.play_range(ProjectMgr.project).x if pat else 0
 
 
 ## 現在のループ範囲 [start, end)（テスト・表示用）
@@ -305,11 +329,20 @@ func _rebuild_sequence() -> void:
 	else:
 		var pat := ProjectMgr.current_pattern()
 		events = SequenceCompiler.compile_pattern(p, pat)
-		_loop_start = 0
-		_loop_end = pat.length_ticks(p) if pat else p.ticks_per_bar()
+		var r := pat.play_range(p) if pat else Vector2i(0, p.ticks_per_bar())
+		_loop_start = r.x
+		_loop_end = r.y
 	stream.set_sequence(events)
 	# PAT のループの切れ目で鳴っている音も止める（設定。SONG のループ範囲では止めない）
 	stream.set_loop(_loop_start, _loop_end, true, play_mode == PlayMode.PATTERN and SequenceCompiler.cut_at_pattern_end())
+	if _playing and play_mode == PlayMode.PATTERN:
+		# 再生中にループ範囲やパターンの長さを変えて、範囲の外にいることになったら、範囲の頭へ飛ぶ
+		# （終わりより後ろにいると、エンジンは折り返さずに進み続けるため）
+		var pos := stream.get_position_tick()
+		if pos >= _loop_end or (pos < _loop_start and _count_in_ticks == 0):
+			_count_in_ticks = 0
+			_play_started_msec = Time.get_ticks_msec()
+			stream.transport_seek(_loop_start)
 	_rebuild_automation()
 
 

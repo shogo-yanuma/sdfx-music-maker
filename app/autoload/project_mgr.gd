@@ -388,6 +388,23 @@ func set_pattern_length(p_pattern: PatternData, p_bars: int) -> void:
 		_apply_pattern_values.bind(p_pattern, {"length_bars": p_pattern.length_bars}), UndoRedo.MERGE_ENDS)
 
 
+## PAT で繰り返す範囲（パターンの中の tick）。p_end <= p_start で解除。短すぎる範囲（32 分音符未満）は無視する
+func set_pattern_loop(p_pattern: PatternData, p_start: int, p_end: int) -> void:
+	if p_end <= p_start:
+		p_start = 0
+		p_end = 0
+	else:
+		p_start = maxi(0, p_start)
+		p_end = mini(p_end, p_pattern.length_ticks(project))
+		if p_end - p_start < project.ticks_per_beat() / 8:
+			return
+	if p_start == p_pattern.loop_start and p_end == p_pattern.loop_end:
+		return
+	UndoMgr.perform(("パターンのループ範囲 (%s)" if p_end > p_start else "パターンのループ範囲の解除 (%s)") % p_pattern.name,
+		_apply_pattern_values.bind(p_pattern, {"loop_start": p_start, "loop_end": p_end}),
+		_apply_pattern_values.bind(p_pattern, {"loop_start": p_pattern.loop_start, "loop_end": p_pattern.loop_end}))
+
+
 func duplicate_pattern(p_pattern: PatternData) -> PatternData:
 	var copy := PatternData.from_dict(p_pattern.to_dict())
 	copy.id = project.new_id()

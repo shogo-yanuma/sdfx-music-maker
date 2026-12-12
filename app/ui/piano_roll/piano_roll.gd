@@ -22,6 +22,8 @@ var _snap: OptionButton
 var _tool_draw: Button
 var _tool_select: Button
 var _edit_buttons := {} # 名前 -> Button
+var _loop_button: Button
+var _loop_clear: Button
 var _hscroll: HScrollBar
 var _vscroll: VScrollBar
 var _syncing := false
@@ -80,6 +82,12 @@ func _ready() -> void:
 		_edit_buttons[spec[0]] = b
 		bar.add_child(b)
 
+	bar.add_child(VSeparator.new())
+	_loop_button = _make_button("⟳ 選択をループ", "選択中のノートがある区間を、PAT の再生で繰り返す（拍の単位）。\n上のルーラーをドラッグしても区間を決められる")
+	_loop_clear = _make_button("ループ解除", "区間のループをやめて、パターン全体を繰り返す（ルーラーの右クリックでも）")
+	bar.add_child(_loop_button)
+	bar.add_child(_loop_clear)
+
 	var hint := Label.new()
 	hint.text = "右: 削除  Shift+ドラッグ: 複製  Ctrl+ドラッグ: 範囲選択  ↑↓: 移調  ←→: ずらす  Alt+クリック: 和音を試聴  Ctrl+ホイール: ズーム"
 	hint.add_theme_font_size_override("font_size", 12)
@@ -108,9 +116,12 @@ func _ready() -> void:
 	_edit_buttons.delete.pressed.connect(view.delete_selection)
 	_edit_buttons.reverse.pressed.connect(view.toggle_reverse_selection)
 	_edit_buttons.all.pressed.connect(view.select_all)
+	_loop_button.pressed.connect(view.loop_selection)
+	_loop_clear.pressed.connect(view.clear_loop)
 	view.tool_changed.connect(func(_t: int) -> void: _refresh_tools())
 	view.selection_changed.connect(_refresh_tools)
 	view.view_changed.connect(_sync_scrollbars)
+	view.view_changed.connect(func() -> void: _loop_clear.disabled = not view.has_loop())
 	_hscroll.value_changed.connect(func(v: float) -> void:
 		if not _syncing:
 			view.set_scroll(v, view.scroll_y))
@@ -124,6 +135,7 @@ func _ready() -> void:
 		if k == ProjectMgr.KIND_CHANNELS:
 			_refresh_header())
 	_apply_snap()
+	view.last_length = maxi(view.snap_ticks, ProjectMgr.project.ticks_per_step()) # 以後は最後にさわったノートの長さ
 	_refresh_header()
 	_refresh_tools()
 
@@ -134,6 +146,8 @@ func _refresh_tools() -> void:
 	var has_sel := not view.selection.is_empty()
 	for k in ["cut", "copy", "duplicate", "delete", "reverse"]:
 		_edit_buttons[k].disabled = not has_sel
+	_loop_button.disabled = not has_sel
+	_loop_clear.disabled = not view.has_loop()
 	_edit_buttons.paste.disabled = PianoRollView.clipboard.is_empty()
 
 
@@ -154,7 +168,6 @@ func _apply_snap() -> void:
 		view.snap_ticks = p.ticks_per_bar()
 	else:
 		view.snap_ticks = maxi(1, roundi(p.ticks_per_beat() * ratio))
-	view.last_length = maxi(view.snap_ticks, p.ticks_per_step())
 
 
 func _refresh_header() -> void:

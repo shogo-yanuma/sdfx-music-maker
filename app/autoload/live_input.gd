@@ -225,8 +225,8 @@ func _can_record() -> bool:
 func _record_tick() -> float:
 	if not _can_record():
 		return -1.0
-	var len := ProjectMgr.current_pattern().length_ticks(ProjectMgr.project)
-	return fposmod(AudioEngine.get_display_tick(), len)
+	var r := ProjectMgr.current_pattern().play_range(ProjectMgr.project)
+	return r.x + fposmod(AudioEngine.get_display_tick() - r.x, r.y - r.x)
 
 
 func _record_note(p_held: Dictionary) -> void:
@@ -236,7 +236,8 @@ func _record_note(p_held: Dictionary) -> void:
 		return
 	if _take_pattern != pat:
 		commit_take()
-	var len := pat.length_ticks(p)
+	var r := pat.play_range(p) # ループ範囲があれば、その中で回る
+	var len := r.y - r.x
 	var start: float = p_held.start
 	var dur := fposmod(_record_tick() - start, len) # ループの先頭をまたいでも正しく
 	var tick: int
@@ -248,8 +249,8 @@ func _record_note(p_held: Dictionary) -> void:
 	else:
 		tick = roundi(start)
 		length = maxi(1, roundi(dur))
-	if tick >= len:
-		tick -= len
+	if tick >= r.y:
+		tick = maxi(r.x, tick - len)
 	length = mini(length, len)
 	var n := NoteData.create(p_held.channel_id, tick, length, p_held.key, p_held.velocity)
 	ProjectMgr.apply_notes_live(pat, [n] as Array[NoteData], [] as Array[NoteData])

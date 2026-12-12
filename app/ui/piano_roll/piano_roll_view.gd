@@ -20,6 +20,7 @@ extends Control
 ##   R                    : 選択中のノートを逆再生に切り替え（サンプル・チョップの断片）
 ##   Ctrl+X / C / V / D   : 切り取り / コピー / 貼り付け（マウスの位置、外なら続き）/ すぐ後ろに複製
 ##   鍵盤クリック         : 試聴
+##   ルーラーをドラッグ   : PAT で繰り返すループ範囲（右クリックで解除）
 ##   Alt+クリック/ドラッグ: その位置で鳴っているノート（和音）を試聴
 ##   ベロシティ欄のドラッグ: ベロシティを描く
 
@@ -27,7 +28,7 @@ signal view_changed ## スクロール・ズーム・内容の大きさが変わ
 signal tool_changed(tool: Tool)
 signal selection_changed ## 選択・クリップボードが変わった（ツールバーのボタンの有効／無効用）
 
-enum Drag { NONE, MOVE, RESIZE, SELECT_BOX, ERASE, VELOCITY, KEYS, PAN, CHORD }
+enum Drag { NONE, MOVE, RESIZE, SELECT_BOX, ERASE, VELOCITY, KEYS, PAN, CHORD, LOOP }
 enum Tool { DRAW, SELECT } ## 描く: 空いた所のクリックでノートを置く / 選択: 空いた所のドラッグで範囲選択
 
 const KEY_W := 64.0
@@ -53,7 +54,7 @@ var tool := Tool.DRAW
 ## コピーしたノート（チャンネルによらない。{tick（先頭からの相対）, length, key, velocity}）。パターン・チャンネルをまたいで貼れる
 static var clipboard: Array = []
 var _paste_tick := 0 # ボタンで貼り付けるときの位置（前回貼ったものの直後に続ける）
-var last_length := 24
+var last_length := 24 ## 次に置くノートの長さ（最後にさわった・置いた・長さを変えたノートと同じ）
 var last_velocity := 0.8
 
 var _drag := Drag.NONE
@@ -293,6 +294,14 @@ func _draw() -> void:
 	if end_x < g.end.x:
 		draw_rect(Rect2(maxf(end_x, g.position.x), g.position.y, g.end.x - maxf(end_x, g.position.x), g.size.y), Color(0, 0, 0, 0.35))
 
+	# ループ範囲
+	var loop := _shown_loop()
+	if loop.y > loop.x:
+		var lx := maxf(tick_to_x(loop.x), g.position.x)
+		var rx := minf(tick_to_x(loop.y), g.end.x)
+		if rx > lx:
+			draw_rect(Rect2(lx, g.position.y, rx - lx, g.size.y), Color(AppTheme.ACCENT, 0.08))
+
 	# 縦線（ステップ・拍・小節）
 	var step := p.ticks_per_step()
 	var first := maxi(0, floori(x_to_tick(g.position.x) / step) * step)
@@ -380,9 +389,25 @@ func _draw_playhead(p_g: Rect2) -> void:
 		draw_line(Vector2(x, RULER_H), Vector2(x, size.y), Color(1, 1, 1, 0.7), 1.5)
 
 
+## 表示するループ範囲（ドラッグ中はこれから決まる範囲）。無ければ空
+func _shown_loop() -> Vector2i:
+	if _drag == Drag.LOOP:
+		var r := _loop_drag_range()
+		if r.y > r.x:
+			return r
+	return pattern().play_range(ProjectMgr.project) if has_loop() else Vector2i.ZERO
+
+
 func _draw_ruler(p_g: Rect2) -> void:
 	var p := ProjectMgr.project
 	draw_rect(Rect2(0, 0, size.x, RULER_H), AppTheme.PANEL_HEADER)
+	var loop := _shown_loop()
+	if loop.y > loop.x:
+		var lx := maxf(tick_to_x(loop.x), p_g.position.x)
+		var rx := minf(tick_to_x(loop.y), size.x)
+		if rx > lx:
+			draw_rect(Rect2(lx, 0, rx - lx, RULER_H), Color(AppTheme.ACCENT, 0.25))
+			draw_rect(Rect2(lx, 0, rx - lx, 5), AppTheme.ACCENT)
 	var bar := p.ticks_per_bar()
 	var b := maxi(0, floori(x_to_tick(p_g.position.x) / bar))
 	while tick_to_x(b * bar) <= size.x:
@@ -478,6 +503,12 @@ func _on_mouse_button(mb: InputEventMouseButton) -> void:
 			if mb.button_index == MOUSE_BUTTON_LEFT:
 				_drag = Drag.KEYS
 				_preview(y_to_key(mb.position.y))
+		elif mb.position.x >= KEY_W and mb.position.y <= RULER_H:
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				_drag = Drag.LOOP
+				_box_end = mb.position
+			elif mb.button_index == MOUSE_BUTTON_RIGHT:
+				clear_loop()
 		elif mb.position.y >= size.y - VEL_H:
 			if mb.button_index == MOUSE_BUTTON_LEFT:
 				_begin_velocity()
@@ -519,6 +550,8 @@ func _on_wheel(mb: InputEventMouseButton) -> void:
 
 func _on_grid_left_press(mb: InputEventMouseButton) -> void:
 	var hit := note_at(mb.position)
+	if hit:
+		last_length = hit.length # 次に置くノートは、最後にさわったノートと同じ長さにする
 	if mb.is_command_or_control_pressed():
 		if hit:
 			if selection.has(hit):
@@ -608,6 +641,9 @@ func _on_mouse_motion(mm: InputEventMouseMotion) -> void:
 			queue_redraw()
 		Drag.ERASE:
 			_erase_at(mm.position)
+		Drag.LOOP:
+			_box_end = mm.position
+			queue_redraw()
 		Drag.VELOCITY:
 			_paint_velocity(mm.position)
 		Drag.CHORD:
@@ -694,10 +730,52 @@ func _paint_velocity(p_pos: Vector2) -> void:
 		ProjectMgr.notify_notes_changed()
 
 
+## ルーラーをドラッグしている範囲（さわったマスを全部含める）。ほとんど動いていなければ空
+func _loop_drag_range() -> Vector2i:
+	if absf(_box_end.x - _press_pos.x) <= LONG_PRESS_SLOP:
+		return Vector2i.ZERO
+	var unit := maxi(1, snap_ticks)
+	var a := floori(x_to_tick(minf(_press_pos.x, _box_end.x)) / unit) * unit
+	var b := ceili(x_to_tick(maxf(_press_pos.x, _box_end.x)) / unit) * unit
+	return Vector2i(clampi(a, 0, pattern_length()), clampi(b, 0, pattern_length()))
+
+
+## 選択中のノートがある区間を、PAT のループ範囲にする。音の切れ目に左右されないよう拍の単位に広げる
+func loop_selection() -> void:
+	if selection.is_empty() or pattern() == null:
+		return
+	var a := selection[0].tick
+	var b := 0
+	for n in selection:
+		a = mini(a, n.tick)
+		b = maxi(b, n.end_tick())
+	var beat := ProjectMgr.project.ticks_per_beat()
+	ProjectMgr.set_pattern_loop(pattern(), floori(float(a) / beat) * beat, ceili(float(b) / beat) * beat)
+
+
+func clear_loop() -> void:
+	if pattern():
+		ProjectMgr.set_pattern_loop(pattern(), 0, 0)
+
+
+func has_loop() -> bool:
+	return pattern() != null and pattern().has_loop(ProjectMgr.project)
+
+
+func _get_tooltip(p_pos: Vector2) -> String:
+	if p_pos.x >= KEY_W and p_pos.y <= RULER_H and _drag == Drag.NONE:
+		return "ドラッグ: PAT で繰り返す区間を決める / 右クリック: 解除"
+	return ""
+
+
 func _end_drag() -> void:
 	_hold_pending = false
 	var pat := pattern()
 	match _drag:
+		Drag.LOOP:
+			var r := _loop_drag_range()
+			if pat and r.y > r.x:
+				ProjectMgr.set_pattern_loop(pat, r.x, r.y)
 		Drag.MOVE, Drag.RESIZE:
 			if not _creating.is_empty():
 				# 置いた・複製したノートは「追加」として 1 回の Undo にする（最終位置で）
