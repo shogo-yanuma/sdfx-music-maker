@@ -56,6 +56,7 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_mcp` | MCP の JSON-RPC（initialize・tools/list・通知・エラー）と全ツールでの曲づくり・保存・書き出し、HTTP（Origin・GET・壊れた JSON） |
 | `test_sfz` | SFZ の解析（見出しの上書き・同じ行の opcode・音名・キースイッチ）、同梱オーケストラとギター・ベースの一覧・表示名・ブラウザ・チャンネル・書き出し・保存（音源が無ければ一部を飛ばす） |
 | `test_sample_edit` | サンプルの編集: エンジンの切り取り・逆再生・音量・ピッチ・チョップ・波形・立ち上がり・ノートごとの逆再生・音程補正（ケロケロ）、画面の操作・Undo・ピアノロールへ並べる・保存・差し替えでリセット |
+| `test_recording` | マイクの録音: 曲との位置合わせ・無音の切り取り・音量・レートの補正、録音の画面・追加・配置・Undo（偽のマイク `tests/helpers/fake_mic.gd` を使い、本物のマイクは開かない） |
 | `test_sound_packs` | FLAC の読み込み・音源の置き場所の読み替え・zip からの展開（軽量版を除く）・失敗と取り消し・削除・「音源の追加」画面・ブラウザの案内・使っている音源が無い曲の案内（ダウンロードはしない） |
 | `test_ui_main` | メイン画面を組み立て、ステップのドラッグ・ノブ・ドロップ・ソロ・ベロシティ → Undo、起動時に前回のプロジェクトを開く |
 
@@ -118,6 +119,9 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
   `slices` は配列なので、変えるときは `duplicate(true)` してから `update_channel` に渡す（Undo の履歴と共有しない）。
 - 音程補正（ケロケロ、`tune_*` → エンジンの `autotune`）は、切り取りの**前**の元の音に掛ける（長さは変わらないので、切り取り・チョップの位置はそのまま使える）。
   解析は重いので `tune_cache`（パスと更新時刻）に覚えておき、つまみを動かしたときは並べ直しだけをやり直す。
+- マイクは `RecordDialog` を開いている間だけ使う（`MicInput`。project.godot の `audio/driver/enable_input` が要る）。
+  曲との位置合わせは `VoiceRecorder` がマイクの届いた量と `AudioEngine.heard_seconds()` を見比べて決める。ドライバが申告しない遅れは「声のずれ補正」で直す。
+  録音した WAV は丸ごと残し、頭出しは `sample_start` で行う（「編集をリセット」するとカウントインの分まで戻る）。
 - `Object` の仮想メソッドと同じ名前（`_set` / `_get` など）を UI に付けない（シグネチャ違いでコンパイルエラーになる。実際に踏んだ）。
 - 同梱サンプルを足すときは `tools/import_samples.py`（16bit 化・無音カット・正規化）を通し、
   音程楽器は `--detect-pitch` で原音を実測して samples.cfg に書く。**VCSL はファイル名の音名と

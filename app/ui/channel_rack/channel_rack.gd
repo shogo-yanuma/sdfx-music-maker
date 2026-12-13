@@ -9,6 +9,7 @@ extends VBoxContainer
 signal piano_roll_requested(channel: ChannelData)
 signal mixer_requested(track: int)
 signal synth_editor_requested(channel: ChannelData)
+signal record_requested ## 「＋ チャンネルを追加」→「マイクで録音...」
 signal sample_editor_requested(channel: ChannelData)
 
 enum ChannelMenu { PIANO_ROLL, SYNTH, SAMPLE_EDIT, MIXER, AUTO_VOLUME, AUTO_PITCH, ROUTE_FREE, PREVIEW, RENAME, SETTINGS, REPLACE_SAMPLE, DUPLICATE, MOVE_UP, MOVE_DOWN, DELETE, COLOR_BASE = 100 }
@@ -53,6 +54,7 @@ func _ready() -> void:
 	add.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	var ap := add.get_popup()
 	ap.add_item("サンプル（WAV ファイル）を選ぶ...", 0)
+	ap.add_item("マイクで録音...", 1)
 	ap.add_separator("シンセ")
 	var presets := SynthCatalog.preset_names()
 	for i in presets.size():
@@ -67,6 +69,8 @@ func _ready() -> void:
 	ap.id_pressed.connect(func(id: int) -> void:
 		if id == 0:
 			_add_dialog.popup_centered_ratio(0.6)
+		elif id == 1:
+			record_requested.emit()
 		else:
 			add_synth(SynthCatalog.preset_names()[id - 100]))
 	content.add_child(add)

@@ -15,7 +15,7 @@ enum MenuId {
 	CLEAR_RECENT,
 	UNDO, REDO,
 	VIEW_PLAYLIST, VIEW_CHANNEL_RACK, VIEW_PIANO_ROLL, VIEW_MIXER, VIEW_SYNTH, VIEW_AUTOMATION, VIEW_SAMPLE, VIEW_BROWSER,
-	MCP_TOGGLE, MCP_COPY_COMMAND, SOUND_PACKS, ABOUT,
+	MCP_TOGGLE, MCP_COPY_COMMAND, SOUND_PACKS, RECORD, ABOUT,
 }
 
 const TAB_CHANNEL_RACK := 0
@@ -43,6 +43,7 @@ var export_dialog: ExportDialog
 var midi_dialog: MidiImportDialog
 var sound_pack_dialog: SoundPackDialog
 var about_dialog: AboutDialog
+var record_dialog: RecordDialog
 var sample_browser: SampleBrowser
 
 
@@ -124,7 +125,10 @@ func _build_layout() -> void:
 		_show_tab(TAB_SYNTH))
 	_add_tab(SynthEditor.new(), "シンセ")
 	_add_tab(AutomationEditor.new(), "オートメーション")
-	_add_tab(SampleEditor.new(), "サンプル")
+	var sample_editor := SampleEditor.new()
+	sample_editor.record_requested.connect(func() -> void: _on_menu(MenuId.RECORD))
+	_add_tab(sample_editor, "サンプル")
+	rack.record_requested.connect(func() -> void: _on_menu(MenuId.RECORD))
 	rack.sample_editor_requested.connect(func(ch: ChannelData) -> void:
 		ProjectMgr.select_channel(ch.id)
 		_show_tab(TAB_SAMPLE))
@@ -186,8 +190,10 @@ func _build_menu_bar() -> Control:
 	_add_item(_view_menu, "サンプル（切り取り・チョップ）", MenuId.VIEW_SAMPLE, KEY_F12)
 
 	_tools_menu = _add_menu(bar, "ツール")
+	_tools_menu.add_item("マイクで録音...", MenuId.RECORD)
+	_tools_menu.add_separator()
 	_tools_menu.add_check_item("MCP サーバー（Claude などの AI から操作）", MenuId.MCP_TOGGLE)
-	_tools_menu.set_item_tooltip(0, "オンにすると、この PC の AI ツールから曲を編集できるようになります（127.0.0.1 のみ）")
+	_tools_menu.set_item_tooltip(_tools_menu.get_item_index(MenuId.MCP_TOGGLE), "オンにすると、この PC の AI ツールから曲を編集できるようになります（127.0.0.1 のみ）")
 	_tools_menu.add_item("Claude Code への登録コマンドをコピー", MenuId.MCP_COPY_COMMAND)
 	_tools_menu.add_separator()
 	_tools_menu.add_item("音源の追加（オーケストラ・ギター・ベース）...", MenuId.SOUND_PACKS)
@@ -241,6 +247,13 @@ func _build_dialogs() -> void:
 	add_child(sound_pack_dialog)
 	about_dialog = AboutDialog.new()
 	add_child(about_dialog)
+	record_dialog = RecordDialog.new()
+	record_dialog.save_requested.connect(save)
+	record_dialog.added.connect(func(ch: ChannelData, placed: bool) -> void:
+		record_dialog.hide()
+		_show_tab(TAB_SAMPLE)
+		set_status("録音「%s」を追加しました%s: %s" % [ch.name, "（録った位置に並べました）" if placed else "", ch.sample_path]))
+	add_child(record_dialog)
 	midi_dialog = MidiImportDialog.new()
 	midi_dialog.failed.connect(_show_error)
 	midi_dialog.imported.connect(func(plan: Dictionary) -> void:
@@ -298,6 +311,8 @@ func _on_menu(p_id: int) -> void:
 			set_status("コピーしました: %s" % McpServer.claude_command())
 		MenuId.SOUND_PACKS:
 			sound_pack_dialog.popup_centered()
+		MenuId.RECORD:
+			record_dialog.popup_centered()
 		MenuId.ABOUT:
 			about_dialog.popup_centered()
 		MenuId.IMPORT_MIDI:

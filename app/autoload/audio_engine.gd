@@ -66,11 +66,12 @@ func is_playing() -> bool:
 	return _playing
 
 
-func play() -> void:
+## p_count_in: 録音がオフでも 1 小節カウントしてから始める（マイクの録音用）
+func play(p_count_in := false) -> void:
 	if _playing:
 		return
 	# 録音のカウントイン: 1 小節前から再生する（負の位置の間はエンジンがクリックだけ鳴らす）
-	_count_in_ticks = ProjectMgr.project.ticks_per_bar() if LiveInput.wants_count_in() else 0
+	_count_in_ticks = ProjectMgr.project.ticks_per_bar() if p_count_in or LiveInput.wants_count_in() else 0
 	# 負の位置のクリックはエンジンが必ず鳴らす。ループ範囲の手前（0 以降）から始まるときは、その間だけメトロノームを鳴らす
 	_count_in_clicks = _count_in_ticks > 0 and _start_tick() > 0
 	_count_in_seen = false
@@ -139,6 +140,18 @@ func count_in_beats_left() -> int:
 func _raw_display_tick() -> float:
 	var p := ProjectMgr.project
 	return stream.get_position_tick() - AudioServer.get_output_latency() * p.bpm * p.ppq / 60.0
+
+
+## いま聞こえている位置を、再生を始める位置から数えた秒（カウントイン中は負）。マイクの録音と曲の位置を合わせる用
+func heard_seconds() -> float:
+	var p := ProjectMgr.project
+	var sec := (stream.get_position_tick() - _start_tick()) * 60.0 / (p.bpm * p.ppq)
+	return sec + AudioServer.get_time_since_last_mix() - AudioServer.get_output_latency()
+
+
+## 再生を始める位置からループの終わりまでの秒数
+func seconds_to_loop_end() -> float:
+	return (_loop_end - _start_tick()) * 60.0 / (ProjectMgr.project.bpm * ProjectMgr.project.ppq)
 
 
 func toggle_play() -> void:
@@ -230,6 +243,19 @@ func preview_file(p_path: String) -> void:
 			return
 		_preview_path = p_path
 	stream.preview_note(PREVIEW_SAMPLE_ID, 60, 0.8)
+
+
+## まだチャンネルにしていない録音を鳴らす。p_channel は音の設定だけを使う（プロジェクトには入れない）
+func preview_take(p_channel: ChannelData) -> void:
+	p_channel.id = PREVIEW_SAMPLE_ID
+	_preview_path = "" # ブラウザの試聴が、読み込み済みだと思わないように
+	if ChannelLoader.load(stream, p_channel):
+		stream.preview_note(PREVIEW_SAMPLE_ID, p_channel.root_key, p_channel.volume)
+
+
+func stop_preview() -> void:
+	stream.unload_sample(PREVIEW_SAMPLE_ID)
+	_preview_path = ""
 
 
 # ------------------------------------------------------------

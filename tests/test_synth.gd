@@ -222,7 +222,9 @@ func _test_menu_preview() -> void:
 	var add: MenuButton = rack.find_child("AddChannel", true, false)
 	var pop := add.get_popup()
 	var before: int = pm.project.channels.size()
-	# ヘッドレスはウィンドウが小さくメニューが途中までしか見えないので、いちばん上のプリセット（初期化）に乗せる
+	# ヘッドレスはウィンドウが小さく、メニューが途中までしか見えないので広げておく
+	root.size = Vector2i(1600, 900)
+	await process_frame
 	var pad_id := 100 + Array(SynthCatalog.preset_names()).find("初期化")
 	engine.stream.all_notes_off()
 	await create_timer(0.3).timeout

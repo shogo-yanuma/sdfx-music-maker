@@ -968,6 +968,71 @@ func add_synth_channel(p_name: String, p_preset := SynthCatalog.DEFAULT_PRESET, 
 	return ch
 
 
+## クリップが 1 つも無い、いちばん上のトラック（無ければ今の最後の次）
+func _empty_playlist_track() -> int:
+	var occupied := {}
+	for c in project.clips:
+		occupied[c.track] = true
+	var t := 0
+	while occupied.has(t):
+		t += 1
+	return t
+
+
+## マイクで録った WAV をチャンネルにして、曲の中の録った位置に並べる（1 回の Undo）。
+## p_song なら、新しいパターンにしてプレイリストの p_tick に置く。そうでなければ今のパターンの p_tick に置く。
+## p_length は音の長さ（tick）。p_values はチャンネルの値（切り取りなど）
+func add_recording(p_name: String, p_path: String, p_values: Dictionary, p_song: bool, p_tick: int, p_length: int) -> ChannelData:
+	var ch := ChannelData.new()
+	ch.id = project.new_id()
+	ch.name = p_name
+	ch.sample_path = p_path
+	for k in p_values:
+		ch.set(k, p_values[k])
+	ch.color = AppTheme.CHANNEL_COLORS[project.channels.size() % AppTheme.CHANNEL_COLORS.size()]
+	var note := NoteData.create(ch.id, 0 if p_song else p_tick, maxi(1, p_length), ch.root_key, 1.0)
+	var prev_channel := selected_channel_id
+	var prev_pattern := current_pattern_id
+	var pat := current_pattern()
+	var clip: ClipData
+	if p_song:
+		pat = PatternData.new()
+		pat.id = project.new_id()
+		pat.name = p_name
+		pat.color = ch.color
+		pat.length_bars = maxi(1, ceili(float(p_length) / project.ticks_per_bar()))
+		pat.notes.append(note)
+		clip = ClipData.create(_empty_playlist_track(), p_tick, pat.id)
+	var old_track_count := project.track_count
+	UndoMgr.perform("録音の追加 (%s)" % p_name,
+		func() -> void:
+			project.channels.append(ch)
+			if p_song:
+				project.patterns.append(pat)
+				project.clips.append(clip)
+				project.track_count = maxi(old_track_count, clip.track + 1)
+			else:
+				pat.notes.append(note)
+			for k in [KIND_CHANNELS, KIND_PATTERNS, KIND_CLIPS, KIND_SONG, KIND_NOTES]:
+				project_changed.emit(k)
+			if p_song:
+				select_pattern(pat.id)
+			select_channel(ch.id),
+		func() -> void:
+			project.channels.erase(ch)
+			if p_song:
+				project.patterns.erase(pat)
+				project.clips.erase(clip)
+				project.track_count = old_track_count
+			else:
+				pat.notes.erase(note)
+			for k in [KIND_CHANNELS, KIND_PATTERNS, KIND_CLIPS, KIND_SONG, KIND_NOTES]:
+				project_changed.emit(k)
+			select_pattern(prev_pattern)
+			select_channel(prev_channel))
+	return ch
+
+
 ## MidiImporter.build() で組み立てたものを 1 回の Undo で追加する。p_bpm > 0 なら曲のテンポも変える
 func import_midi(p_plan: Dictionary, p_bpm := 0.0) -> void:
 	var channels: Array[ChannelData] = p_plan.channels
@@ -990,12 +1055,7 @@ func import_midi(p_plan: Dictionary, p_bpm := 0.0) -> void:
 	var clips: Array[ClipData] = []
 	var pl_track := project.track_count
 	if not p_plan.clips.is_empty():
-		var occupied := {}
-		for c in project.clips:
-			occupied[c.track] = true
-		pl_track = 0
-		while occupied.has(pl_track):
-			pl_track += 1
+		pl_track = _empty_playlist_track()
 		for entry in p_plan.clips:
 			var c := ClipData.create(pl_track, entry[0], entry[1].id)
 			clips.append(c)

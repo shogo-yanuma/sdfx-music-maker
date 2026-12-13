@@ -3,6 +3,8 @@ extends VBoxContainer
 ## 選択中のサンプルのチャンネルを編集する（下のタブ「サンプル」）。元の WAV は変えない（非破壊）。
 ## 上: 逆再生・試聴・リセットとつまみ（ピッチ・音量・フェード）。中: チョップ（切り分け）。下: 波形。
 
+signal record_requested ## 「● マイクで録音」
+
 ## つまみの定義（ParamControl / EffectCatalog と同じ形）
 const PARAMS := [
 	{"name": "pitch", "label": "ピッチ", "min": -24.0, "max": 24.0, "default": 0.0, "unit": "半音", "steps": 49},
@@ -28,7 +30,7 @@ var _tune_guess: Button
 var _one_shot: CheckBox
 var _controls := {}
 var _body: Control
-var _empty: Label
+var _empty: Control
 var _sensitivity := 0.5
 var _info: Label
 
@@ -75,6 +77,7 @@ func _ready() -> void:
 	_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_info.clip_text = true
 	head.add_child(_info)
+	head.add_child(_record_button())
 
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
@@ -142,12 +145,18 @@ func _ready() -> void:
 	hint.clip_text = true
 	_body.add_child(hint)
 
-	_empty = Label.new()
-	_empty.text = "選択中のチャンネルはサンプル（WAV）ではありません。\nWAV のチャンネルを選ぶと、ここで切り取り・逆再生・ピッチ・チョップができます。\n（声ネタは、ブラウザやエクスプローラーから WAV をチャンネルラックにドロップ）"
-	_empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_empty.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_empty = VBoxContainer.new()
 	_empty.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_empty.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
+	(_empty as VBoxContainer).alignment = BoxContainer.ALIGNMENT_CENTER
+	_empty.add_theme_constant_override("separation", 10)
+	var empty_text := Label.new()
+	empty_text.text = "選択中のチャンネルはサンプル（WAV）ではありません。\nWAV のチャンネルを選ぶと、ここで切り取り・逆再生・ピッチ・チョップができます。\n（声ネタは、ブラウザやエクスプローラーから WAV をチャンネルラックにドロップするか、マイクで録音）"
+	empty_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	empty_text.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
+	_empty.add_child(empty_text)
+	var rec := _record_button()
+	rec.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_empty.add_child(rec)
 	add_child(_empty)
 
 	ProjectMgr.selected_channel_changed.connect(_refresh)
@@ -219,6 +228,13 @@ func guess_tune_key() -> void:
 		_info.text = "声の音程が見つかりませんでした（伴奏の無い声で試してください）"
 		return
 	_apply_values({"tune_key": key, "tune_scale": "major"}, "ケロケロのキーを推定")
+
+
+func _record_button() -> Button:
+	var b := _button("● マイクで録音", "PC のマイクで声などを録って、サンプルのチャンネルにする")
+	b.add_theme_color_override("font_color", AppTheme.RECORD)
+	b.pressed.connect(func() -> void: record_requested.emit())
+	return b
 
 
 func _button(p_text: String, p_tip: String) -> Button:
