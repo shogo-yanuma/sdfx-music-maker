@@ -30,6 +30,7 @@ var _automation_active := false
 var metronome := false ## 再生中に拍ごとにクリックを鳴らす（書き出しには入らない）
 var _count_in_ticks := 0 ## 今回の再生のカウントインの長さ（tick）。0 ならカウントインなし
 var _count_in_clicks := false ## カウントインの間だけ、メトロノームがオフでもクリックを鳴らしている
+var _count_in_seen := false ## カウントイン中の位置（範囲の手前）を一度見たか
 var _fx_signatures := {} # トラック番号 -> エフェクトの並び（id と種類）。構造が変わったときだけエンジンへ送る
 
 
@@ -72,6 +73,7 @@ func play() -> void:
 	_count_in_ticks = ProjectMgr.project.ticks_per_bar() if LiveInput.wants_count_in() else 0
 	# 負の位置のクリックはエンジンが必ず鳴らす。ループ範囲の手前（0 以降）から始まるときは、その間だけメトロノームを鳴らす
 	_count_in_clicks = _count_in_ticks > 0 and _start_tick() > 0
+	_count_in_seen = false
 	if _count_in_clicks:
 		stream.set_metronome(true)
 	stream.transport_seek(_start_tick() - _count_in_ticks)
@@ -82,8 +84,12 @@ func play() -> void:
 
 
 func _process(_delta: float) -> void:
-	# 再生を始めた直後は、位置がまだ前回のまま（次のミックスで変わる）なので見ない
-	if _count_in_clicks and Time.get_ticks_msec() - _play_started_msec > 150 and stream.get_position_tick() >= _start_tick():
+	if not _count_in_clicks:
+		return
+	# 再生を始めた直後は、位置がまだ前回のまま（次のミックスで変わる）ことがある。一度手前にいるのを見てから、頭に着いたら止める
+	if stream.get_position_tick() < _start_tick():
+		_count_in_seen = true
+	elif _count_in_seen:
 		_end_count_in_clicks()
 
 

@@ -53,6 +53,7 @@ func _run() -> void:
 	_test_transpose()
 	_test_velocity_lane()
 	_test_chord_audition()
+	_test_key_light()
 	_test_zoom()
 	_test_channel_switch()
 	await _test_loop(piano)
@@ -410,6 +411,22 @@ func _test_chord_audition() -> void:
 	um.undo()
 
 
+func _test_key_light() -> void:
+	print("[key light] 弾いている鍵盤の行が光る")
+	var live = root.get_node("LiveInput")
+	live.note_on("a", 60, 0.5)
+	live.note_on("b", 64, 0.5)
+	_check(view.is_key_lit(60) and view.is_key_lit(64) and not view.is_key_lit(62), "MIDI・PC キーボードの和音")
+	live.note_off("a")
+	_check(not view.is_key_lit(60) and view.is_key_lit(64), "離した鍵盤だけ消える")
+	live.note_off("b")
+	var y: float = view.key_to_y(72) + view.row_h * 0.5
+	_btn(MOUSE_BUTTON_LEFT, true, Vector2(10, y))
+	_check(view.is_key_lit(72), "左の鍵盤のクリック")
+	_btn(MOUSE_BUTTON_LEFT, false, Vector2(10, y))
+	_check(not range(128).any(view.is_key_lit), "離すと消える")
+
+
 func _test_zoom() -> void:
 	print("[zoom] Ctrl+ホイールでズーム（マウス位置を保つ）")
 	view.set_scroll(300, view.scroll_y)
@@ -452,6 +469,7 @@ func _test_loop(p_piano: ChannelData) -> void:
 	var roll = main.find_children("*", "PianoRoll", true, false)[0]
 	pm.select_channel(p_piano.id)
 	pm.set_bpm(240.0)
+	engine.set_metronome(false) # 起動時に読んだ、この PC の本当の設定がオンのことがある
 	var pat: PatternData = pm.current_pattern()
 	pm.set_pattern_length(pat, 2)
 	pm.set_pattern_loop(pat, 0, 0) # 前のテストのドラッグがルーラーにかかっていることがある

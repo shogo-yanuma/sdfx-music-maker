@@ -273,6 +273,11 @@ func start_hold_select() -> void:
 	queue_redraw()
 
 
+## 今鳴らしている鍵盤か（鍵盤のクリック・ノートの試聴・MIDI / PC キーボード）。鍵盤と横一列を光らせる
+func is_key_lit(p_key: int) -> bool:
+	return p_key == _preview_key or _live_keys.has(p_key)
+
+
 func _draw() -> void:
 	var g := grid_rect()
 	var p := ProjectMgr.project
@@ -286,6 +291,8 @@ func _draw() -> void:
 		var y := key_to_y(k)
 		var c := Color(0.17, 0.18, 0.21) if NoteUtil.is_black(k) else Color(0.21, 0.22, 0.26)
 		draw_rect(Rect2(g.position.x, y, g.size.x, row_h), c)
+		if is_key_lit(k):
+			draw_rect(Rect2(g.position.x, y, g.size.x, row_h), Color(AppTheme.ACCENT, 0.3)) # 弾いている鍵盤の行
 		if posmod(k, 12) == 0:
 			draw_line(Vector2(g.position.x, y + row_h), Vector2(g.end.x, y + row_h), Color(0, 0, 0, 0.5))
 
@@ -431,7 +438,7 @@ func _draw_keyboard(p_g: Rect2) -> void:
 		var black := NoteUtil.is_black(k)
 		var white_col := Color(0.86, 0.87, 0.9)
 		var col := Color(0.12, 0.12, 0.14) if black else white_col
-		if k == _preview_key or _live_keys.has(k):
+		if is_key_lit(k):
 			col = AppTheme.ACCENT
 		if black:
 			# 黒鍵の行は、右側に白鍵の続きを見せて鍵盤らしくする
