@@ -26,6 +26,8 @@ var waveform: WaveformView
 var _title: Label
 var _reverse: CheckBox
 var _keep: CheckBox
+var _tempo: Button
+var tempo_dialog: TempoDialog
 var _tune_on: CheckBox
 var _tune_key: OptionButton
 var _tune_scale: OptionButton
@@ -89,20 +91,34 @@ func _ready() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
 	_body.add_child(row)
+	var left := VBoxContainer.new() # つまみの下に「長さを保つ」と「曲のテンポに合わせる」
+	left.add_theme_constant_override("separation", 4)
+	row.add_child(left)
+	var knobs := HBoxContainer.new()
+	knobs.add_theme_constant_override("separation", 6)
+	left.add_child(knobs)
 	for pi in PARAMS:
-		row.add_child(_param(pi))
+		knobs.add_child(_param(pi))
 	_controls["stretch"].tooltip_text = "音程を変えずに、長さだけ伸び縮みさせる（80〜130% くらいが自然。ダブルクリックで 100%）"
-	var pitch_box := VBoxContainer.new() # ピッチのつまみの下に「長さを保つ」を付ける
-	row.add_child(pitch_box)
-	row.move_child(pitch_box, 0)
-	_controls["pitch"].reparent(pitch_box)
+	var under := HBoxContainer.new()
+	under.add_theme_constant_override("separation", 8)
+	left.add_child(under)
 	_keep = CheckBox.new()
 	_keep.text = "長さを保つ"
 	_keep.focus_mode = Control.FOCUS_NONE
 	_keep.add_theme_font_size_override("font_size", 12)
 	_keep.tooltip_text = "オン: 長さを変えずにピッチだけ変える（歌声向き。上下 3〜4 半音くらいまでが自然）\nオフ: 早回し・遅回し（長さも変わる）"
 	_keep.toggled.connect(func(on: bool) -> void: _apply_values({"keep_length": on}, "長さを保つ" if on else "長さを保つのをやめる"))
-	pitch_box.add_child(_keep)
+	under.add_child(_keep)
+	_tempo = _button("", "BPM の違う素材（ループなど）を、音程を変えずに曲のテンポに合わせる")
+	_tempo.add_theme_font_size_override("font_size", 12)
+	_tempo.pressed.connect(func() -> void:
+		var ch := waveform.channel()
+		if ch:
+			tempo_dialog.open_for(ch))
+	under.add_child(_tempo)
+	tempo_dialog = TempoDialog.new()
+	add_child(tempo_dialog)
 
 	row.add_child(VSeparator.new())
 	_build_tune(row)
@@ -181,7 +197,7 @@ func _ready() -> void:
 	ProjectMgr.selected_channel_changed.connect(_refresh)
 	ProjectMgr.project_replaced.connect(_refresh)
 	ProjectMgr.project_changed.connect(func(k: StringName) -> void:
-		if k == ProjectMgr.KIND_CHANNELS:
+		if k == ProjectMgr.KIND_CHANNELS or k == ProjectMgr.KIND_TEMPO:
 			_refresh())
 	_refresh()
 
@@ -293,6 +309,12 @@ func _refresh() -> void:
 	_reverse.set_pressed_no_signal(ch.reverse)
 	_one_shot.set_pressed_no_signal(ch.one_shot)
 	_keep.set_pressed_no_signal(ch.keep_length)
+	var off := TempoFit.is_off(ch, ProjectMgr.project.bpm) # 合わせた後で曲のテンポが変わった
+	_tempo.text = "♩ 曲のテンポに合わせ直す" if off else "♩ 曲のテンポに合わせる"
+	if off:
+		_tempo.add_theme_color_override("font_color", AppTheme.ACCENT)
+	else:
+		_tempo.remove_theme_color_override("font_color")
 	_tune_on.set_pressed_no_signal(ch.tune_on)
 	_tune_key.select(ch.tune_key)
 	_tune_scale.select(ChannelData.TUNE_SCALES.keys().find(ch.tune_scale))
@@ -341,7 +363,7 @@ func chop_by_beats(p_beats: float) -> void:
 	var secs := float(AudioEngine.stream.get_sample_info(ch.sample_path).get("seconds", 0.0))
 	if secs <= 0.0:
 		return
-	var step := p_beats * 60.0 / ProjectMgr.project.bpm / secs # 0..1 での 1 区切り
+	var step := p_beats * 60.0 / ProjectMgr.project.bpm / (secs * ch.length_factor()) # 0..1 での 1 区切り
 	var cuts := []
 	var p := ch.sample_start + step
 	while p < ch.sample_end - 0.0005 and cuts.size() < 127:

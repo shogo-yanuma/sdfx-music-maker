@@ -31,12 +31,14 @@ func _run() -> void:
 	_test_engine()
 	_test_tune()
 	_test_warp()
+	_test_tempo()
 	main = load("res://app/scenes/main/main.tscn").instantiate()
 	root.add_child(main)
 	pm = root.get_node("ProjectMgr")
 	um = root.get_node("UndoMgr")
 	await process_frame
 	await _test_ui()
+	await _test_tempo_ui()
 	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
 	quit(1 if _failed > 0 else 0)
 
@@ -317,6 +319,70 @@ func _max_diff(a: PackedVector2Array, b: PackedVector2Array, from: int, to: int)
 	for i in range(from, to):
 		d = maxf(d, absf(a[i].x - b[i].x))
 	return d
+
+
+func _test_tempo() -> void:
+	print("[model] 曲のテンポに合わせる")
+	_check(TempoFit.bpm_from_name("C:/a/Loop_140bpm_Am.wav") == 140.0 and TempoFit.bpm_from_name("BPM 92.5 drums.wav") == 92.5 and TempoFit.bpm_from_name("174 BPM break.wav") == 174.0, "ファイル名の BPM を読む")
+	_check(TempoFit.bpm_from_name("loop_128_2.wav", 7.5) == 128.0 and TempoFit.bpm_from_name("loop_128_2.wav", 5.1) == 0.0 and TempoFit.bpm_from_name("録音 5.wav", 10.0) == 0.0, "数字だけなら、長さが拍に合うときだけ信じる")
+	var g := TempoFit.guess_from_length(60.0 / 140.0 * 16, 4)
+	_check(absf(g.bpm - 140.0) < 0.001 and g.bars == 4, "長さから見当を付ける（4 小節 = 140 BPM）")
+	var ch := ChannelData.new()
+	_check(is_equal_approx(TempoFit.stretch_for(ch, 140.0, 128.0), 1.09375), "140 → 128 BPM は約 109%")
+	_check(is_equal_approx(TempoFit.stretch_for(ch, 174.0, 80.0), 1.0875), "2 倍を超えるときは、半分のテンポとみなす")
+	ch.pitch = 12.0
+	_check(is_equal_approx(TempoFit.stretch_for(ch, 100.0, 100.0), 2.0), "早回しのピッチで縮む分を打ち消す")
+
+
+## 140 BPM の 2 小節のループ（1 拍ごとの打音）を、128 BPM の曲に合わせる
+func _test_tempo_ui() -> void:
+	print("[ui] 曲のテンポに合わせる")
+	var f := PackedVector2Array()
+	var beat := 60.0 / 140.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	for i in int(beat * 8 * RATE):
+		var v := rng.randf_range(-0.6, 0.6) * exp(-fmod(float(i) / RATE, beat) * 40.0)
+		f.append(Vector2(v, v))
+	var path := ProjectSettings.globalize_path("res://tests/out/tempo_loop.wav")
+	TestUtil.save_wav(f, RATE, path)
+	pm.new_project()
+	pm.set_bpm(128.0)
+	var ch: ChannelData = pm.add_channel("ループ", path)
+	main._show_tab(main.TAB_SAMPLE)
+	await process_frame
+	var ed = main.find_children("*", "SampleEditor", true, false)[0]
+	ed._tempo.pressed.emit()
+	var dlg = ed.tempo_dialog
+	_check(dlg.visible and absf(dlg.bpm_box.value - 140.0) < 0.02, "長さから 140 BPM と見当を付ける (%.2f)" % dlg.bpm_box.value)
+	dlg.set_bars(1)
+	_check(absf(dlg.bpm_box.value - 70.0) < 0.02, "1 小節だとすると 70 BPM")
+	dlg.set_bars(2)
+	_check(dlg.result.text.contains("109%") and dlg.result.text.contains("8.00 拍"), "結果の表示: %s" % dlg.result.text)
+	dlg.confirmed.emit()
+	dlg.hide()
+	_check(absf(ch.stretch - 1.09375) < 0.0005 and absf(ch.source_bpm - 140.0) < 0.02, "長さが 109% になる")
+	var e := _new_engine()
+	ChannelLoader.load(e, ch)
+	e.preview_note(ch.id, ch.root_key, 1.0)
+	var out := ProjectSettings.globalize_path("res://tests/out/tempo_fit.wav")
+	TestUtil.save_wav(e.render_offline(RATE * 4, RATE), RATE, out)
+	var hits := _new_engine().detect_onsets(out, 0.5)
+	var ok := hits.size() == 8
+	for i in hits.size():
+		ok = ok and absf(hits[i] * 4.0 - i * 60.0 / 128.0) < 0.02
+	_check(ok, "打音が 128 BPM の拍に乗る（%d 打）" % hits.size())
+	ed.chop_by_beats(1.0)
+	_check(ch.slices.size() == 8, "合わせた後に「拍で」切ると 8 拍に分かれる (%d)" % ch.slices.size())
+	um.undo()
+	_check(ed._tempo.text.contains("合わせる"), "合っているときの表示")
+	pm.set_bpm(120.0)
+	_check(ed._tempo.text.contains("合わせ直す"), "曲のテンポを変えると「合わせ直す」になる")
+	var back := ChannelData.from_dict(JSON.parse_string(JSON.stringify(ch.to_dict(""))), "")
+	_check(absf(back.source_bpm - ch.source_bpm) < 0.001, "素材の BPM が保存される")
+	um.undo()
+	um.undo()
+	_check(ch.stretch == 1.0 and ch.source_bpm == 0.0, "1 回の Undo で元の長さに戻る")
 
 
 func _test_ui() -> void:

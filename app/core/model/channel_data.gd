@@ -9,7 +9,7 @@ const MIN_STRETCH := 0.5
 const MAX_STRETCH := 2.0
 const SLICE_KEY := 60 ## チョップした断片の 1 つ目の鍵盤（C4）。2 つ目は C#4 …
 ## サンプルの編集（非破壊。元の WAV は変えない）の既定値。値を書き換えるときは丸ごと差し替える（slices は配列なので複製）
-const EDIT_DEFAULTS := {"sample_start": 0.0, "sample_end": 1.0, "reverse": false, "fade_in": 0.0, "fade_out": 0.0, "gain_db": 0.0, "pitch": 0.0, "keep_length": false, "stretch": 1.0, "slices": [],
+const EDIT_DEFAULTS := {"sample_start": 0.0, "sample_end": 1.0, "reverse": false, "fade_in": 0.0, "fade_out": 0.0, "gain_db": 0.0, "pitch": 0.0, "keep_length": false, "stretch": 1.0, "source_bpm": 0.0, "slices": [],
 	"tune_on": false, "tune_key": 0, "tune_scale": "chromatic", "tune_speed": 0.0, "tune_mix": 1.0, "voice_notes": []}
 ## 音程補正（ケロケロ）の音階: 名前 -> [表示名, 主音からの半音]
 const TUNE_SCALES := {
@@ -44,6 +44,7 @@ var gain_db := 0.0
 var pitch := 0.0 ## 半音。keep_length でなければ早回し・遅回し（長さも変わる）
 var keep_length := false ## ピッチを変えても長さを保つ
 var stretch := 1.0 ## 音程を変えずに長さを伸び縮みさせる倍率（MIN_STRETCH..MAX_STRETCH）
+var source_bpm := 0.0 ## 素材の BPM（「曲のテンポに合わせる」で決めた値。0 なら決めていない）。音には影響しない
 var slices: Array = [] ## チョップ: [{start, end, reverse}]（0..1）。あれば SLICE_KEY から順に鍵盤に割り当てる
 
 var tune_on := false ## 音程補正（ケロケロボイス）。声の音程を、音階の一番近い音に吸い付かせる
@@ -123,7 +124,7 @@ func to_dict(p_project_dir: String) -> Dictionary:
 
 func _edit_dict() -> Dictionary:
 	var d := edit_values()
-	for k in ["sample_start", "sample_end", "fade_in", "fade_out", "gain_db", "pitch", "stretch", "tune_speed", "tune_mix"]:
+	for k in ["sample_start", "sample_end", "fade_in", "fade_out", "gain_db", "pitch", "stretch", "source_bpm", "tune_speed", "tune_mix"]:
 		d[k] = snappedf(d[k], 0.00001)
 	var sl := []
 	for s in slices:
@@ -170,6 +171,7 @@ static func from_dict(d: Dictionary, p_project_dir: String) -> ChannelData:
 		c.pitch = float(ed.get("pitch", 0.0))
 		c.keep_length = bool(ed.get("keep_length", false))
 		c.stretch = clampf(float(ed.get("stretch", 1.0)), MIN_STRETCH, MAX_STRETCH)
+		c.source_bpm = maxf(0.0, float(ed.get("source_bpm", 0.0)))
 		var sl := []
 		for s in ed.get("slices", []):
 			if typeof(s) == TYPE_DICTIONARY:
