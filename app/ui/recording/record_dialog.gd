@@ -464,7 +464,8 @@ func _used_range() -> Vector2:
 func _edit_values() -> Dictionary:
 	var r := _used_range()
 	var total := recorder.seconds()
-	return {"sample_start": r.x / total, "sample_end": clampf(r.y / total, 0.0, 1.0)}
+	return {"sample_start": r.x / total, "sample_end": clampf(r.y / total, 0.0, 1.0),
+		"keep_length": true} # 声はピッチを変えても長さを保つほうが使いやすい
 
 
 func preview(p_with_song: bool) -> void:

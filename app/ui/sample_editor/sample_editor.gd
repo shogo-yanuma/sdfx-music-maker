@@ -8,6 +8,7 @@ signal record_requested ## 「● マイクで録音」
 ## つまみの定義（ParamControl / EffectCatalog と同じ形）
 const PARAMS := [
 	{"name": "pitch", "label": "ピッチ", "min": -24.0, "max": 24.0, "default": 0.0, "unit": "半音", "steps": 49},
+	{"name": "stretch", "label": "長さ", "min": ChannelData.MIN_STRETCH, "max": ChannelData.MAX_STRETCH, "default": 1.0, "unit": "%", "log": true},
 	{"name": "gain_db", "label": "音量", "min": -24.0, "max": 12.0, "default": 0.0, "unit": "dB"},
 	{"name": "fade_in", "label": "フェードイン", "min": 0.0, "max": 2000.0, "default": 0.0, "unit": "ms", "log": false},
 	{"name": "fade_out", "label": "フェードアウト", "min": 0.0, "max": 2000.0, "default": 0.0, "unit": "ms", "log": false},
@@ -23,6 +24,7 @@ const BEAT_CHOICES := [["1 拍", 1.0], ["1/2 拍", 0.5], ["1/4 拍", 0.25], ["1 
 var waveform: WaveformView
 var _title: Label
 var _reverse: CheckBox
+var _keep: CheckBox
 var _tune_on: CheckBox
 var _tune_key: OptionButton
 var _tune_scale: OptionButton
@@ -54,7 +56,7 @@ func _ready() -> void:
 	play.pressed.connect(func() -> void:
 		var ch := waveform.channel()
 		if ch:
-			AudioEngine.preview_channel(ch, ChannelData.SLICE_KEY if ch.is_chopped() else ch.root_key, ProjectMgr.project.ppq * 8))
+			AudioEngine.preview_channel(ch, ChannelData.SLICE_KEY if ch.is_chopped() else ch.root_key, _play_ticks(ch)))
 	head.add_child(play)
 	_reverse = CheckBox.new()
 	_reverse.text = "逆再生"
@@ -68,7 +70,7 @@ func _ready() -> void:
 	_one_shot.tooltip_text = "オン: ノートの長さに関係なく最後まで鳴らす / オフ: ノートを離したら止める（チョップを刻むときはオフが便利）"
 	_one_shot.toggled.connect(func(on: bool) -> void: _apply_values({"one_shot": on}, "鳴らし方"))
 	head.add_child(_one_shot)
-	var reset := _button("編集をリセット", "切り取り・逆再生・ピッチ・音量・フェード・ケロケロ・チョップを元に戻す（元の WAV のまま）")
+	var reset := _button("編集をリセット", "切り取り・逆再生・ピッチ・長さ・音量・フェード・ケロケロ・チョップを元に戻す（元の WAV のまま）")
 	reset.pressed.connect(func() -> void: _apply_values(ChannelData.EDIT_DEFAULTS.duplicate(true), "サンプルの編集のリセット"))
 	head.add_child(reset)
 	_info = Label.new()
@@ -84,6 +86,18 @@ func _ready() -> void:
 	_body.add_child(row)
 	for pi in PARAMS:
 		row.add_child(_param(pi))
+	_controls["stretch"].tooltip_text = "音程を変えずに、長さだけ伸び縮みさせる（80〜130% くらいが自然。ダブルクリックで 100%）"
+	var pitch_box := VBoxContainer.new() # ピッチのつまみの下に「長さを保つ」を付ける
+	row.add_child(pitch_box)
+	row.move_child(pitch_box, 0)
+	_controls["pitch"].reparent(pitch_box)
+	_keep = CheckBox.new()
+	_keep.text = "長さを保つ"
+	_keep.focus_mode = Control.FOCUS_NONE
+	_keep.add_theme_font_size_override("font_size", 12)
+	_keep.tooltip_text = "オン: 長さを変えずにピッチだけ変える（歌声向き。上下 3〜4 半音くらいまでが自然）\nオフ: 早回し・遅回し（長さも変わる）"
+	_keep.toggled.connect(func(on: bool) -> void: _apply_values({"keep_length": on}, "長さを保つ" if on else "長さを保つのをやめる"))
+	pitch_box.add_child(_keep)
 
 	row.add_child(VSeparator.new())
 	_build_tune(row)
@@ -178,6 +192,7 @@ func _param(p_info: Dictionary) -> ParamControl:
 		var ch := waveform.channel()
 		if ch:
 			ProjectMgr.update_channel(ch, {pname: v}, "サンプルの%s" % p_info.label, {pname: old}))
+	pc.custom_minimum_size.x = 62
 	_controls[pname] = pc
 	return pc
 
@@ -206,6 +221,9 @@ func _build_tune(p_row: Control) -> void:
 	_tune_scale = OptionButton.new()
 	_tune_scale.focus_mode = Control.FOCUS_NONE
 	_tune_scale.tooltip_text = "吸い付く先の音。音の数が少ないほど、大きくカクッと動いてケロケロが目立つ"
+	_tune_scale.fit_to_longest_item = false # 横に並べるものが多いので、幅を抑える
+	_tune_scale.clip_text = true
+	_tune_scale.custom_minimum_size = Vector2(112, 0)
 	for k in ChannelData.TUNE_SCALES:
 		_tune_scale.add_item(ChannelData.TUNE_SCALES[k][0])
 	_tune_scale.item_selected.connect(func(i: int) -> void: _apply_values({"tune_scale": ChannelData.TUNE_SCALES.keys()[i]}, "ケロケロの音階"))
@@ -228,6 +246,15 @@ func guess_tune_key() -> void:
 		_info.text = "声の音程が見つかりませんでした（伴奏の無い声で試してください）"
 		return
 	_apply_values({"tune_key": key, "tune_scale": "major"}, "ケロケロのキーを推定")
+
+
+## 最後まで試聴できる長さ（「最後まで鳴らす」がオフでも途中で切れないように）
+func _play_ticks(p_ch: ChannelData) -> int:
+	var part := p_ch.sample_end - p_ch.sample_start
+	if p_ch.is_chopped():
+		part = float(p_ch.slices[0].end) - float(p_ch.slices[0].start)
+	var secs := float(AudioEngine.stream.get_sample_info(p_ch.sample_path).get("seconds", 0.0))
+	return maxi(1, ceili(part * secs * p_ch.length_factor() * ProjectMgr.project.bpm / 60.0 * ProjectMgr.project.ppq))
 
 
 func _record_button() -> Button:
@@ -260,6 +287,7 @@ func _refresh() -> void:
 	_title.text = "サンプル: %s" % ch.name
 	_reverse.set_pressed_no_signal(ch.reverse)
 	_one_shot.set_pressed_no_signal(ch.one_shot)
+	_keep.set_pressed_no_signal(ch.keep_length)
 	_tune_on.set_pressed_no_signal(ch.tune_on)
 	_tune_key.select(ch.tune_key)
 	_tune_scale.select(ChannelData.TUNE_SCALES.keys().find(ch.tune_scale))
@@ -272,7 +300,7 @@ func _refresh() -> void:
 		(_controls[k] as ParamControl).set_value_no_signal(float(ch.get(k)))
 	var info: Dictionary = AudioEngine.stream.get_sample_info(ch.sample_path)
 	var secs := float(info.get("seconds", 0.0))
-	_info.text = "%s   %.2f 秒（切り取り後 %.2f 秒）%s" % [ch.sample_path.get_file(), secs, secs * (ch.sample_end - ch.sample_start),
+	_info.text = "%s   %.2f 秒（編集後 %.2f 秒）%s" % [ch.sample_path.get_file(), secs, secs * (ch.sample_end - ch.sample_start) * ch.length_factor(),
 		"   断片 %d 個（C4〜%s）" % [ch.slices.size(), NoteUtil.key_name(ChannelData.SLICE_KEY + ch.slices.size() - 1)] if ch.is_chopped() else ""]
 	waveform.queue_redraw()
 
@@ -330,14 +358,14 @@ func place_slices_in_pattern() -> void:
 		return
 	var p := ProjectMgr.project
 	var secs := float(AudioEngine.stream.get_sample_info(ch.sample_path).get("seconds", 0.0))
-	var speed := pow(2.0, ch.pitch / 12.0) # ピッチを上げると速く鳴る
+	secs *= ch.length_factor()
 	var ticks_per_sec := p.bpm / 60.0 * p.ppq
 	var first := float(ch.slices[0].start)
 	var notes: Array[NoteData] = []
 	for i in ch.slices.size():
 		var s: Dictionary = ch.slices[i]
-		var t := roundi((float(s.start) - first) * secs / speed * ticks_per_sec)
-		var len := maxi(p.ticks_per_step() / 2, roundi((float(s.end) - float(s.start)) * secs / speed * ticks_per_sec))
+		var t := roundi((float(s.start) - first) * secs * ticks_per_sec)
+		var len := maxi(p.ticks_per_step() / 2, roundi((float(s.end) - float(s.start)) * secs * ticks_per_sec))
 		notes.append(NoteData.create(ch.id, t, len, ChannelData.SLICE_KEY + i, 0.8))
 	var end := 0
 	for n in notes:

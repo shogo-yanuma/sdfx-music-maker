@@ -242,14 +242,17 @@ bool SfxEngineStream::load_sample_edit(int p_id, const String &p_path, const Dic
 		return false;
 	}
 	const Dictionary at = p_opts.get("autotune", Dictionary());
-	if (!at.is_empty()) {
+	const Dictionary warp = p_opts.get("warp", Dictionary());
+	if (!at.is_empty() || !warp.is_empty()) {
 		sfx::TuneSettings ts;
-		ts.scale_mask = (uint16_t)(int64_t)at.get("scale_mask", 0x0fff);
+		ts.scale_mask = at.is_empty() ? 0 : (uint16_t)(int64_t)at.get("scale_mask", 0x0fff);
 		ts.speed_ms = (double)at.get("speed", 0.0);
 		ts.mix = (float)(double)at.get("mix", 1.0);
+		ts.semitones = (double)warp.get("semitones", 0.0);
+		ts.stretch = (double)warp.get("stretch", 1.0);
 		TuneCache *c = analyze_cached(p_path, err);
 		if (c) {
-			if (!c->tuned || c->settings.scale_mask != ts.scale_mask || c->settings.speed_ms != ts.speed_ms || c->settings.mix != ts.mix) {
+			if (!c->tuned || !(c->settings == ts)) {
 				c->tuned = sfx::tune_pitch(*c->source, c->track, ts);
 				c->settings = ts;
 			}

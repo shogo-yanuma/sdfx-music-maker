@@ -30,6 +30,7 @@ func _run() -> void:
 	_path = _make_voice()
 	_test_engine()
 	_test_tune()
+	_test_warp()
 	main = load("res://app/scenes/main/main.tscn").instantiate()
 	root.add_child(main)
 	pm = root.get_node("ProjectMgr")
@@ -221,6 +222,91 @@ func _test_tune() -> void:
 	_check(_max_diff(plain, dry, 0, plain.size()) < 1e-4 and _max_diff(plain, tuned, 4000, 20000) > 0.05, "かかり具合 0% なら元の声")
 
 
+## ピッチと長さを別々に変える（warp）
+func _test_warp() -> void:
+	print("[warp] 長さを保つピッチ・音程を保つ長さ")
+	var path := ProjectSettings.globalize_path("res://tests/out/edit_singing.wav") # _test_tune で作った歌声（C・D・E、間に息）
+	var e := _new_engine()
+	var n := int(e.get_sample_info(path).frames)
+	var up := _warp(e, path, {"semitones": 3.0, "stretch": 1.0}, n * 2, "warp_up.wav")
+	_check(absi(_length(up.frames) - n) < 200, "ピッチ +3: 長さは同じ (%d / %d)" % [_length(up.frames), n])
+	_check(absf(_mid(up.pitch, 20, 80) - 63.3) < 0.1 and absf(_mid(up.pitch, 260, 310) - 66.65) < 0.1, "高さは 3 半音上 (%.2f / %.2f)" % [_mid(up.pitch, 20, 80), _mid(up.pitch, 260, 310)])
+	var down := _warp(e, path, {"semitones": -4.0, "stretch": 1.0}, n * 2, "warp_down.wav")
+	_check(absf(_mid(down.pitch, 20, 80) - 56.3) < 0.1, "ピッチ -4 (%.2f)" % _mid(down.pitch, 20, 80))
+	for s: float in [1.3, 0.75]:
+		var w := _warp(e, path, {"semitones": 0.0, "stretch": s}, n * 2, "warp_len.wav")
+		var third := [_mid(w.pitch, int(20 * s), int(80 * s)), _mid(w.pitch, int(260 * s), int(310 * s))]
+		var raw := e.get_pitch(path)
+		_check(absi(_length(w.frames) - int(n * s)) < 300 and absf(third[0] - _mid(raw, 20, 80)) < 0.1 and absf(third[1] - _mid(raw, 260, 310)) < 0.1,
+			"長さ %d%%: 高さは同じで、音の並びも同じ割合でずれる (%.2f / %.2f、元 %.2f / %.2f、長さ %d / %d)" % [s * 100, third[0], third[1], _mid(raw, 20, 80), _mid(raw, 260, 310), _length(w.frames), int(n * s)])
+		var plain := _rms(_render_opts(e, path, {}), 4000, 18000)
+		_check(absf(_rms(w.frames, int(4000 * s), int(18000 * s)) / plain - 1.0) < 0.12, "音量は変わらない")
+	e.load_sample_edit(7, path, {"one_shot": true, "autotune": {"scale_mask": 0xab5, "speed": 0.0, "mix": 1.0}, "warp": {"semitones": 2.0, "stretch": 1.2}})
+	var both := _render(e, 60, n * 2)
+	TestUtil.save_wav(both, RATE, ProjectSettings.globalize_path("res://tests/out/warp_both.wav"))
+	var bp := e.get_pitch(ProjectSettings.globalize_path("res://tests/out/warp_both.wav"))
+	_check(absf(_mid(bp, 24, 96) - 62.0) < 0.05 and absi(_length(both) - int(n * 1.2)) < 300, "ケロケロと一緒に使える（補正してから +2） (%.2f)" % _mid(bp, 24, 96))
+
+	# 声ではないもの: 0.5 秒ごとの打音（ノイズ）＋和音
+	var f := PackedVector2Array()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	for i in RATE * 2:
+		var t := fmod(float(i) / RATE, 0.5)
+		var v := rng.randf_range(-0.6, 0.6) * exp(-t * 40.0)
+		f.append(Vector2(v, v))
+	var beat := ProjectSettings.globalize_path("res://tests/out/warp_beat.wav")
+	TestUtil.save_wav(f, RATE, beat)
+	var slow := _warp(e, beat, {"semitones": -5.0, "stretch": 1.25}, RATE * 3, "warp_beat_slow.wav")
+	var hits := e.detect_onsets(ProjectSettings.globalize_path("res://tests/out/warp_beat_slow.wav"), 0.5)
+	var ok := hits.size() == 4
+	for i in hits.size():
+		ok = ok and absf(hits[i] * 3.0 - i * 0.625) < 0.03
+	_check(ok, "声でない素材も、打音の間隔が 1.25 倍になる（%d 打）" % hits.size())
+	f.clear()
+	for i in RATE * 2:
+		var t := float(i) / RATE
+		var v := 0.2 * (sin(TAU * 261.63 * t) + sin(TAU * 370.0 * t) + sin(TAU * 493.9 * t))
+		f.append(Vector2(v, v))
+	var chord := ProjectSettings.globalize_path("res://tests/out/warp_chord.wav")
+	TestUtil.save_wav(f, RATE, chord)
+	var high := _warp(e, chord, {"semitones": 12.0, "stretch": 1.0}, RATE * 3, "warp_chord_up.wav")
+	var g := [_goertzel(high.frames, 523.25), _goertzel(high.frames, 740.0), _goertzel(high.frames, 987.8), _goertzel(high.frames, 261.63)]
+	_check(absi(_length(high.frames) - RATE * 2) < 300 and g[0] > 0.07 and g[1] > 0.07 and g[2] > 0.07 and g[3] < 0.02, "和音も長さを保って 1 オクターブ上がる (%.2f %.2f %.2f / 元の高さ %.2f)" % g)
+
+
+func _warp(p_engine: SfxEngineStream, p_path: String, p_warp: Dictionary, p_frames: int, p_out: String) -> Dictionary:
+	p_engine.load_sample_edit(7, p_path, {"one_shot": true, "warp": p_warp})
+	var out := ProjectSettings.globalize_path("res://tests/out/" + p_out)
+	var f := _render(p_engine, 60, p_frames)
+	TestUtil.save_wav(f, RATE, out)
+	var fresh := _new_engine() # 同じ名前で書き直したファイルを、前の音のまま調べないように
+	return {"frames": f, "pitch": fresh.get_pitch(out)}
+
+
+## フレーム [from, to) の音程の真ん中の値
+func _mid(p_pitch: PackedFloat32Array, p_from: int, p_to: int) -> float:
+	var a := Array(p_pitch.slice(p_from, p_to)).filter(func(m: float) -> bool: return m >= 0.0)
+	a.sort()
+	return a[a.size() / 2] if not a.is_empty() else -1.0
+
+
+## p_hz の成分の大きさ（0.5〜1.5 秒）
+func _goertzel(p_frames: PackedVector2Array, p_hz: float) -> float:
+	# 断片のつなぎ目で位相がずれても測れるよう、50ms ごとに測って平均する
+	var sum := 0.0
+	var block := RATE / 20
+	for b in 20:
+		var re := 0.0
+		var im := 0.0
+		for i in block:
+			var v := p_frames[RATE / 2 + b * block + i].x
+			re += v * cos(TAU * p_hz * i / RATE)
+			im += v * sin(TAU * p_hz * i / RATE)
+		sum += 2.0 * sqrt(re * re + im * im) / block
+	return sum / 20.0
+
+
 func _render_opts(p_engine: SfxEngineStream, p_path: String, p_tune: Dictionary) -> PackedVector2Array:
 	p_engine.load_sample_edit(7, p_path, {"one_shot": true, "autotune": p_tune})
 	return _render(p_engine, 60, int(p_engine.get_sample_info(p_path).frames))
@@ -268,6 +354,16 @@ func _test_ui() -> void:
 	# つまみ（ピッチ）と逆再生のチェック
 	pm.update_channel(ch, {"pitch": 5.0})
 	ed._refresh()
+	_check(is_equal_approx(ch.length_factor(), pow(2.0, -5.0 / 12.0)), "ふつうのピッチは早回し（長さも変わる）")
+	ed._keep.button_pressed = true
+	_check(ch.keep_length and is_equal_approx(ch.length_factor(), 1.0) and ch.edit_options().warp.semitones == 5.0 and ch.edit_options().tune == 0.0, "「長さを保つ」で長さが変わらなくなる")
+	pm.update_channel(ch, {"stretch": 1.25})
+	_check(ed._controls["stretch"].value_text() == "125%" and is_equal_approx(ch.length_factor(), 1.25), "長さのつまみ (%s)" % ed._controls["stretch"].value_text())
+	var kept := ChannelData.from_dict(ch.to_dict(""), "")
+	_check(kept.keep_length and is_equal_approx(kept.stretch, 1.25), "長さの設定が保存される")
+	um.undo()
+	um.undo()
+	_check(not ch.keep_length and is_equal_approx(ch.stretch, 1.0), "元に戻す")
 	_check(is_equal_approx(ed._controls["pitch"].get_knob().value, EffectCatalog.value_to_norm(ed.PARAMS[0], 5.0)), "ピッチのつまみに反映")
 	ed._reverse.button_pressed = true
 	_check(ch.reverse, "逆再生のチェック")
