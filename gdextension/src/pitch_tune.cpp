@@ -15,6 +15,7 @@ constexpr float YIN_THRESHOLD = 0.15f; // これより周期性が高ければ�
 constexpr float YIN_LIMIT = 0.30f; // 最初の谷が見つからないとき、一番深い谷をここまで許す
 constexpr float CLEAR_THRESHOLD = 0.08f;
 constexpr float VOICE_RATIO = 0.5f; // 音程のある所がこれより少なければ、声ではないとみなす
+constexpr float LOWEST_SUNG = 37.0f; // 歌の音として扱う一番低い高さ（約 69Hz）
 constexpr double EDGE_SEC = 0.004; // 音程のある所・無い所の境目のクロスフェード
 
 double note_to_hz(double p_note) {
@@ -208,6 +209,7 @@ void place_marks(const std::vector<float> &x, const PitchTrack &p_track, PitchTr
 PitchTrack analyze_pitch(const SampleData &p_src) {
 	PitchTrack t;
 	t.rate = p_src.rate;
+	t.frames = p_src.frames();
 	t.hop = std::max(1, (int)(p_src.rate * HOP_SEC));
 	const std::vector<float> x = to_mono(p_src);
 	const int64_t n = (int64_t)x.size();
@@ -293,21 +295,165 @@ PitchTrack analyze_pitch(const SampleData &p_src) {
 		total += level[(size_t)k];
 		voiced += t.note[(size_t)k] >= 0.0f && clear[(size_t)k] ? level[(size_t)k] : 0.0f;
 	}
+	t.level = std::move(level);
 	t.voiced = total > 0.0 ? (float)(voiced / total) : 0.0f;
 	return t;
 }
 
-std::vector<float> tuned_notes(const PitchTrack &p_track, const TuneSettings &p_set) {
-	std::vector<float> out(p_track.note.size(), -1.0f);
+std::vector<VoiceNote> find_voice_notes(const PitchTrack &p_track) {
+	struct Run {
+		int64_t begin, end;
+		float key;
+	};
+	constexpr float CHANGE_COST = 6.0f; // 音を移る重さ（半音 × フレーム）。ビブラートやしゃくりで切れないように
+	constexpr int MIN_FRAMES = 12; // これより短い音は隣にまとめる（60ms）
+	constexpr int MIN_SPLIT = 16; // くぼみで分けるとき、両側に要る長さ（80ms）
+	const int64_t total = (int64_t)p_track.note.size();
+	// 高さの真ん中の値。頭と終わりのしゃくり・落ちは除く
+	auto center = [&](int64_t b, int64_t e) {
+		const int64_t cut = (e - b) * 15 / 100;
+		std::vector<float> v(p_track.note.begin() + (long)(b + cut), p_track.note.begin() + (long)(e - cut));
+		std::nth_element(v.begin(), v.begin() + (long)(v.size() / 2), v.end());
+		return v[v.size() / 2];
+	};
+	std::vector<Run> all;
+	for (const PitchTrack::Segment &seg : p_track.segments) {
+		const int64_t f0 = seg.begin / p_track.hop;
+		const int64_t f1 = std::min(total, (seg.end + p_track.hop - 1) / p_track.hop);
+		if (f1 - f0 < MIN_FRAMES - 2) {
+			continue;
+		}
+		// 半音の半分きざみの「今の音」を、動きと外れ方の合計が一番小さくなるように選ぶ
+		const auto mm = std::minmax_element(p_track.note.begin() + (long)f0, p_track.note.begin() + (long)f1);
+		const float base = std::floor(*mm.first);
+		const int states = (int)(std::ceil(*mm.second) - base) * 2 + 1;
+		const size_t len = (size_t)(f1 - f0);
+		std::vector<float> cost((size_t)states, 0.0f);
+		std::vector<int> from(len * (size_t)states);
+		for (size_t f = 0; f < len; ++f) {
+			const int cheapest = (int)(std::min_element(cost.begin(), cost.end()) - cost.begin());
+			const float jump = cost[(size_t)cheapest] + CHANGE_COST;
+			for (int s = 0; s < states; ++s) {
+				const bool move = f > 0 && jump < cost[(size_t)s];
+				from[f * (size_t)states + (size_t)s] = move ? cheapest : s;
+				cost[(size_t)s] = (move ? jump : cost[(size_t)s]) + std::min(2.0f, std::abs(p_track.note[(size_t)f0 + f] - (base + 0.5f * (float)s)));
+			}
+		}
+		std::vector<Run> runs;
+		int state = (int)(std::min_element(cost.begin(), cost.end()) - cost.begin());
+		int64_t end = f1;
+		for (size_t f = len; f-- > 0;) {
+			const int prev = from[f * (size_t)states + (size_t)state];
+			if (prev != state || f == 0) {
+				runs.insert(runs.begin(), { f0 + (int64_t)f, end, 0.0f });
+				end = f0 + (int64_t)f;
+			}
+			state = prev;
+		}
+		for (Run &r : runs) {
+			r.key = center(r.begin, r.end);
+		}
+		// 短すぎる音・ほとんど同じ高さの隣どうしをまとめる（短いものから）
+		while (runs.size() > 1) {
+			size_t at_i = runs.size();
+			size_t into = 0;
+			int64_t shortest = MIN_FRAMES;
+			for (size_t i = 0; i < runs.size(); ++i) {
+				if (runs[i].end - runs[i].begin < shortest) {
+					shortest = runs[i].end - runs[i].begin;
+					at_i = i;
+				}
+			}
+			if (at_i < runs.size()) {
+				const bool left = at_i > 0 && (at_i + 1 == runs.size() || std::abs(runs[at_i - 1].key - runs[at_i].key) <= std::abs(runs[at_i + 1].key - runs[at_i].key));
+				into = left ? at_i - 1 : at_i;
+			} else {
+				while (into + 1 < runs.size() && std::abs(runs[into].key - runs[into + 1].key) >= 0.7f) {
+					++into;
+				}
+				if (into + 1 >= runs.size()) {
+					break;
+				}
+			}
+			runs[into].end = runs[into + 1].end;
+			runs.erase(runs.begin() + (long)into + 1);
+			runs[into].key = center(runs[into].begin, runs[into].end);
+		}
+		all.insert(all.end(), runs.begin(), runs.end());
+	}
+	// 検出がほんの一瞬途切れただけなら、つなぐ
+	for (size_t i = 0; i + 1 < all.size();) {
+		if (all[i + 1].begin - all[i].end <= 4 && all[i + 1].begin > all[i].end && std::abs(all[i].key - all[i + 1].key) < 0.7f) {
+			all[i].end = all[i + 1].end;
+			all.erase(all.begin() + (long)i + 1);
+		} else {
+			++i;
+		}
+	}
+	// 同じ高さで言葉が変わる所: 音量が両側の半分より小さくくぼむ所で分ける
+	for (size_t i = 0; i < all.size();) {
+		const int64_t b = all[i].begin, e = all[i].end;
+		std::vector<float> right((size_t)(e - b) + 1, 0.0f);
+		for (int64_t f = e - 1; f >= b; --f) {
+			right[(size_t)(f - b)] = std::max(right[(size_t)(f - b) + 1], p_track.level[(size_t)f]);
+		}
+		float left = 0.0f, deepest = 2.0f;
+		int64_t cut = -1;
+		for (int64_t f = b; f < e - MIN_SPLIT; ++f) {
+			left = std::max(left, p_track.level[(size_t)f]);
+			const float ratio = std::min(left, right[(size_t)(f - b)]) / std::max(1e-9f, p_track.level[(size_t)f]);
+			if (f >= b + MIN_SPLIT && ratio > deepest) {
+				deepest = ratio;
+				cut = f;
+			}
+		}
+		if (cut < 0) {
+			++i;
+			continue;
+		}
+		all.insert(all.begin() + (long)i + 1, { cut, e, 0.0f });
+		all[i].end = cut;
+	}
+	const float loudest = p_track.level.empty() ? 0.0f : *std::max_element(p_track.level.begin(), p_track.level.end());
+	std::vector<VoiceNote> out;
+	const double frames = std::max(1.0, (double)p_track.frames);
+	for (const Run &r : all) {
+		// 途切れをつないだ音の中には音程の無いフレームが混ざるので、除いてから真ん中を取る
+		std::vector<float> v;
+		const int64_t cut = (r.end - r.begin) * 15 / 100;
+		for (int64_t f = r.begin + cut; f < r.end - cut; ++f) {
+			if (p_track.note[(size_t)f] >= 0.0f) {
+				v.push_back(p_track.note[(size_t)f]);
+			}
+		}
+		if (v.empty()) {
+			continue;
+		}
+		std::nth_element(v.begin(), v.begin() + (long)(v.size() / 2), v.end());
+		// 電源や空調の低いうなり・とても小さな音は、歌とみなさない
+		const float peak = *std::max_element(p_track.level.begin() + (long)r.begin, p_track.level.begin() + (long)r.end);
+		if (v[v.size() / 2] < LOWEST_SUNG || peak < loudest * 0.06f) {
+			continue;
+		}
+		out.push_back({ (double)(r.begin * p_track.hop) / frames, std::min(1.0, (double)(r.end * p_track.hop) / frames), v[v.size() / 2] });
+	}
+	return out;
+}
+
+namespace {
+
+// p_notes（フレームごとの高さ）を音階に補正する（音程の無い所は -1 のまま）
+std::vector<float> tuned_notes(const PitchTrack &p_track, const std::vector<float> &p_notes, const TuneSettings &p_set) {
+	std::vector<float> out(p_notes.size(), -1.0f);
 	if ((p_set.scale_mask & 0x0fff) == 0) {
-		return p_track.note;
+		return p_notes;
 	}
 	const double frame_ms = 1000.0 * p_track.hop / p_track.rate;
 	const double coef = p_set.speed_ms <= 0.0 ? 1.0 : 1.0 - std::exp(-frame_ms / p_set.speed_ms);
 	int target = -1;
 	double corr = 0.0;
 	for (size_t f = 0; f < out.size(); ++f) {
-		const double m = p_track.note[f];
+		const double m = p_notes[f];
 		if (m < 0.0) {
 			target = -1;
 			continue;
@@ -330,16 +476,87 @@ std::vector<float> tuned_notes(const PitchTrack &p_track, const TuneSettings &p_
 	return out;
 }
 
-namespace {
-
-// 高さを変えずに p_stretch 倍の長さにする（WSOLA）。前の断片の続きに一番よく似た所を少し前後に探して、つないでいく
-std::shared_ptr<SampleData> stretch_wsola(const SampleData &p_src, double p_stretch) {
-	auto out = std::make_shared<SampleData>(p_src);
-	const int64_t n = p_src.frames();
-	if (n == 0 || p_stretch == 1.0) {
+// 1 音ずつの直しの高さをフレームごとの高さに足す。音の境目では 20ms ほどかけて移る
+std::vector<float> shifted_notes(const PitchTrack &p_track, const std::vector<VoiceEdit> &p_edits) {
+	std::vector<float> out = p_track.note;
+	if (p_edits.empty()) {
 		return out;
 	}
-	const int64_t len = std::max<int64_t>(1, (int64_t)std::llround((double)n * p_stretch));
+	const int64_t frames = (int64_t)out.size();
+	std::vector<double> sum((size_t)frames + 1, 0.0);
+	size_t e = 0;
+	for (int64_t f = 0; f < frames; ++f) {
+		// 音と音の間は、近いほうの音に合わせる
+		const double pos = (double)(f * p_track.hop) / std::max(1.0, (double)p_track.frames);
+		while (e + 1 < p_edits.size() && pos >= 0.5 * (p_edits[e].end + p_edits[e + 1].start)) {
+			++e;
+		}
+		sum[(size_t)f + 1] = sum[(size_t)f] + p_edits[e].shift;
+	}
+	for (int64_t f = 0; f < frames; ++f) {
+		if (out[(size_t)f] >= 0.0f) {
+			const int64_t a = std::max<int64_t>(0, f - 2), b = std::min(frames, f + 3);
+			out[(size_t)f] += (float)((sum[(size_t)b] - sum[(size_t)a]) / (double)(b - a));
+		}
+	}
+	return out;
+}
+
+// 元の位置と、出来上がりの位置の対応（サンプル単位の折れ線）
+struct TimeMap {
+	std::vector<double> src, out;
+
+	TimeMap(int64_t p_frames, double p_stretch, const std::vector<VoiceEdit> &p_edits) {
+		const double n = (double)p_frames;
+		add(0.0, 0.0);
+		for (const VoiceEdit &e : p_edits) {
+			add(e.start * n, e.to_start * n * p_stretch);
+			add(e.end * n, e.to_end * n * p_stretch);
+		}
+		const double total = std::max(1.0, n * p_stretch);
+		while (src.size() > 1 && (src.back() > n - 1.0 || out.back() > total - 1.0)) {
+			src.pop_back();
+			out.pop_back();
+		}
+		src.push_back(n);
+		out.push_back(total);
+	}
+
+	// 戻ったり重なったりする点は捨てる
+	void add(double p_src, double p_out) {
+		if (src.empty() || (p_src >= src.back() + 1.0 && p_out >= out.back() + 1.0)) {
+			src.push_back(p_src);
+			out.push_back(p_out);
+		}
+	}
+
+	bool identity() const {
+		for (size_t i = 0; i < src.size(); ++i) {
+			if (std::abs(src[i] - out[i]) > 0.5) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	static double convert(const std::vector<double> &a, const std::vector<double> &b, double v) {
+		const size_t i = (size_t)std::clamp<int64_t>(std::upper_bound(a.begin(), a.end(), v) - a.begin(), 1, (int64_t)a.size() - 1);
+		return b[i - 1] + (v - a[i - 1]) * (b[i] - b[i - 1]) / (a[i] - a[i - 1]);
+	}
+	double to_out(double v) const { return convert(src, out, v); }
+	double to_src(double v) const { return convert(out, src, v); }
+	int64_t length() const { return std::max<int64_t>(1, (int64_t)std::llround(out.back())); }
+};
+
+// 高さを変えずに長さを変える（WSOLA）。前の断片の続きに一番よく似た所を少し前後に探して、つないでいく。
+// p_voice を渡すと、その中の音程のある区間は後で声の並べ直しで上書きするものとして、計算を飛ばす
+std::shared_ptr<SampleData> stretch_wsola(const SampleData &p_src, const TimeMap &p_map, const PitchTrack *p_voice = nullptr) {
+	auto out = std::make_shared<SampleData>(p_src);
+	const int64_t n = p_src.frames();
+	if (n == 0 || p_map.identity()) {
+		return out;
+	}
+	const int64_t len = p_map.length();
 	const bool stereo = !p_src.right.empty();
 	out->left.assign((size_t)len, 0.0f);
 	out->right.assign(stereo ? (size_t)len : 0, 0.0f);
@@ -363,11 +580,22 @@ std::shared_ptr<SampleData> stretch_wsola(const SampleData &p_src, double p_stre
 	};
 	int64_t prev = 0;
 	bool first = true;
+	size_t seg = 0;
+	const double keep = EDGE_SEC * p_src.rate + 2.0; // 区間の端のクロスフェードには要る
 	// 断片の真ん中が k * hop に来る（最初の断片は半分が頭より前）
 	for (int64_t center = 0; center - hop < len; center += hop) {
-		const int64_t nominal = (int64_t)std::llround((double)center / p_stretch) - hop;
+		if (p_voice) {
+			while (seg < p_voice->segments.size() && p_map.to_out((double)p_voice->segments[seg].end) - keep < (double)(center + hop)) {
+				++seg;
+			}
+			if (seg < p_voice->segments.size() && p_map.to_out((double)p_voice->segments[seg].begin) + keep <= (double)(center - hop)) {
+				first = true;
+				continue;
+			}
+		}
+		const int64_t nominal = (int64_t)std::llround(p_map.to_src((double)center)) - hop;
 		int64_t from = nominal;
-		if (!first) {
+		if (!first && prev + hop != nominal) {
 			const int64_t want = prev + hop;
 			const int coarse = 4;
 			double best = -2.0;
@@ -422,8 +650,8 @@ SamplePtr resample_to(const SampleData &p_src, int64_t p_frames, double p_speed)
 	return out;
 }
 
-// 声を p_notes の高さ・p_stretch 倍の長さで並べ直す。p_base は音程の無い所に使う音（長さは合わせてあるもの）
-std::shared_ptr<SampleData> render_voice(const SampleData &p_src, const PitchTrack &p_track, const std::vector<float> &p_notes, double p_stretch, const SampleData &p_base) {
+// 声を p_notes の高さ・p_map の長さで並べ直す。p_base は音程の無い所に使う音（長さは合わせてあるもの）
+std::shared_ptr<SampleData> render_voice(const SampleData &p_src, const PitchTrack &p_track, const std::vector<float> &p_notes, const TimeMap &p_map, const SampleData &p_base) {
 	auto out = std::make_shared<SampleData>(p_base);
 	const int64_t n = p_base.frames();
 	const double edge = std::max(1.0, EDGE_SEC * p_track.rate);
@@ -431,8 +659,8 @@ std::shared_ptr<SampleData> render_voice(const SampleData &p_src, const PitchTra
 	std::vector<float> acc[2], weight;
 	for (const PitchTrack::Segment &seg : p_track.segments) {
 		// 出来上がりの中での区間
-		const int64_t begin = (int64_t)std::llround((double)seg.begin * p_stretch);
-		const int64_t end = (int64_t)std::llround((double)seg.end * p_stretch);
+		const int64_t begin = (int64_t)std::llround(p_map.to_out((double)seg.begin));
+		const int64_t end = (int64_t)std::llround(p_map.to_out((double)seg.end));
 		const int64_t len = end - begin;
 		for (int c = 0; c < channels; ++c) {
 			acc[c].assign((size_t)len, 0.0f);
@@ -440,13 +668,13 @@ std::shared_ptr<SampleData> render_voice(const SampleData &p_src, const PitchTra
 		weight.assign((size_t)len, 0.0f);
 		// 新しい間隔で、一番近い印のまわり 2 周期分を窓を掛けて足し合わせる（伸ばすときは同じ周期を繰り返し使う）
 		size_t mi = 0;
-		double ts = seg.marks.front() * p_stretch;
+		double ts = p_map.to_out(seg.marks.front());
 		// 区間の頭（最初の印より前）も埋める
 		while (ts > (double)begin) {
-			ts -= p_track.rate / note_to_hz(note_at(p_track, p_notes, ts / p_stretch));
+			ts -= p_track.rate / note_to_hz(note_at(p_track, p_notes, p_map.to_src(ts)));
 		}
 		while (ts < (double)end + p_track.rate / MIN_HZ) {
-			const double want = ts / p_stretch; // 元の音での位置
+			const double want = p_map.to_src(ts); // 元の音での位置
 			while (mi + 1 < seg.marks.size() && std::abs(seg.marks[mi + 1] - want) <= std::abs(seg.marks[mi] - want)) {
 				++mi;
 			}
@@ -497,24 +725,26 @@ std::vector<float> transposed(std::vector<float> p_notes, double p_semitones) {
 
 SamplePtr tune_pitch(const SampleData &p_src, const PitchTrack &p_track, const TuneSettings &p_set) {
 	const double stretch = std::clamp(p_set.stretch, 0.1, 10.0);
-	const bool warp = p_set.semitones != 0.0 || stretch != 1.0;
-	if (warp && p_track.voiced < VOICE_RATIO) {
+	const bool warp = p_set.semitones != 0.0 || stretch != 1.0 || !p_set.notes.empty();
+	if (warp && p_set.notes.empty() && p_track.voiced < VOICE_RATIO) {
 		// 声ではない: 補正があれば掛けてから、全体をまとめて変える
 		TuneSettings only_tune = p_set;
 		only_tune.semitones = 0.0;
 		only_tune.stretch = 1.0;
 		const SamplePtr tuned = tune_pitch(p_src, p_track, only_tune);
 		const double speed = std::pow(2.0, p_set.semitones / 12.0);
-		const auto longer = stretch_wsola(*tuned, stretch * speed);
+		const auto longer = stretch_wsola(*tuned, TimeMap(tuned->frames(), stretch * speed, {}));
 		return resample_to(*longer, std::max<int64_t>(1, (int64_t)std::llround((double)p_src.frames() * stretch)), speed);
 	}
-	const auto base = stretch_wsola(p_src, stretch);
+	const TimeMap map(p_src.frames(), stretch, p_set.notes);
+	const auto base = stretch_wsola(p_src, map, &p_track);
 	const bool correct = (p_set.scale_mask & 0x0fff) != 0;
 	const float mix = correct ? std::clamp(p_set.mix, 0.0f, 1.0f) : 1.0f;
-	auto out = render_voice(p_src, p_track, transposed(tuned_notes(p_track, p_set), p_set.semitones), stretch, *base);
+	const std::vector<float> sung = shifted_notes(p_track, p_set.notes);
+	auto out = render_voice(p_src, p_track, transposed(tuned_notes(p_track, sung, p_set), p_set.semitones), map, *base);
 	if (mix < 1.0f) {
 		// 補正していない声（ピッチと長さは同じだけ変える）を混ぜる
-		const auto dry = warp ? render_voice(p_src, p_track, transposed(p_track.note, p_set.semitones), stretch, *base) : base;
+		const auto dry = warp ? render_voice(p_src, p_track, transposed(sung, p_set.semitones), map, *base) : base;
 		for (size_t i = 0; i < out->left.size(); ++i) {
 			out->left[i] = dry->left[i] + mix * (out->left[i] - dry->left[i]);
 		}

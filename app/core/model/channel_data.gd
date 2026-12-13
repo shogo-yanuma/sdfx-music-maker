@@ -10,7 +10,7 @@ const MAX_STRETCH := 2.0
 const SLICE_KEY := 60 ## チョップした断片の 1 つ目の鍵盤（C4）。2 つ目は C#4 …
 ## サンプルの編集（非破壊。元の WAV は変えない）の既定値。値を書き換えるときは丸ごと差し替える（slices は配列なので複製）
 const EDIT_DEFAULTS := {"sample_start": 0.0, "sample_end": 1.0, "reverse": false, "fade_in": 0.0, "fade_out": 0.0, "gain_db": 0.0, "pitch": 0.0, "keep_length": false, "stretch": 1.0, "slices": [],
-	"tune_on": false, "tune_key": 0, "tune_scale": "chromatic", "tune_speed": 0.0, "tune_mix": 1.0}
+	"tune_on": false, "tune_key": 0, "tune_scale": "chromatic", "tune_speed": 0.0, "tune_mix": 1.0, "voice_notes": []}
 ## 音程補正（ケロケロ）の音階: 名前 -> [表示名, 主音からの半音]
 const TUNE_SCALES := {
 	"chromatic": ["すべての音", [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]],
@@ -51,6 +51,7 @@ var tune_key := 0 ## 主音（0 = C … 11 = B）
 var tune_scale := "chromatic" ## TUNE_SCALES の名前
 var tune_speed := 0.0 ## ms。0 なら一瞬で吸い付く（ケロケロ）、大きいほど自然
 var tune_mix := 1.0 ## 0..1。補正した声と元の声を混ぜる割合（1 なら補正した声だけ）
+var voice_notes: Array = [] ## 歌の 1 音ずつの直し（VoiceNotes の形）。空なら直していない。書き換えるときは丸ごと差し替える
 
 
 func is_synth() -> bool:
@@ -96,6 +97,7 @@ func edit_options() -> Dictionary:
 		"gain": gain_db, "tune": 0.0 if keep_length else pitch, "root_key": root_key, "one_shot": one_shot, "release": release,
 		"slices": slices, "slice_key": SLICE_KEY,
 		"autotune": {"scale_mask": tune_scale_mask(), "speed": tune_speed, "mix": tune_mix} if tune_on else {},
+		"notes": voice_notes if VoiceNotes.is_edited(voice_notes) else [],
 		"warp": {"semitones": kept_pitch, "stretch": stretch} if kept_pitch != 0.0 or stretch != 1.0 else {}}
 
 
@@ -127,6 +129,9 @@ func _edit_dict() -> Dictionary:
 	for s in slices:
 		sl.append({"start": snappedf(float(s.start), 0.00001), "end": snappedf(float(s.end), 0.00001), "reverse": bool(s.get("reverse", false))})
 	d["slices"] = sl
+	d["voice_notes"] = voice_notes.map(func(n: Dictionary) -> Dictionary:
+		return {"start": snappedf(n.start, 0.000001), "end": snappedf(n.end, 0.000001), "to_start": snappedf(n.to_start, 0.000001), "to_end": snappedf(n.to_end, 0.000001),
+			"key": snappedf(n.key, 0.001), "shift": snappedf(n.shift, 0.001)})
 	return d
 
 
@@ -170,6 +175,7 @@ static func from_dict(d: Dictionary, p_project_dir: String) -> ChannelData:
 			if typeof(s) == TYPE_DICTIONARY:
 				sl.append({"start": clampf(float(s.get("start", 0.0)), 0.0, 1.0), "end": clampf(float(s.get("end", 1.0)), 0.0, 1.0), "reverse": bool(s.get("reverse", false))})
 		c.slices = sl
+		c.voice_notes = VoiceNotes.sanitize(ed.get("voice_notes", []))
 		c.tune_on = bool(ed.get("tune_on", false))
 		c.tune_key = posmod(int(ed.get("tune_key", 0)), 12)
 		var scale := str(ed.get("tune_scale", "chromatic"))

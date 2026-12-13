@@ -4,6 +4,7 @@ extends VBoxContainer
 ## 上: 逆再生・試聴・リセットとつまみ（ピッチ・音量・フェード）。中: チョップ（切り分け）。下: 波形。
 
 signal record_requested ## 「● マイクで録音」
+signal voice_editor_requested ## 「♪ 歌を 1 音ずつ直す」
 
 ## つまみの定義（ParamControl / EffectCatalog と同じ形）
 const PARAMS := [
@@ -70,9 +71,13 @@ func _ready() -> void:
 	_one_shot.tooltip_text = "オン: ノートの長さに関係なく最後まで鳴らす / オフ: ノートを離したら止める（チョップを刻むときはオフが便利）"
 	_one_shot.toggled.connect(func(on: bool) -> void: _apply_values({"one_shot": on}, "鳴らし方"))
 	head.add_child(_one_shot)
-	var reset := _button("編集をリセット", "切り取り・逆再生・ピッチ・長さ・音量・フェード・ケロケロ・チョップを元に戻す（元の WAV のまま）")
+	var reset := _button("編集をリセット", "切り取り・逆再生・ピッチ・長さ・音量・フェード・ケロケロ・チョップ・歌の 1 音ずつの直しを元に戻す（元の WAV のまま）")
 	reset.pressed.connect(func() -> void: _apply_values(ChannelData.EDIT_DEFAULTS.duplicate(true), "サンプルの編集のリセット"))
 	head.add_child(reset)
+	var voice := _button("♪ 歌を 1 音ずつ直す", "歌を 1 音ずつに分けて、音程・長さ・タイミングをマウスで直す画面を開く")
+	voice.add_theme_color_override("font_color", AppTheme.ACCENT)
+	voice.pressed.connect(func() -> void: voice_editor_requested.emit())
+	head.add_child(voice)
 	_info = Label.new()
 	_info.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
 	_info.add_theme_font_size_override("font_size", 12)
@@ -315,7 +320,7 @@ func chop_by_onsets() -> void:
 		return
 	var cuts := []
 	for p in AudioEngine.stream.detect_onsets(ch.sample_path, _sensitivity):
-		cuts.append(p)
+		cuts.append(VoiceNotes.to_edited(ch.voice_notes, p)) # 歌の音を動かしていれば、動かした後の位置に
 	_apply_cuts(ch, cuts, "言葉の頭で切る")
 
 

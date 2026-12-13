@@ -15,6 +15,7 @@ namespace sfx {
 
 struct PitchTrack {
 	double rate = 44100.0;
+	int64_t frames = 0; // 元の音の長さ（サンプル数）
 	int hop = 220; // 1 フレームのサンプル数
 	std::vector<float> note; // フレームごとの高さ（MIDI ノート番号、小数あり）。音程の無い所は -1
 	struct Segment { // 音程が続いている区間 [begin, end) とその中の周期の印（サンプル位置）
@@ -23,7 +24,28 @@ struct PitchTrack {
 		std::vector<double> marks;
 	};
 	std::vector<Segment> segments;
+	std::vector<float> level; // フレームごとの音量（RMS）
 	float voiced = 0.0f; // はっきりした音程のある所の割合（音量の重みつき。0..1）。小さければ声ではないとみなす
+};
+
+// 歌の 1 音（位置は元の音の長さに対する 0..1）
+struct VoiceNote {
+	double start = 0.0;
+	double end = 0.0;
+	float key = 60.0f; // 高さの真ん中（MIDI ノート番号、小数あり）
+};
+
+// 1 音ずつの直し。start..end を to_start..to_end に動かし、高さを shift 半音ずらす。全体の長さは変わらず、音の間が伸び縮みする
+struct VoiceEdit {
+	double start = 0.0;
+	double end = 0.0;
+	double to_start = 0.0;
+	double to_end = 0.0;
+	double shift = 0.0;
+
+	bool operator==(const VoiceEdit &o) const {
+		return start == o.start && end == o.end && to_start == o.to_start && to_end == o.to_end && shift == o.shift;
+	}
 };
 
 struct TuneSettings {
@@ -32,16 +54,17 @@ struct TuneSettings {
 	float mix = 1.0f; // 0: 元の声だけ / 1: 補正した声だけ
 	double semitones = 0.0; // 長さを変えずに動かす高さ
 	double stretch = 1.0; // 高さを変えずに伸ばす倍率（2.0 で 2 倍の長さ）
+	std::vector<VoiceEdit> notes; // 1 音ずつの直し（時間順。重ならないこと）。あれば必ず声として扱う
 
 	bool operator==(const TuneSettings &o) const {
-		return scale_mask == o.scale_mask && speed_ms == o.speed_ms && mix == o.mix && semitones == o.semitones && stretch == o.stretch;
+		return scale_mask == o.scale_mask && speed_ms == o.speed_ms && mix == o.mix && semitones == o.semitones && stretch == o.stretch && notes == o.notes;
 	}
 };
 
 PitchTrack analyze_pitch(const SampleData &p_src);
 
-// 音階に補正した後の高さ（フレームごと。音程の無い所は -1。semitones は含まない）
-std::vector<float> tuned_notes(const PitchTrack &p_track, const TuneSettings &p_set);
+// 歌を 1 音ずつに分ける（高さが変わる所・音程が途切れる所・同じ高さでも音量がくぼむ所で切る）
+std::vector<VoiceNote> find_voice_notes(const PitchTrack &p_track);
 
 // 補正・ピッチ・長さを反映した写し（長さは元の stretch 倍）
 SamplePtr tune_pitch(const SampleData &p_src, const PitchTrack &p_track, const TuneSettings &p_set);

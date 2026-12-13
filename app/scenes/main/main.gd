@@ -14,7 +14,7 @@ enum MenuId {
 	NEW, OPEN, SAVE, SAVE_AS, EXPORT_AUDIO, IMPORT_MIDI, QUIT,
 	CLEAR_RECENT,
 	UNDO, REDO,
-	VIEW_PLAYLIST, VIEW_CHANNEL_RACK, VIEW_PIANO_ROLL, VIEW_MIXER, VIEW_SYNTH, VIEW_AUTOMATION, VIEW_SAMPLE, VIEW_BROWSER,
+	VIEW_PLAYLIST, VIEW_CHANNEL_RACK, VIEW_PIANO_ROLL, VIEW_MIXER, VIEW_SYNTH, VIEW_AUTOMATION, VIEW_SAMPLE, VIEW_VOICE, VIEW_BROWSER,
 	MCP_TOGGLE, MCP_COPY_COMMAND, SOUND_PACKS, RECORD, ABOUT,
 }
 
@@ -24,6 +24,7 @@ const TAB_MIXER := 2
 const TAB_SYNTH := 3
 const TAB_AUTOMATION := 4
 const TAB_SAMPLE := 5
+const TAB_VOICE := 6
 
 var _file_menu: PopupMenu
 var _recent_menu: PopupMenu
@@ -127,7 +128,9 @@ func _build_layout() -> void:
 	_add_tab(AutomationEditor.new(), "オートメーション")
 	var sample_editor := SampleEditor.new()
 	sample_editor.record_requested.connect(func() -> void: _on_menu(MenuId.RECORD))
+	sample_editor.voice_editor_requested.connect(func() -> void: _show_tab(TAB_VOICE))
 	_add_tab(sample_editor, "サンプル")
+	_add_tab(VoiceEditor.new(), "歌")
 	rack.record_requested.connect(func() -> void: _on_menu(MenuId.RECORD))
 	rack.sample_editor_requested.connect(func(ch: ChannelData) -> void:
 		ProjectMgr.select_channel(ch.id)
@@ -188,6 +191,7 @@ func _build_menu_bar() -> Control:
 	_add_item(_view_menu, "シンセ", MenuId.VIEW_SYNTH, KEY_F10)
 	_add_item(_view_menu, "オートメーション", MenuId.VIEW_AUTOMATION, KEY_F11)
 	_add_item(_view_menu, "サンプル（切り取り・チョップ）", MenuId.VIEW_SAMPLE, KEY_F12)
+	_view_menu.add_item("歌（1 音ずつ直す）", MenuId.VIEW_VOICE)
 
 	_tools_menu = _add_menu(bar, "ツール")
 	_tools_menu.add_item("マイクで録音...", MenuId.RECORD)
@@ -344,6 +348,8 @@ func _on_menu(p_id: int) -> void:
 			_show_tab(TAB_AUTOMATION)
 		MenuId.VIEW_SAMPLE:
 			_show_tab(TAB_SAMPLE)
+		MenuId.VIEW_VOICE:
+			_show_tab(TAB_VOICE)
 
 
 const RECENT_ID_BASE := 1000

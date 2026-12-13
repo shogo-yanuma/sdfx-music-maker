@@ -119,9 +119,12 @@ func _draw() -> void:
 	var mid := r.position.y + r.size.y * 0.5
 	var amp := r.size.y * 0.48
 	var col := ch.color.lightened(0.2)
+	var moved := VoiceNotes.is_edited(ch.voice_notes)
 	for i in range(0, mini(w, _peaks.size() / 2)):
-		var lo := _peaks[i * 2]
-		var hi := _peaks[i * 2 + 1]
+		# 歌の音を動かしていれば、動かした後の位置に描く（切り取り・チョップの位置は、動かした後の音に対するもの）
+		var b := clampi(int(VoiceNotes.to_source(ch.voice_notes, (i + 0.5) / w) * w), 0, w - 1) if moved else i
+		var lo := _peaks[b * 2]
+		var hi := _peaks[b * 2 + 1]
 		draw_line(Vector2(i + 0.5, mid - hi * amp), Vector2(i + 0.5, mid - lo * amp + 0.5), col)
 	draw_line(Vector2(0, mid), Vector2(size.x, mid), Color(1, 1, 1, 0.08))
 

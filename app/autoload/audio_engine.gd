@@ -253,6 +253,25 @@ func preview_take(p_channel: ChannelData) -> void:
 		stream.preview_note(PREVIEW_SAMPLE_ID, p_channel.root_key, p_channel.volume)
 
 
+## サンプルの一部（編集した後の音の 0..1）を 1 回だけ鳴らす。チョップ・逆再生・フェードは掛けない。鳴る長さ（秒）を返す。
+## p_voice_notes を渡すと、まだ確定していない歌の直し（ドラッグの途中）で鳴らす
+func preview_part(p_channel: ChannelData, p_from: float, p_to: float, p_voice_notes: Variant = null) -> float:
+	var c := ChannelData.new()
+	for k in ["sample_path", "root_key", "volume", "release"] + ChannelData.EDIT_DEFAULTS.keys():
+		c.set(k, p_channel.get(k))
+	if p_voice_notes != null:
+		c.voice_notes = p_voice_notes
+	c.one_shot = true
+	c.slices = []
+	c.reverse = false
+	c.fade_in = 3.0 # 途中から鳴らしてもプツッといわないように
+	c.fade_out = 3.0
+	c.sample_start = p_from
+	c.sample_end = p_to
+	preview_take(c)
+	return (p_to - p_from) * float(stream.get_sample_info(SoundPacks.resolve(c.sample_path)).get("seconds", 0.0)) * c.length_factor()
+
+
 func stop_preview() -> void:
 	stream.unload_sample(PREVIEW_SAMPLE_ID)
 	_preview_path = ""

@@ -30,6 +30,7 @@ void SfxEngineStream::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_waveform", "path", "from", "to", "buckets"), &SfxEngineStream::get_waveform);
 	ClassDB::bind_method(D_METHOD("detect_onsets", "path", "sensitivity"), &SfxEngineStream::detect_onsets, DEFVAL(0.5));
 	ClassDB::bind_method(D_METHOD("get_pitch", "path"), &SfxEngineStream::get_pitch);
+	ClassDB::bind_method(D_METHOD("get_voice_notes", "path"), &SfxEngineStream::get_voice_notes);
 	ClassDB::bind_method(D_METHOD("guess_major_key", "path"), &SfxEngineStream::guess_major_key);
 	ClassDB::bind_method(D_METHOD("get_synth_catalog"), &SfxEngineStream::get_synth_catalog);
 	ClassDB::bind_method(D_METHOD("set_synth", "id", "params"), &SfxEngineStream::set_synth);
@@ -217,6 +218,21 @@ PackedFloat32Array SfxEngineStream::get_pitch(const String &p_path) {
 	return out;
 }
 
+Array SfxEngineStream::get_voice_notes(const String &p_path) {
+	Array out;
+	String err;
+	if (TuneCache *c = analyze_cached(p_path, err)) {
+		for (const sfx::VoiceNote &n : sfx::find_voice_notes(c->track)) {
+			Dictionary d;
+			d["start"] = n.start;
+			d["end"] = n.end;
+			d["key"] = n.key;
+			out.push_back(d);
+		}
+	}
+	return out;
+}
+
 int SfxEngineStream::guess_major_key(const String &p_path) {
 	String err;
 	TuneCache *c = analyze_cached(p_path, err);
@@ -243,13 +259,18 @@ bool SfxEngineStream::load_sample_edit(int p_id, const String &p_path, const Dic
 	}
 	const Dictionary at = p_opts.get("autotune", Dictionary());
 	const Dictionary warp = p_opts.get("warp", Dictionary());
-	if (!at.is_empty() || !warp.is_empty()) {
+	const Array notes = p_opts.get("notes", Array());
+	if (!at.is_empty() || !warp.is_empty() || !notes.is_empty()) {
 		sfx::TuneSettings ts;
 		ts.scale_mask = at.is_empty() ? 0 : (uint16_t)(int64_t)at.get("scale_mask", 0x0fff);
 		ts.speed_ms = (double)at.get("speed", 0.0);
 		ts.mix = (float)(double)at.get("mix", 1.0);
 		ts.semitones = (double)warp.get("semitones", 0.0);
 		ts.stretch = (double)warp.get("stretch", 1.0);
+		for (int64_t i = 0; i < notes.size(); ++i) {
+			const Dictionary n = notes[i];
+			ts.notes.push_back({ (double)n.get("start", 0.0), (double)n.get("end", 0.0), (double)n.get("to_start", 0.0), (double)n.get("to_end", 0.0), (double)n.get("shift", 0.0) });
+		}
 		TuneCache *c = analyze_cached(p_path, err);
 		if (c) {
 			if (!c->tuned || !(c->settings == ts)) {

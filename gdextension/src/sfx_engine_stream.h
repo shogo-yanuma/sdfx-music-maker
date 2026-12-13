@@ -60,6 +60,8 @@ public:
 	int load_multisample(int p_id, const Array &p_zones);
 	// サンプルの編集（非破壊）。opts: {start, end (0..1), reverse, fade_in, fade_out (ms), gain (dB), tune (半音),
 	//   autotune: {scale_mask (bit 0 = C), speed (ms), mix (0..1)}（空なら音程補正なし。切り取りの前の元の音に掛ける）,
+	//   warp: {semitones, stretch}（長さを保つピッチ・高さを保つ長さ）,
+	//   notes: [{start, end, to_start, to_end (0..1), shift (半音)}]（歌の 1 音ずつの直し）,
 	//   root_key, one_shot, release (秒), slices: [{start, end, reverse}], slice_key (最初の断片の鍵盤)}
 	// slices があればチョップ（断片を slice_key から順に鍵盤へ。どれも元の高さで鳴る）
 	bool load_sample_edit(int p_id, const String &p_path, const Dictionary &p_opts);
@@ -71,6 +73,8 @@ public:
 	PackedFloat64Array detect_onsets(const String &p_path, double p_sensitivity);
 	// 声の高さ（5ms ごとの MIDI ノート番号。音程の無い所は -1）
 	PackedFloat32Array get_pitch(const String &p_path);
+	// 歌を 1 音ずつに分けたもの [{start, end (0..1), key (ノート番号、小数あり)}]
+	Array get_voice_notes(const String &p_path);
 	// 声によく合うメジャーの主音（0 = C … 11 = B）。音程が見つからなければ -1
 	int guess_major_key(const String &p_path);
 
