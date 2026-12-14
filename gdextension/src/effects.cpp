@@ -148,6 +148,23 @@ std::vector<EffectInfo> build_catalog() {
 		param("depth", "深さ", 0.0f, 1.0f, 1.0f, ""),
 	} });
 
+	{
+		std::vector<std::string> tracks = { "なし" };
+		for (int i = 1; i <= 32; ++i) {
+			tracks.push_back(std::to_string(i));
+		}
+		c.push_back({ "vocoder", "ボコーダー", {
+			choice("voice", "声のトラック", 0.0f, 0.0f, tracks),
+			choice("bands", "帯域の数", 0.0f, 3.0f, { "8", "12", "16", "24", "32" }),
+			param("formant", "声質", -12.0f, 12.0f, 0.0f, "半音"),
+			param("response", "反応", 4.0f, 200.0f, 20.0f, "ms", true),
+			param("consonant", "子音", 0.0f, 1.0f, 0.5f, ""),
+			param("gate", "ゲート", -70.0f, -10.0f, -40.0f, "dB"),
+			param("dry", "元の声", 0.0f, 1.0f, 0.0f, ""),
+			param("output", "出力", -24.0f, 12.0f, 0.0f, "dB"),
+		} });
+	}
+
 	c.push_back({ "limiter", "リミッター", {
 		param("gain", "入力ゲイン", 0.0f, 12.0f, 0.0f, "dB"),
 		param("ceiling", "シーリング", -12.0f, 0.0f, -0.3f, "dB"),
@@ -757,6 +774,161 @@ public:
 	}
 };
 
+// ------------------------------------------------------------
+// ボコーダー: このトラックの音（シンセ）に、別のトラックの声の「口の動き」を移す。
+// 声とシンセを同じ帯域に分け、声の帯域ごとの音量でシンセの帯域を動かす。
+// シンセの帯域ごとの強さは均してから使う（明るくない音でも言葉が聞き取れるように）ので、
+// 出来上がりの音量は主に声で決まる。
+// ------------------------------------------------------------
+class VocoderFx : public Effect {
+	static constexpr int MAX_BANDS = 32;
+	static constexpr double LOW_HZ = 100.0;
+	static constexpr double HIGH_HZ = 9000.0;
+
+	// 2 次のバンドパスを 2 段（中心の利得 1）。状態は [音の種類][段]。0: 声、1: シンセ左、2: シンセ右
+	struct Band {
+		float b0 = 0, a1 = 0, a2 = 0; // シンセ
+		float vb0 = 0, va1 = 0, va2 = 0; // 声（「声質」の分だけ中心がずれる）
+		float z1[3][2] = {}, z2[3][2] = {};
+		float env_v = 0.0f, env_c = 0.0f;
+		float tilt = 1.0f; // 高い帯域ほど少し持ち上げる（言葉がはっきりする）
+		float att = 0, rel = 0, catt = 0, crel = 0;
+
+		static float stage(float p_x, float p_b0, float p_a1, float p_a2, float &r_z1, float &r_z2) {
+			const float y = p_b0 * p_x + r_z1;
+			r_z1 = r_z2 - p_a1 * y;
+			r_z2 = -p_b0 * p_x - p_a2 * y;
+			return y;
+		}
+		float voice(float p_x) {
+			return stage(stage(p_x, vb0, va1, va2, z1[0][0], z2[0][0]), vb0, va1, va2, z1[0][1], z2[0][1]);
+		}
+		float carrier(float p_x, int p_ch) {
+			return stage(stage(p_x, b0, a1, a2, z1[p_ch][0], z2[p_ch][0]), b0, a1, a2, z1[p_ch][1], z2[p_ch][1]);
+		}
+	};
+
+	Band bands[MAX_BANDS];
+	int count = 0;
+	float set_formant = 0.0f, set_response = 0.0f;
+	double set_rate = 0.0;
+	float voice_level = 0.0f, carrier_level = 0.0f; // 全体の音量（平均の絶対値）
+	float gate = 0.0f;
+	bool gate_open = false;
+	float low_level = 0.0f, high_level = 0.0f, hiss = 0.0f; // 子音（高い成分ばかりの所）の検出
+	float hp1 = 0.0f, hp2 = 0.0f;
+
+	static void bandpass(double p_hz, double p_q, double p_rate, float &r_b0, float &r_a1, float &r_a2) {
+		const double w = 2.0 * 3.14159265358979 * std::clamp(p_hz, 20.0, p_rate * 0.45) / p_rate;
+		const double alpha = std::sin(w) / (2.0 * p_q);
+		r_b0 = (float)(alpha / (1.0 + alpha));
+		r_a1 = (float)(-2.0 * std::cos(w) / (1.0 + alpha));
+		r_a2 = (float)((1.0 - alpha) / (1.0 + alpha));
+	}
+
+	void configure(int p_count, float p_formant, float p_response, double p_rate) {
+		if (p_count != count || p_rate != set_rate) {
+			for (Band &b : bands) {
+				b = Band();
+			}
+		}
+		count = p_count;
+		set_formant = p_formant;
+		set_response = p_response;
+		set_rate = p_rate;
+		const double ratio = std::pow(HIGH_HZ / LOW_HZ, 1.0 / (count - 1));
+		const double q = std::sqrt(ratio) / (ratio - 1.0) * 0.6436; // 2 段重ねて、隣の帯域と -3dB で交わる
+		const double shift = std::pow(2.0, p_formant / 12.0);
+		for (int i = 0; i < count; ++i) {
+			Band &b = bands[i];
+			const double hz = LOW_HZ * std::pow(ratio, i);
+			bandpass(hz, q, p_rate, b.b0, b.a1, b.a2);
+			bandpass(hz / shift, q, p_rate, b.vb0, b.va1, b.va2);
+			// 低い帯域は、波の 1 周期より速く追うと音が濁る
+			b.tilt = (float)std::pow(hz / 500.0, 0.2);
+			const double cycle = 1.0 / hz;
+			b.att = follow_coef(std::max(p_response * 0.00025, cycle), p_rate);
+			b.rel = follow_coef(std::max(p_response * 0.001, cycle), p_rate);
+			b.catt = follow_coef(std::max(0.01, cycle), p_rate);
+			b.crel = follow_coef(0.08, p_rate);
+		}
+	}
+
+public:
+	using Effect::Effect;
+
+	static int band_count(int p_index) {
+		static const int COUNTS[] = { 8, 12, 16, 24, 32 };
+		return COUNTS[std::clamp(p_index, 0, 4)];
+	}
+
+	void process(float *p_l, float *p_r, int p_frames, const ProcessContext &p_ctx) override {
+		const int src = (int)std::lround(p(0)); // 0 = なし、1.. = インサート
+		if (src <= 0 || src >= p_ctx.track_count || !p_ctx.key_l) {
+			return; // 声を選ぶまでは素通し
+		}
+		const int n = band_count((int)std::lround(p(1)));
+		if (n != count || p(2) != set_formant || p(3) != set_response || p_ctx.rate != set_rate) {
+			configure(n, p(2), p(3), p_ctx.rate);
+		}
+		const float consonant = p(4) * 1.5f;
+		const float open_at = db_to_lin(p(5));
+		const float dry = p(6);
+		const float out = db_to_lin(p(7));
+		const double rate = p_ctx.rate;
+		const float lvl_att = follow_coef(0.005, rate), lvl_rel = follow_coef(0.06, rate);
+		const float gate_att = follow_coef(0.004, rate), gate_rel = follow_coef(0.04, rate);
+		const float car_coef = follow_coef(0.03, rate);
+		const float hp = onepole_coef(4500.0, rate);
+		const float hiss_coef = follow_coef(0.006, rate);
+		const float *kl = p_ctx.key_l[src];
+		const float *kr = p_ctx.key_r[src];
+		const float per_band = 1.0f / std::sqrt((float)n);
+		for (int i = 0; i < p_frames; ++i) {
+			const float v = 0.5f * (kl[i] + kr[i]);
+			const float av = std::fabs(v);
+			voice_level += (av - voice_level) * (av > voice_level ? lvl_att : lvl_rel);
+			// ゲート: 開いた後は、6dB 下がるまで閉じない
+			gate_open = voice_level > (gate_open ? open_at * 0.5f : open_at);
+			gate += ((gate_open ? 1.0f : 0.0f) - gate) * (gate_open ? gate_att : gate_rel);
+
+			const float cl = p_l[i], cr = p_r[i];
+			const float ac = 0.5f * (std::fabs(cl) + std::fabs(cr));
+			carrier_level += (ac - carrier_level) * car_coef;
+			const float floor_c = 0.4f * carrier_level * per_band + 1e-6f;
+			float sl = 0.0f, sr = 0.0f;
+			for (int b = 0; b < n; ++b) {
+				Band &bd = bands[b];
+				const float ev = std::fabs(bd.voice(v));
+				bd.env_v += (ev - bd.env_v) * (ev > bd.env_v ? bd.att : bd.rel);
+				const float bl = bd.carrier(cl, 1), br = bd.carrier(cr, 2);
+				const float ec = 0.5f * (std::fabs(bl) + std::fabs(br));
+				bd.env_c += (ec - bd.env_c) * (ec > bd.env_c ? bd.catt : bd.crel);
+				// 鳴り始めは平均が追いつかないので、今の大きさも見る（プツッと跳ね上がらないように）
+				const float g = bd.tilt * bd.env_v / std::max({ floor_c, bd.env_c, ec * 0.6f });
+				sl += bl * g;
+				sr += br * g;
+			}
+			// シンセが消えていくときは、一緒に消える
+			const float follow = 1.2f * carrier_level / (carrier_level + 0.02f);
+
+			// 子音: 高い成分が勝っている所だけ、声の高い成分をそのまま足す
+			hp1 += (v - hp1) * hp;
+			const float h1 = v - hp1;
+			hp2 += (h1 - hp2) * hp;
+			const float high = h1 - hp2;
+			low_level += (std::fabs(hp1) - low_level) * hiss_coef;
+			high_level += (std::fabs(high) - high_level) * hiss_coef;
+			const float target = std::clamp(high_level / (low_level + 1e-6f) * 2.0f - 0.6f, 0.0f, 1.0f);
+			hiss += (target - hiss) * hiss_coef;
+			const float cons = high * hiss * consonant * std::min(1.0f, carrier_level * 50.0f);
+
+			p_l[i] = (sl * follow + cons) * gate * out + kl[i] * dry;
+			p_r[i] = (sr * follow + cons) * gate * out + kr[i] * dry;
+		}
+	}
+};
+
 } // namespace
 
 const std::vector<EffectInfo> &effect_catalog() {
@@ -841,6 +1013,9 @@ EffectPtr create_effect(const std::string &p_type, double p_rate) {
 	}
 	if (p_type == "trancegate") {
 		return std::make_shared<TranceGateFx>(*info);
+	}
+	if (p_type == "vocoder") {
+		return std::make_shared<VocoderFx>(*info);
 	}
 	if (p_type == "limiter") {
 		return std::make_shared<LimiterFx>(*info);

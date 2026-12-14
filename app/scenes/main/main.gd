@@ -129,6 +129,8 @@ func _build_layout() -> void:
 	var sample_editor := SampleEditor.new()
 	sample_editor.record_requested.connect(func() -> void: _on_menu(MenuId.RECORD))
 	sample_editor.voice_editor_requested.connect(func() -> void: _show_tab(TAB_VOICE))
+	sample_editor.vocoder_requested.connect(make_vocoder)
+	rack.vocoder_requested.connect(make_vocoder)
 	_add_tab(sample_editor, "サンプル")
 	_add_tab(VoiceEditor.new(), "歌")
 	rack.record_requested.connect(func() -> void: _on_menu(MenuId.RECORD))
@@ -420,6 +422,18 @@ func open_recent(p_path: String) -> void:
 func _show_tab(p_index: int) -> void:
 	_bottom_tabs.visible = true
 	_bottom_tabs.current_tab = p_index
+
+
+## 声のチャンネルからボコーダーを作り、和音を変えられるようピアノロールを開く
+func make_vocoder(p_voice: ChannelData) -> void:
+	if VocoderSetup.build(p_voice) == null:
+		set_status("ミキサーに空いているトラックが無いので、ボコーダーを作れませんでした（声とシンセで 2 つ使います）")
+		return
+	_show_tab(TAB_PIANO_ROLL)
+	if ProjectMgr.current_pattern().notes_for_channel(p_voice.id).is_empty():
+		set_status("ボコーダーを作りました。声（%s）のノートをこのパターンに置くと、その間だけシンセが歌います" % p_voice.name)
+		return
+	set_status("ボコーダーを作りました。▶ で聴けます。ピアノロールの和音を変えると、その高さで歌います。声質などのつまみはミキサー（F9）に")
 
 
 func _unhandled_key_input(event: InputEvent) -> void:

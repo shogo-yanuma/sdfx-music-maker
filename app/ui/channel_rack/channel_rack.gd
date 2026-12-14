@@ -11,8 +11,9 @@ signal mixer_requested(track: int)
 signal synth_editor_requested(channel: ChannelData)
 signal record_requested ## 「＋ チャンネルを追加」→「マイクで録音...」
 signal sample_editor_requested(channel: ChannelData)
+signal vocoder_requested(channel: ChannelData)
 
-enum ChannelMenu { PIANO_ROLL, SYNTH, SAMPLE_EDIT, MIXER, AUTO_VOLUME, AUTO_PITCH, ROUTE_FREE, PREVIEW, RENAME, SETTINGS, REPLACE_SAMPLE, DUPLICATE, MOVE_UP, MOVE_DOWN, DELETE, COLOR_BASE = 100 }
+enum ChannelMenu { PIANO_ROLL, SYNTH, SAMPLE_EDIT, VOCODER, MIXER, AUTO_VOLUME, AUTO_PITCH, ROUTE_FREE, PREVIEW, RENAME, SETTINGS, REPLACE_SAMPLE, DUPLICATE, MOVE_UP, MOVE_DOWN, DELETE, COLOR_BASE = 100 }
 enum PatternMenu { RENAME, DUPLICATE, DELETE }
 
 var _rows: VBoxContainer
@@ -142,6 +143,7 @@ func _build_menus_and_dialogs() -> void:
 	_channel_menu.add_item("ピアノロールで開く", ChannelMenu.PIANO_ROLL)
 	_channel_menu.add_item("シンセを編集", ChannelMenu.SYNTH)
 	_channel_menu.add_item("サンプルを編集（切り取り・逆再生・チョップ）", ChannelMenu.SAMPLE_EDIT)
+	_channel_menu.add_item("この声でシンセに歌わせる（ボコーダー）", ChannelMenu.VOCODER)
 	_channel_menu.add_item("ミキサーで表示", ChannelMenu.MIXER)
 	_channel_menu.add_item("空いているミキサートラックへ送る (Ctrl+L)", ChannelMenu.ROUTE_FREE)
 	_channel_menu.add_item("音量のオートメーションを作る", ChannelMenu.AUTO_VOLUME)
@@ -388,6 +390,7 @@ func _open_channel_menu(p_ch: ChannelData) -> void:
 	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.MOVE_UP), index <= 0)
 	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.SYNTH), not p_ch.is_synth())
 	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.SAMPLE_EDIT), p_ch.is_synth() or p_ch.sample_path.is_empty() or SfzInstrument.is_sfz(p_ch.sample_path))
+	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.VOCODER), p_ch.is_synth() or p_ch.sample_path.is_empty() or SfzInstrument.is_sfz(p_ch.sample_path))
 	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.MOVE_DOWN), index >= ProjectMgr.project.channels.size() - 1)
 	UiUtil.popup_at_mouse(_channel_menu, self)
 
@@ -406,6 +409,8 @@ func _on_channel_menu(p_id: int) -> void:
 			synth_editor_requested.emit(ch)
 		ChannelMenu.SAMPLE_EDIT:
 			sample_editor_requested.emit(ch)
+		ChannelMenu.VOCODER:
+			vocoder_requested.emit(ch)
 		ChannelMenu.MIXER:
 			mixer_requested.emit(ch.mixer_track)
 		ChannelMenu.ROUTE_FREE:

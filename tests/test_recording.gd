@@ -31,6 +31,7 @@ func _check(cond: bool, msg: String) -> void:
 func _run() -> void:
 	TestUtil.isolate_settings()
 	_test_recorder()
+	_test_one_sided()
 	main = load("res://app/scenes/main/main.tscn").instantiate()
 	root.add_child(main)
 	pm = root.get_node("ProjectMgr")
@@ -139,6 +140,25 @@ func _record_for(p_seconds: float) -> void:
 	dlg.start_record()
 	await _wait_until(func() -> bool: return dlg.recorder.seconds() >= p_seconds)
 	dlg.stop_record()
+
+
+## 片側にしか音を入れてこないマイク（右だけ）は、両側に同じ音を入れる
+func _test_one_sided() -> void:
+	print("[recorder] 片側だけのマイク")
+	var r := VoiceRecorder.new()
+	var f := PackedVector2Array()
+	for i in 22050:
+		f.append(Vector2(0.0, 0.3 * sin(i * 0.05)))
+	r.begin(44100.0)
+	r.push(f, 0.5)
+	r.finish()
+	_check(absf(r.frames[1000].x - f[1000].y) < 0.0001 and r.frames[1000].x == r.frames[1000].y, "右だけの音が両側に入る")
+	for i in f.size():
+		f[i].x = f[i].y * 0.2
+	r.begin(44100.0)
+	r.push(f, 0.5)
+	r.finish()
+	_check(absf(r.frames[1000].x - f[1000].x) < 0.0001, "左右で大きさが違うだけのステレオは、そのまま")
 
 
 func _test_dialog() -> void:

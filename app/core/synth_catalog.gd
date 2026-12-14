@@ -87,6 +87,13 @@ const PRESETS := {
 		"spread": 0.4, "cutoff": 500.0, "resonance": 0.3, "filter_env": 5.0, "fenv_decay": 90.0, "fenv_sustain": 0.0,
 		"amp_attack": 0.3, "amp_decay": 180.0, "amp_sustain": 0.0, "amp_release": 80.0, "volume": 0.55,
 	},
+	# ボコーダーに通すシンセ: 低い所から高い所までまんべんなく鳴る、明るいノコギリ波
+	"Vocoder Synth": {
+		"osc1_wave": 0, "osc1_unison": 3, "osc1_detune": 0.2, "osc1_level": 0.8,
+		"osc2_wave": 0, "osc2_octave": -1, "osc2_level": 0.5,
+		"spread": 0.6, "cutoff": 20000.0, "resonance": 0.0,
+		"amp_attack": 5.0, "amp_sustain": 1.0, "amp_release": 150.0, "volume": 0.5,
+	},
 	# ノイズのライザー: フィルターの周波数をオートメーションで上げていくとビルドアップの「シューッ」になる
 	"Noise Riser": {
 		"osc1_wave": 4, "osc1_level": 0.7, "spread": 1.0,

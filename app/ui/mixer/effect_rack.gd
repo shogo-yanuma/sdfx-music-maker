@@ -3,6 +3,20 @@ extends VBoxContainer
 ## 選択中のミキサートラックに挿したエフェクトの一覧（FL Studio のミキサー右側のスロット）。
 ## エフェクトごとに有効/無効・並べ替え・削除と、パラメータのつまみを並べる。
 
+## トラックを選ぶパラメータ（一覧に、番号だけでなくトラックの名前も出す）
+const TRACK_PARAMS := {"compressor": "sidechain", "vocoder": "voice"}
+const TIPS := {
+	"vocoder": {
+		"voice": "言葉を担当する声のトラック。そのトラックのエフェクトや音量を通る前の音を使う",
+		"bands": "少ないほどレトロなロボット声、多いほど言葉がはっきりする",
+		"formant": "上げると子どものような声、下げると太く大きな人の声（音程は変わらない）",
+		"response": "短いほど言葉がはっきりし、長いほどなめらかに溶ける",
+		"consonant": "「さ」「た」などの子音を足して、言葉を聞き取りやすくする",
+		"gate": "声がこの大きさより小さい間は鳴らさない（マイクの雑音よけ）。言葉の終わりが切れるときは下げる",
+		"dry": "元の声をそのまま混ぜる量",
+	},
+}
+
 var _title: Label
 var _routed: Label
 var _list: VBoxContainer
@@ -95,6 +109,65 @@ func _refresh() -> void:
 		(w["_enabled"] as CheckBox).set_pressed_no_signal(e.enabled)
 		for pi in EffectCatalog.info(e.type).params:
 			(w[pi.name] as ParamControl).set_value_no_signal(e.params.get(pi.name, pi.default))
+		if TRACK_PARAMS.has(e.type):
+			_refresh_track_names(w[TRACK_PARAMS[e.type]])
+		if e.type == "vocoder":
+			_refresh_vocoder(e, w)
+
+
+## 選択肢のトラック番号に、使っているトラックなら名前を添える
+func _refresh_track_names(p_control: ParamControl) -> void:
+	var opt := p_control.get_option()
+	for i in opt.item_count:
+		var track := i + int(p_control.info.min)
+		if track > 0:
+			opt.set_item_text(i, _track_name(track))
+
+
+func _track_name(p_track: int) -> String:
+	var t := ProjectMgr.project.mixer_track(p_track)
+	if not t.has_default_name(p_track):
+		return "%d %s" % [p_track, t.name]
+	var chans := ProjectMgr.project.channels_on_track(p_track)
+	return "%d %s" % [p_track, chans[0].name] if not chans.is_empty() else str(p_track)
+
+
+## ボコーダーの下の案内と「元の声を消す」
+func _refresh_vocoder(p_effect: EffectData, p_widgets: Dictionary) -> void:
+	var track := roundi(float(p_effect.params.get("voice", 0.0)))
+	var hint: Label = p_widgets["_hint"]
+	var button: Button = p_widgets["_mute"]
+	button.visible = track > 0
+	if track <= 0:
+		hint.text = "「声のトラック」で、声のチャンネルを送っているトラックを選んでください"
+		return
+	var muted := ProjectMgr.project.mixer_track(track).muted
+	button.text = "元の声も鳴らす" if muted else "元の声を消す"
+	if ProjectMgr.project.channels_on_track(track).is_empty():
+		hint.text = "トラック %d に送っているチャンネルがありません" % track
+	else:
+		hint.text = "声が鳴っている間だけ、シンセが歌います" if muted else "今は、元の声も一緒に鳴っています"
+
+
+func _make_vocoder_hint(p_effect: EffectData, r_widgets: Dictionary) -> Control:
+	var row := HBoxContainer.new()
+	var hint := Label.new()
+	hint.add_theme_font_size_override("font_size", 12)
+	hint.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
+	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	row.add_child(hint)
+	var mute := Button.new()
+	mute.focus_mode = Control.FOCUS_NONE
+	mute.tooltip_text = "声のトラックのミュートを切り替える（ミュートしても、ボコーダーには届く）"
+	mute.pressed.connect(func() -> void:
+		var track := roundi(float(p_effect.params.get("voice", 0.0)))
+		if track > 0:
+			ProjectMgr.set_mixer_muted(track, not ProjectMgr.project.mixer_track(track).muted))
+	row.add_child(mute)
+	r_widgets["_hint"] = hint
+	r_widgets["_mute"] = mute
+	return row
 
 
 func _update_header() -> void:
@@ -183,6 +256,8 @@ func _make_slot(p_effect: EffectData, p_slot: int, p_count: int) -> Control:
 	v.add_child(grid)
 	for pi in EffectCatalog.info(p_effect.type).params:
 		grid.add_child(_make_param(p_effect, pi, w))
+	if p_effect.type == "vocoder":
+		v.add_child(_make_vocoder_hint(p_effect, w))
 	return panel
 
 
@@ -190,8 +265,18 @@ func _make_param(p_effect: EffectData, p_info: Dictionary, r_widgets: Dictionary
 	var pname: String = p_info.name
 	var pc := ParamControl.new(p_info, float(p_effect.params.get(pname, p_info.default)))
 	pc.previewed.connect(func(v: float) -> void: ProjectMgr.preview_effect_param(p_effect, pname, v))
-	pc.committed.connect(func(v: float, old: float) -> void: ProjectMgr.set_effect_param(p_effect, pname, v, old))
+	pc.committed.connect(func(v: float, old: float) -> void:
+		ProjectMgr.set_effect_param(p_effect, pname, v, old)
+		if TRACK_PARAMS.get(p_effect.type, "") == pname:
+			_refresh()) # 選んだトラックに合わせて案内を変える
 	pc.context_requested.connect(func() -> void: AutomationUi.popup_menu(pc, AutomationTarget.effect(p_effect.id, pname)))
 	pc.tooltip_text = "右クリック: オートメーションを作る"
+	var tip: String = TIPS.get(p_effect.type, {}).get(pname, "")
+	if not tip.is_empty():
+		pc.tooltip_text = tip + "\n" + pc.tooltip_text
+	if TRACK_PARAMS.get(p_effect.type, "") == pname: # 長い名前でも、つまみの並びを崩さない
+		pc.get_option().fit_to_longest_item = false
+		pc.get_option().clip_text = true
+		pc.get_option().custom_minimum_size = Vector2(120, 0)
 	r_widgets[pname] = pc
 	return pc

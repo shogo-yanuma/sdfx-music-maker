@@ -4,6 +4,7 @@ extends VBoxContainer
 ## 上: 逆再生・試聴・リセットとつまみ（ピッチ・音量・フェード）。中: チョップ（切り分け）。下: 波形。
 
 signal record_requested ## 「● マイクで録音」
+signal vocoder_requested(channel: ChannelData) ## 「シンセに歌わせる」
 signal voice_editor_requested ## 「♪ 歌を 1 音ずつ直す」
 
 ## つまみの定義（ParamControl / EffectCatalog と同じ形）
@@ -80,6 +81,11 @@ func _ready() -> void:
 	voice.add_theme_color_override("font_color", AppTheme.ACCENT)
 	voice.pressed.connect(func() -> void: voice_editor_requested.emit())
 	head.add_child(voice)
+	var vocoder := _button("シンセに歌わせる", "ボコーダーを作る: この声の言葉で、シンセの和音がしゃべる・歌う。\nシンセのチャンネルとミキサーの設定、仮の和音までまとめて用意する（Ctrl+Z で戻せる）")
+	vocoder.pressed.connect(func() -> void:
+		if waveform.channel():
+			vocoder_requested.emit(waveform.channel()))
+	head.add_child(vocoder)
 	_info = Label.new()
 	_info.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
 	_info.add_theme_font_size_override("font_size", 12)

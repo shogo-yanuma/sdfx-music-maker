@@ -968,6 +968,76 @@ func add_synth_channel(p_name: String, p_preset := SynthCatalog.DEFAULT_PRESET, 
 	return ch
 
 
+## ボコーダーの一式を作る（1 回の Undo）: 声だけのミキサートラック（消音）、シンセのチャンネルと、そのトラックの「ボコーダー」、
+## p_pattern の p_tick から p_length の和音。空いているミキサートラックが足りなければ null
+func add_vocoder(p_voice: ChannelData, p_pattern: PatternData, p_tick: int, p_length: int, p_chord: PackedInt32Array, p_preset: String) -> ChannelData:
+	var free: Array[int] = []
+	for i in range(1, SongProject.MIXER_TRACKS):
+		if project.channels_on_track(i).is_empty() and project.mixer_track(i).is_default(i):
+			free.append(i)
+	var old_track := p_voice.mixer_track
+	var voice_track := old_track
+	if old_track == 0 or project.channels_on_track(old_track).size() > 1: # ほかの音が混ざると、それにも反応してしまう
+		voice_track = free.pop_front() if not free.is_empty() else -1
+	if voice_track < 0 or free.is_empty():
+		return null
+	var synth_track: int = free[0]
+	var ch := ChannelData.new()
+	ch.id = project.new_id()
+	ch.name = "ボコーダー"
+	ch.type = ChannelData.TYPE_SYNTH
+	ch.one_shot = false
+	ch.synth = SynthCatalog.preset_params(p_preset)
+	ch.color = AppTheme.CHANNEL_COLORS[project.channels.size() % AppTheme.CHANNEL_COLORS.size()]
+	ch.mixer_track = synth_track
+	var fx := EffectData.create(project.new_id(), "vocoder")
+	fx.params["voice"] = float(voice_track)
+	var notes: Array[NoteData] = []
+	for k in p_chord:
+		notes.append(NoteData.create(ch.id, p_tick, p_length, k, 0.8))
+	var vt := project.mixer_track(voice_track)
+	var st := project.mixer_track(synth_track)
+	var old := {"v_name": vt.name, "v_color": vt.color, "v_muted": vt.muted, "s_name": st.name, "s_color": st.color}
+	var prev_channel := selected_channel_id
+	var prev_pattern := current_pattern_id
+	var prev_mixer := selected_mixer_track
+	var changed := func() -> void:
+		for k in [KIND_MIXER, KIND_CHANNELS, KIND_NOTES]:
+			project_changed.emit(k)
+	UndoMgr.perform("ボコーダーを作る (%s)" % p_voice.name,
+		func() -> void:
+			if voice_track != old_track:
+				p_voice.mixer_track = voice_track
+				vt.name = p_voice.name
+				vt.color = p_voice.color
+			vt.muted = true
+			st.name = ch.name
+			st.color = ch.color
+			st.effects.append(fx)
+			project.channels.append(ch)
+			p_pattern.notes.append_array(notes)
+			changed.call()
+			select_pattern(p_pattern.id)
+			select_channel(ch.id)
+			select_mixer_track(synth_track),
+		func() -> void:
+			for n in notes:
+				p_pattern.notes.erase(n)
+			project.channels.erase(ch)
+			st.effects.erase(fx)
+			st.name = old.s_name
+			st.color = old.s_color
+			vt.muted = old.v_muted
+			vt.name = old.v_name
+			vt.color = old.v_color
+			p_voice.mixer_track = old_track
+			changed.call()
+			select_pattern(prev_pattern)
+			select_channel(prev_channel)
+			select_mixer_track(prev_mixer))
+	return ch
+
+
 ## クリップが 1 つも無い、いちばん上のトラック（無ければ今の最後の次）
 func _empty_playlist_track() -> int:
 	var occupied := {}

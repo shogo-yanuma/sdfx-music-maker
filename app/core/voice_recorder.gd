@@ -12,6 +12,7 @@ const PEAK_BLOCK := 512 ## 波形の表示用に、この数のフレームご�
 const SYNC_SAMPLES := 600 ## 見比べる回数の上限（数秒ぶんあれば足りる）
 const NORMALIZE_PEAK := 0.89 ## 約 -1dB
 const MAX_GAIN := 30.0
+const ONE_SIDED := 0.01 ## 左右の大きさがこれより違えば、片側だけのマイクとみなす（-40dB）
 const SILENT_PEAK := 0.0005 ## これより小さければ何も録れていないとみなす
 const STANDARD_RATES := [8000.0, 16000.0, 22050.0, 32000.0, 44100.0, 48000.0, 88200.0, 96000.0, 192000.0]
 
@@ -64,6 +65,7 @@ func finish() -> void:
 	if not recording:
 		return
 	recording = false
+	_center_one_sided()
 	var actual := _actual_rate()
 	if not is_equal_approx(actual, rate):
 		_input_offset = frames.size() / actual - _last_time
@@ -71,6 +73,19 @@ func finish() -> void:
 	if not _song_offsets.is_empty() and _input_offset > -INF:
 		_song_offsets.sort()
 		lead = maxf(0.0, _input_offset - _song_offsets[_song_offsets.size() / 2])
+
+
+## 片側にしか音を入れてこないマイク（ノート PC の内蔵マイクなど）では、声が片耳からしか鳴らないので、両側に同じ音を入れる
+func _center_one_sided() -> void:
+	var top := Vector2.ZERO
+	for f in frames:
+		top = top.max(f.abs())
+	if minf(top.x, top.y) > maxf(top.x, top.y) * ONE_SIDED:
+		return
+	var right := top.y > top.x
+	for i in frames.size():
+		var v := frames[i].y if right else frames[i].x
+		frames[i] = Vector2(v, v)
 
 
 func clear() -> void:

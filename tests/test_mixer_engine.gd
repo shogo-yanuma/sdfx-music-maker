@@ -25,6 +25,7 @@ func _initialize() -> void:
 	_test_delay()
 	_test_reverb()
 	_test_sidechain()
+	_test_vocoder()
 	_test_distortion()
 	_test_limiter()
 	_test_chorus()
@@ -121,7 +122,7 @@ func _test_catalog() -> void:
 	for d in e.get_effect_catalog():
 		types.append(d.type)
 		_check(not (d.params as Array).is_empty(), "%s にパラメータがある" % d.type)
-	for t in ["filter", "eq", "delay", "reverb", "compressor", "distortion", "limiter", "chorus", "flanger", "phaser", "bitcrusher", "trancegate"]:
+	for t in ["filter", "eq", "delay", "reverb", "compressor", "distortion", "limiter", "chorus", "flanger", "phaser", "bitcrusher", "trancegate", "vocoder"]:
 		_check(types.has(t), "カタログに %s" % t)
 	_check(e.get_mixer_track_count() == 33, "トラック数 33（マスター＋32）")
 
@@ -272,6 +273,63 @@ func _test_sidechain() -> void:
 	_check(_db(during / before) < -10.0, "キックの間は %.1f dB 下がる" % _db(during / before))
 	_check(after > during * 2.0, "キックが終わると戻ってくる")
 	_check(absf(before - 0.5 / sqrt(2.0)) < 0.01, "キックが鳴る前は元の音量")
+
+
+## p_hz の成分の大きさ
+func _tone(f: PackedVector2Array, from: int, to: int, p_hz: float) -> float:
+	var re := 0.0
+	var im := 0.0
+	for i in range(from, to):
+		re += f[i].x * cos(TAU * p_hz * i / RATE)
+		im += f[i].x * sin(TAU * p_hz * i / RATE)
+	return 2.0 * sqrt(re * re + im * im) / (to - from)
+
+
+func _test_vocoder() -> void:
+	print("[vocoder] トラック 1 の声の帯域だけ、トラック 2 のノコギリ波が鳴る")
+	# 声の代わり: 前半 0.5 秒は 500Hz、後半 0.5 秒は 2000Hz のあたりだけ、その後は小さな雑音だけ
+	var v := PackedVector2Array()
+	for i in RATE * 2:
+		var t := float(i) / RATE
+		var s := 0.4 * sin(TAU * (500.0 if t < 0.5 else 2000.0) * t) if t < 1.0 else randf_range(-0.003, 0.003)
+		v.append(Vector2(s, s))
+	TestUtil.save_wav(v, RATE, ProjectSettings.globalize_path("res://tests/out/voc_voice.wav"))
+	var render := func(p_params: Dictionary, p_voice := true) -> PackedVector2Array:
+		var e := _new_engine()
+		e.load_sample(200, "res://tests/out/voc_voice.wav", 60, true)
+		e.set_synth(201, SynthCatalog.preset_params("Vocoder Synth"))
+		e.set_track_params(1, 1.0, 0.0, true) # 元の声は消す
+		e.set_track_effects(2, [_fx(1, "vocoder", p_params)])
+		var ev := [{"tick": 0, "length": PPQ * 4, "sample": 201, "key": 45, "track": 2, "velocity": 1.0}] # A2 = 110Hz
+		if p_voice:
+			ev.append({"tick": 0, "length": PPQ * 4, "sample": 200, "track": 1, "velocity": 1.0})
+		e.set_sequence(ev)
+		e.transport_play()
+		return e.render_offline(RATE * 2, RATE)
+	var band := func(f: PackedVector2Array, from: int, p_harm: int) -> float: # 110Hz の倍音のうち、その高さのもの
+		return _tone(f, from, from + RATE / 4, 110.0 * p_harm)
+	var f: PackedVector2Array = render.call({"voice": 1})
+	var a := RATE / 8
+	var b := RATE * 5 / 8
+	var low := [band.call(f, a, 5), band.call(f, b, 5)]
+	var high := [band.call(f, a, 18), band.call(f, b, 18)]
+	print("    550Hz %.4f → %.4f / 1980Hz %.4f → %.4f" % [low[0], low[1], high[0], high[1]])
+	_check(low[0] > high[0] * 8.0 and high[1] > low[1] * 3.0 and low[0] > low[1] * 5.0 and high[1] > high[0] * 20.0, "声の高さの成分に合わせて、シンセの響きが移る")
+	var loud := _db(_rms(f, a, b) / _rms(v, a, b))
+	_check(absf(loud) < 6.0 and _peak(f, 0, RATE / 8) < _peak(f, RATE / 8, RATE) * 1.1, "音量は声とだいたい同じで、鳴り始めに跳ね上がらない (%+.1f dB / ピーク %.2f)" % [loud, _peak(f)])
+	_check(_rms(f, int(RATE * 1.4), int(RATE * 1.9)) < 0.0005, "声が小さな雑音だけの間は、ゲートで黙る (%.6f)" % _rms(f, int(RATE * 1.4), int(RATE * 1.9)))
+	var open: PackedVector2Array = render.call({"voice": 1, "gate": -70.0})
+	_check(_rms(open, int(RATE * 1.4), int(RATE * 1.9)) > 0.0005, "ゲートを下げると、小さな音にも反応する")
+	_check(_rms(render.call({"voice": 1}, false), 0, RATE) < 1e-5, "声が無ければ鳴らない")
+	_check(_rms(render.call({"voice": 0}), a, b) > 0.05, "声のトラックを選ぶまでは素通し")
+	var up: PackedVector2Array = render.call({"voice": 1, "formant": 12.0})
+	_check(band.call(up, a, 9) > band.call(up, a, 5) * 3.0, "声質 +12: 響きが 1 オクターブ上へ（500 → 1000Hz）")
+	var dry: PackedVector2Array = render.call({"voice": 1, "dry": 1.0})
+	_check(_tone(dry, a, a + RATE / 4, 500.0) > 0.3 and _tone(f, a, a + RATE / 4, 500.0) < 0.1, "元の声を混ぜられる")
+	for bands in 5:
+		var g: PackedVector2Array = render.call({"voice": 1, "bands": bands, "response": 4.0, "consonant": 1.0})
+		var r := _rms(g, a, b)
+		_check(r > 0.03 and _peak(g) < 2.0, "帯域の数 %s で発散しない (rms %.3f)" % [["8", "12", "16", "24", "32"][bands], r])
 
 
 func _test_distortion() -> void:
