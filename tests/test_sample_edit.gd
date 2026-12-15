@@ -498,6 +498,8 @@ func _test_ui() -> void:
 	_check(evs.size() == 2 and not evs[0].reverse and evs[1].reverse, "エンジンへのイベントにも逆再生")
 	um.undo()
 	_check(not b.reverse, "逆再生の Undo")
+	# LiveInput は isolate_settings より前に本物の設定を読むので、PC キーボード演奏がオンだと R が鍵盤になる
+	root.get_node("LiveInput").pc_keyboard = false
 	var key_ev := InputEventKey.new()
 	key_ev.keycode = KEY_R
 	key_ev.pressed = true
