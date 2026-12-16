@@ -48,6 +48,7 @@ func _run() -> void:
 	_test_track_mute()
 	_test_add_track()
 	_test_track_ops()
+	_test_split_join()
 	await _test_song_playback()
 	_test_save_roundtrip()
 
@@ -391,6 +392,104 @@ func _test_track_ops() -> void:
 	pm.edit_clips("削除", [] as Array[ClipData], [a, b, c] as Array[ClipData])
 	pm.set_track_muted(12, false)
 	pm.rename_playlist_track(10, "")
+
+
+## 曲の中で鳴る音（位置・楽器・高さ・長さ・強さ）。分割・結合の前後で変わらないことを見る
+func _song_sound(p: SongProject) -> Array:
+	var out := SequenceCompiler.compile_song(p).map(func(e: Dictionary) -> String:
+		return "%d/%d/%d/%d/%.3f" % [e.tick, e.sample, e.get("key", 60), e.get("length", 0), e.get("velocity", 1.0)])
+	out.sort()
+	return out
+
+
+func _test_split_join() -> void:
+	print("[split/join] クリップの分割と結合")
+	var p: SongProject = pm.project
+	var cut_was: bool = SequenceCompiler.cut_at_pattern_end()
+	var rack = main.find_children("*", "ChannelRack", true, false)[0]
+	var cut_box: CheckBox = rack.find_children("*", "CheckBox", true, false).filter(func(c: CheckBox) -> bool: return c.text == "長さで音を止める")[0]
+	cut_box.button_pressed = false # 境目をまたぐ長い音も、元どおり鳴ることを見る
+	var ch: ChannelData = p.channels[0]
+	var pat := PatternData.new()
+	pat.id = p.new_id()
+	pat.name = "Verse"
+	pat.length_bars = 2
+	for t in [0, 96, 288, 400, 600, 700]:
+		pat.notes.append(NoteData.create(ch.id, t, 48, 60 + t % 7, 0.5 + t / 2000.0))
+	pat.notes.append(NoteData.create(ch.id, 330, 200, 70)) # 1 小節目の終わりをまたぐ長い音
+	var other := PatternData.new()
+	other.id = p.new_id()
+	other.name = "Drop"
+	other.notes.append(NoteData.create(ch.id, 48, 24, 50))
+	p.patterns.append_array([pat, other])
+	var a := ClipData.create(12, bar * 40, pat.id, bar * 3) # 2 小節のパターンを 3 小節（2 回目は途中まで）
+	var b := ClipData.create(12, bar * 44, other.id) # 1 小節あけて
+	var c := ClipData.create(13, bar * 40, pat.id) # 同じパターンを別の所でも使う
+	pm.edit_clips("テスト", [a, b, c] as Array[ClipData], [] as Array[ClipData])
+	var sound := _song_sound(p)
+	var patterns := p.patterns.size()
+
+	# 分割ツール: クリップをクリックした位置で分ける
+	view.set_scroll(view.tick_to_x(bar * 40) + view.scroll_x - view.HEADER_W - 20, view.track_to_y(12) + view.scroll_y - view.RULER_H - 10)
+	var bar_label := main.find_children("*", "Playlist", true, false)[0]
+	bar_label._split.button_pressed = true
+	_check(view.split_tool, "✂ で分割ツールになる")
+	_btn(MOUSE_BUTTON_LEFT, true, _pos(bar * 41 + 10, 12))
+	_btn(MOUSE_BUTTON_LEFT, false, _pos(bar * 41 + 10, 12))
+	var first := _find(12, bar * 40)
+	var second := _find(12, bar * 41)
+	_check(first and second and first.pattern_id != pat.id and second.effective_length(p) == bar * 2 and first.effective_length(p) == bar, "2 小節目の頭で、1 小節と 2 小節に分かれる")
+	_check(view.selection.size() == 2 and not a in p.clips, "分けた 2 つが選ばれる")
+	_check(p.find_pattern(pat.id) != null and p.patterns.size() == patterns + 2, "ほかで使っている元のパターンは残る")
+	_check(p.find_pattern(first.pattern_id).name == "Verse-1" and p.find_pattern(second.pattern_id).name == "Verse-2" and pm.current_pattern_id == first.pattern_id, "名前は Verse-1 / Verse-2")
+	_check(p.find_pattern(first.pattern_id).notes.any(func(n: NoteData) -> bool: return n.key == 70 and n.length == 200), "境目をまたぐ音は前半に、長さのまま残る")
+	_check(_song_sound(p) == sound, "鳴る音は変わらない")
+	_check(pm.project.find_pattern(second.pattern_id).length_bars == 2 and second.length_ticks == 0, "後半は繰り返しの途中までを、そのまま 1 つのパターンに")
+
+	# 端では分けない・オートメーションでは知らせる
+	var count := p.clips.size()
+	view.split_at(first, bar * 40)
+	_check(p.clips.size() == count and main._status.text.contains("端"), "クリップの端では分けず、知らせる")
+
+	# 結合: 選んだ 3 つ（前半・後半・1 小節あけた Drop）
+	view.split_tool = false
+	_check(not bar_label._split.button_pressed, "Esc などでツールを戻すと、ボタンも戻る")
+	view.selection = [first, second, b] as Array[ClipData]
+	_check(not bar_label._join.disabled, "同じトラックで 2 つ以上選ぶと「結合」が押せる")
+	bar_label._join.pressed.emit()
+	var joined := _find(12, bar * 40)
+	var jp: PatternData = p.find_pattern(joined.pattern_id) if joined else null
+	_check(jp and p.clips.filter(func(x: ClipData) -> bool: return x.track == 12).size() == 1 and joined.effective_length(p) == bar * 5 and jp.length_bars == 5, "1 つの 5 小節のパターンになる")
+	_check(jp and jp.name == "Verse-1 ほか 2" and p.find_pattern(first.pattern_id) == null, "名前は「Verse-1 ほか 2」、使わなくなった分けたパターンは消える")
+	_check(p.find_pattern(other.id) == null, "どこにも使っていない Drop も一覧から消える")
+	_check(_song_sound(p) == sound, "結合しても鳴る音は変わらない")
+
+	# Undo / Redo
+	um.undo()
+	_check(p.find_pattern(first.pattern_id) != null and p.find_pattern(other.id) != null and first in p.clips and b in p.clips and not joined in p.clips, "結合の Undo")
+	um.undo()
+	_check(a in p.clips and p.patterns.size() == patterns and _song_sound(p) == sound and p.patterns.find(other) == patterns - 1, "分割の Undo で元どおり（パターンの並びも）")
+	um.redo()
+	um.redo()
+	_check(_song_sound(p) == sound and p.find_pattern(jp.id) != null, "Redo")
+
+	# 結合できないとき
+	view.selection = [c] as Array[ClipData]
+	_check(bar_label._join.disabled, "1 つだけでは「結合」は押せない")
+	view.join_selection()
+	_check(main._status.text.contains("2 つ以上"), "押したら理由を知らせる")
+	var far := ClipData.create(13, bar * 120, pat.id)
+	pm.edit_clips("遠く", [far] as Array[ClipData], [] as Array[ClipData])
+	view.selection = [c, far] as Array[ClipData]
+	view.join_selection()
+	_check(far in p.clips and main._status.text.contains("64"), "64 小節を超えるときは結合しない")
+
+	# 保存して読み込んでも同じ音
+	var back := SongProject.from_dict(JSON.parse_string(JSON.stringify(p.to_dict(""))), "")
+	_check(_song_sound(back) == _song_sound(p), "保存して読み込める")
+	for i in 5:
+		um.undo()
+	cut_box.button_pressed = cut_was
 
 
 func _test_song_playback() -> void:

@@ -17,9 +17,13 @@ extends Control
 ##   トラック名の ●       : トラックのミュート
 ##   ホイール / Shift+ホイール / Ctrl+ホイール / 中ボタンドラッグ : 縦 / 横スクロール / 横ズーム / スクロール
 ##   Delete / Ctrl+A / Esc : 削除 / 全選択 / 選択解除
+##   分割ツール（ツールバーの ✂、C キー）: クリップをクリックした位置で 2 つに分ける（選んだクリップが複数なら、そこにかかるものすべて）
 
 signal view_changed
 signal automation_editor_requested ## オートメーションのクリップをクリックした
+signal split_tool_changed(on: bool)
+signal selection_changed
+signal message(text: String) ## ステータスバーに出す知らせ
 
 enum Drag { NONE, MOVE, RESIZE, SELECT_BOX, ERASE, PAN, RULER, TRACK }
 enum TrackMenu { RENAME, INSERT_ABOVE, INSERT_BELOW, MOVE_UP, MOVE_DOWN, DELETE }
@@ -38,7 +42,16 @@ var scroll_y := 0.0
 var snap_ticks := 384
 var follow_playhead := true
 
-var selection: Array[ClipData] = []
+var selection: Array[ClipData] = []:
+	set(v):
+		selection = v
+		selection_changed.emit()
+var split_tool := false: ## 分割ツール（クリップをクリックすると、その位置で分ける）
+	set(v):
+		if split_tool != v:
+			split_tool = v
+			split_tool_changed.emit(v)
+			queue_redraw()
 
 var _drag := Drag.NONE
 var _press_pos := Vector2.ZERO
@@ -50,6 +63,7 @@ var _erased: Array[ClipData] = []
 var _box_end := Vector2.ZERO
 var _box_base: Array[ClipData] = []
 var _font: Font
+var _hover_pos := Vector2(-1, -1)
 var _drag_track := -1 ## Drag.TRACK で動かしているトラック
 var _track_menu: PopupMenu
 var _menu_track := -1
@@ -77,7 +91,7 @@ func _ready() -> void:
 	add_child(_text_dialog)
 	ProjectMgr.project_changed.connect(func(_k: StringName) -> void: _on_content_changed())
 	ProjectMgr.project_replaced.connect(func() -> void:
-		selection.clear()
+		selection = _list()
 		set_scroll(0, 0))
 	ProjectMgr.current_pattern_changed.connect(queue_redraw)
 	ProjectMgr.selected_automation_changed.connect(queue_redraw)
@@ -237,6 +251,7 @@ func _draw() -> void:
 		draw_rect(box, Color(AppTheme.ACCENT, 0.15))
 		draw_rect(box, AppTheme.ACCENT, false, 1.0)
 
+	_draw_split_line(g)
 	_draw_playhead(g)
 	_draw_ruler(g)
 	_draw_headers(g)
@@ -288,6 +303,24 @@ func _draw_clip(p_clip: ClipData, p_r: Rect2, p_project: SongProject) -> void:
 
 	var sel := selection.has(p_clip)
 	draw_rect(p_r, Color.WHITE if sel else Color(0, 0, 0, 0.6), false, 1.5 if sel else 1.0)
+
+
+## 分割ツール: マウスの下のクリップに、分ける位置の線を出す
+func _draw_split_line(p_g: Rect2) -> void:
+	if not split_tool or not p_g.has_point(_hover_pos):
+		return
+	var hit := clip_at(_hover_pos)
+	if hit == null or hit.is_automation():
+		return
+	var t := snap_round(x_to_tick(_hover_pos.x))
+	if not ClipTools.can_split(ProjectMgr.project, hit, t):
+		return
+	var x := tick_to_x(t)
+	var targets: Array = selection if selection.has(hit) else [hit]
+	for c: ClipData in targets:
+		if ClipTools.can_split(ProjectMgr.project, c, t):
+			var r := clip_rect(c)
+			draw_line(Vector2(x, r.position.y - 2), Vector2(x, r.end.y + 2), AppTheme.ACCENT, 2.0)
 
 
 ## オートメーションのクリップ: 曲線を描く
@@ -465,12 +498,16 @@ func _on_wheel(mb: InputEventMouseButton) -> void:
 
 func _on_grid_left_press(mb: InputEventMouseButton) -> void:
 	var hit := clip_at(mb.position)
+	if split_tool and hit and not mb.is_command_or_control_pressed():
+		split_at(hit, x_to_tick(mb.position.x))
+		return
 	if mb.is_command_or_control_pressed():
 		if hit:
 			if selection.has(hit):
 				selection.erase(hit)
 			else:
 				selection.append(hit)
+			selection_changed.emit()
 			queue_redraw()
 		else:
 			_drag = Drag.SELECT_BOX
@@ -512,10 +549,40 @@ func _on_grid_left_press(mb: InputEventMouseButton) -> void:
 	queue_redraw()
 
 
+## 分割ツールで p_tick（スナップする）の位置で分ける。クリックしたクリップを選んでいれば、選んだものすべて
+func split_at(p_clip: ClipData, p_tick: float) -> void:
+	var t := snap_round(p_tick)
+	var targets: Array = selection.duplicate() if selection.has(p_clip) else [p_clip]
+	if p_clip.is_automation():
+		message.emit("オートメーションのクリップは分割できません")
+	elif not ClipTools.can_split(ProjectMgr.project, p_clip, t):
+		message.emit("クリップの端では分けられません（スナップを細かくすると、途中で分けられます）")
+	else:
+		selection = ProjectMgr.split_clips(targets, t)
+	queue_redraw()
+
+
+## 選んだクリップを結合する
+func join_selection() -> void:
+	var err := ProjectMgr.join_clips(selection)
+	if not err.is_empty():
+		message.emit(err)
+		return
+	var p := ProjectMgr.project
+	selection = p.clips.filter(func(c: ClipData) -> bool: return c.pattern_id == ProjectMgr.current_pattern_id)
+	queue_redraw()
+
+
 func _on_mouse_motion(mm: InputEventMouseMotion) -> void:
+	_hover_pos = mm.position
+	if split_tool:
+		queue_redraw()
 	match _drag:
 		Drag.NONE:
 			var hit := clip_at(mm.position) if mm.position.x >= HEADER_W and mm.position.y > RULER_H else null
+			if split_tool:
+				mouse_default_cursor_shape = Control.CURSOR_IBEAM if hit else Control.CURSOR_ARROW
+				return
 			mouse_default_cursor_shape = Control.CURSOR_HSIZE if hit and mm.position.x >= clip_rect(hit).end.x - RESIZE_GRIP else Control.CURSOR_ARROW
 		Drag.MOVE:
 			_drag_move(mm.position)
@@ -600,6 +667,7 @@ func _erase_at(p_pos: Vector2) -> void:
 	ProjectMgr.apply_clips_live(_list(), _list(hit))
 	_erased.append(hit)
 	selection.erase(hit)
+	selection_changed.emit()
 
 
 func _end_drag(p_pos: Vector2) -> void:
@@ -688,7 +756,7 @@ func _on_key(key: InputEventKey) -> void:
 		KEY_DELETE, KEY_BACKSPACE:
 			if not selection.is_empty():
 				ProjectMgr.edit_clips("クリップの削除", _list(), selection.duplicate())
-				selection.clear()
+				selection = _list()
 				accept_event()
 		KEY_A:
 			if key.is_command_or_control_pressed():
@@ -696,9 +764,16 @@ func _on_key(key: InputEventKey) -> void:
 				queue_redraw()
 				accept_event()
 		KEY_ESCAPE:
-			selection.clear()
+			if split_tool:
+				split_tool = false
+			else:
+				selection = _list()
 			queue_redraw()
 			accept_event()
+		KEY_C:
+			if not key.is_command_or_control_pressed():
+				split_tool = not split_tool
+				accept_event()
 
 
 func _list(p_clip: ClipData = null) -> Array[ClipData]:

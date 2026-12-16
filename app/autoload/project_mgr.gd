@@ -579,6 +579,67 @@ func _apply_clip_states(p_clips: Array[ClipData], p_states: Array) -> void:
 	project_changed.emit(KIND_CLIPS)
 
 
+## クリップを p_tick で分割する（p_clips のうち、そこにかかっているもの）。できたクリップを返す（分けられなければ空）
+func split_clips(p_clips: Array, p_tick: int) -> Array[ClipData]:
+	var plan := ClipTools.plan_split(project, p_clips, p_tick, project.new_id)
+	_rearrange("クリップの分割", plan)
+	return plan.added
+
+
+## 同じトラックで横に並んだクリップを 1 つのパターンにまとめる。できなければ理由、できたら空文字
+func join_clips(p_clips: Array) -> String:
+	var plan := ClipTools.plan_join(project, p_clips, project.new_id)
+	if not plan.error.is_empty():
+		return plan.error
+	_rearrange("クリップの結合", plan)
+	return ""
+
+
+## ClipTools の計画を 1 回の Undo で反映する。どのクリップからも使われなくなった元のパターンは外す
+func _rearrange(p_name: String, p_plan: Dictionary) -> bool:
+	var added_patterns: Array[PatternData] = p_plan.patterns
+	var added: Array[ClipData] = p_plan.added
+	var removed: Array[ClipData] = p_plan.removed
+	if added.is_empty():
+		return false
+	var unused := {} # 外すパターン -> 元の並び順
+	for c in removed:
+		var pat := project.find_pattern(c.pattern_id)
+		if pat and not unused.has(pat) and not project.clips.any(func(o: ClipData) -> bool: return o.pattern_id == pat.id and not removed.has(o)):
+			unused[pat] = project.patterns.find(pat)
+	var order := unused.keys()
+	order.sort_custom(func(a: PatternData, b: PatternData) -> bool: return unused[a] < unused[b])
+	var insert_at: int = unused[order[0]] if not order.is_empty() else project.patterns.size()
+	var prev_pattern := current_pattern_id
+	var changed := func() -> void:
+		for k in [KIND_PATTERNS, KIND_CLIPS]:
+			project_changed.emit(k)
+	UndoMgr.perform(p_name,
+		func() -> void:
+			for c in removed:
+				project.clips.erase(c)
+			project.clips.append_array(added)
+			for pat in order:
+				project.patterns.erase(pat)
+			# 新しいパターンは、元のパターンがあった所に並べる
+			var at := mini(insert_at, project.patterns.size())
+			for i in added_patterns.size():
+				project.patterns.insert(at + i, added_patterns[i])
+			changed.call()
+			select_pattern(added_patterns[0].id),
+		func() -> void:
+			for pat in added_patterns:
+				project.patterns.erase(pat)
+			for pat in order:
+				project.patterns.insert(unused[pat], pat)
+			for c in added:
+				project.clips.erase(c)
+			project.clips.append_array(removed)
+			changed.call()
+			select_pattern(prev_pattern if project.find_pattern(prev_pattern) else project.patterns[0].id))
+	return true
+
+
 ## ソングのループ範囲。p_end <= p_start で解除
 func set_song_loop(p_start: int, p_end: int) -> void:
 	if p_end <= p_start:

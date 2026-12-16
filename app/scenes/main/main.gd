@@ -142,6 +142,7 @@ func _build_layout() -> void:
 		_show_tab(TAB_AUTOMATION))
 	var pl_view = _playlist.find_children("*", "PlaylistView", true, false)[0]
 	pl_view.automation_editor_requested.connect(func() -> void: _show_tab(TAB_AUTOMATION))
+	pl_view.message.connect(set_status)
 
 	var status_bar := PanelContainer.new()
 	status_bar.add_theme_stylebox_override("panel", AppTheme.flat(AppTheme.PANEL_DARK, 0, Vector4(10, 3, 10, 3)))

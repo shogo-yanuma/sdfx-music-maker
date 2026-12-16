@@ -25,6 +25,8 @@ var _drop_marker: ColorRect # パターンをドラッグしているときの�
 var _text_dialog: TextInputDialog
 var _snap: OptionButton
 var _follow: CheckBox
+var _split: Button
+var _join: Button
 var _hscroll: HScrollBar
 var _vscroll: VScrollBar
 var _syncing := false
@@ -54,6 +56,11 @@ func _ready() -> void:
 	right.add_child(_hscroll)
 
 	view.view_changed.connect(_sync_scrollbars)
+	_split.toggled.connect(func(on: bool) -> void: view.split_tool = on)
+	_join.pressed.connect(view.join_selection)
+	view.split_tool_changed.connect(func(on: bool) -> void: _split.set_pressed_no_signal(on))
+	view.selection_changed.connect(_refresh_join)
+	_refresh_join()
 	_hscroll.value_changed.connect(func(v: float) -> void:
 		if not _syncing:
 			view.set_scroll(v, view.scroll_y))
@@ -169,6 +176,21 @@ func _build_toolbar() -> Control:
 	_follow.toggled.connect(func(on: bool) -> void: view.follow_playhead = on)
 	bar.add_child(_follow)
 
+	bar.add_child(VSeparator.new())
+	_split = Button.new()
+	_split.text = "✂ 分割"
+	_split.toggle_mode = true
+	_split.focus_mode = Control.FOCUS_NONE
+	_split.tooltip_text = "分割 (C): オンにしてクリップをクリックすると、その位置（スナップに合わせる）で 2 つのパターンに分ける。\n選んだクリップが複数あれば、クリックした位置にかかるものをまとめて分ける。Esc か、もう一度押すと終わる"
+	_split.add_theme_color_override("font_pressed_color", AppTheme.ACCENT)
+	_split.add_theme_color_override("font_hover_pressed_color", AppTheme.ACCENT)
+	bar.add_child(_split)
+	_join = Button.new()
+	_join.text = "結合"
+	_join.focus_mode = Control.FOCUS_NONE
+	_join.tooltip_text = "選んだクリップのうち、同じトラックで横に並んだものを 1 つのパターンにまとめる（間の空きは休みになる）。\nCtrl+ドラッグか Ctrl+クリックで選ぶ"
+	bar.add_child(_join)
+
 	var hint := Label.new()
 	hint.text = "左: 置く/移動（右端で長さ）  右: 削除  Shift+ドラッグ: 複製  ルーラー: クリックで開始位置／ドラッグでループ範囲（右クリックで解除）  SONG で再生"
 	hint.add_theme_font_size_override("font_size", 12)
@@ -177,6 +199,15 @@ func _build_toolbar() -> Control:
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.add_child(hint)
 	return bar
+
+
+## 結合できるのは、同じトラックのパターンのクリップを 2 つ以上選んでいるとき
+func _refresh_join() -> void:
+	var per_track := {}
+	for c in view.selection:
+		if not c.is_automation():
+			per_track[c.track] = per_track.get(c.track, 0) + 1
+	_join.disabled = not per_track.values().any(func(n: int) -> bool: return n >= 2)
 
 
 func _apply_snap() -> void:
