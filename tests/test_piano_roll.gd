@@ -450,6 +450,20 @@ func _test_channel_switch() -> void:
 	pm.select_channel(kick.id)
 	_check(view.selection.is_empty(), "選択が解除される")
 	_check(view.notes().all(func(n: NoteData) -> bool: return n.channel_id == kick.id) and view.notes().size() == 4, "Kick のノート 4 つが対象")
+	var roll = main.find_children("*", "PianoRoll", true, false)[0]
+	var pick: OptionButton = roll._channel_pick
+	var p: SongProject = pm.project
+	_check(pick.item_count == p.channels.size() and pick.get_selected_id() == kick.id and pick.text.ends_with("Kick"), "一覧に全チャンネル、今のチャンネルが選ばれている (%s)" % pick.text)
+	var piano_i := p.channels.size() - 1 # Piano（ノートがある）と、ノートの無いチャンネルの印
+	_check(pick.get_item_text(0).begins_with("♪") and pick.get_item_text(4).begins_with(" "), "このパターンにノートがあるチャンネルに ♪ (%s / %s)" % [pick.get_item_text(0), pick.get_item_text(4)])
+	pick.item_selected.emit(piano_i)
+	_check(pm.selected_channel() == p.channels[piano_i] and view.notes().all(func(n: NoteData) -> bool: return n.channel_id == p.channels[piano_i].id), "一覧で選ぶと、そのチャンネルに切り替わる")
+	var hat: ChannelData = p.channels[3]
+	pm.update_channel(hat, {"name": "ハイハット"})
+	_check(pick.get_item_text(3).ends_with("ハイハット"), "名前を変えると一覧も変わる")
+	um.undo()
+	pm.select_channel(kick.id)
+	_check(pick.get_selected_id() == kick.id, "ほかの所で選んでも、一覧が追いかける")
 
 
 ## 条件が満たされるまで時間で待つ（ヘッドレスはフレームが速く回るため）

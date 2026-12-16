@@ -16,8 +16,8 @@ const SNAPS := [
 const DEFAULT_SNAP := 4
 
 var view: PianoRollView
-var _channel_label: Label
-var _swatch: ColorRect
+var _channel_pick: OptionButton ## 編集するチャンネル（選ぶと切り替わる）
+var _icons := {} # 色 -> 一覧の色の四角
 var _snap: OptionButton
 var _tool_draw: Button
 var _tool_select: Button
@@ -35,13 +35,15 @@ func _ready() -> void:
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 8)
 	add_child(bar)
-	_swatch = ColorRect.new()
-	_swatch.custom_minimum_size = Vector2(6, 22)
-	bar.add_child(_swatch)
-	_channel_label = Label.new()
-	_channel_label.add_theme_color_override("font_color", AppTheme.TEXT)
-	_channel_label.custom_minimum_size = Vector2(180, 0)
-	bar.add_child(_channel_label)
+	_channel_pick = OptionButton.new()
+	_channel_pick.focus_mode = Control.FOCUS_NONE
+	_channel_pick.fit_to_longest_item = false
+	_channel_pick.clip_text = true
+	_channel_pick.custom_minimum_size = Vector2(200, 0)
+	_channel_pick.tooltip_text = "編集するチャンネル。選ぶと、そのチャンネルのノートに切り替わる\n♪ … このパターンにノートがあるチャンネル"
+	_channel_pick.item_selected.connect(func(i: int) -> void:
+		ProjectMgr.select_channel(_channel_pick.get_item_id(i)))
+	bar.add_child(_channel_pick)
 
 	var snap_label := Label.new()
 	snap_label.text = "スナップ"
@@ -131,8 +133,9 @@ func _ready() -> void:
 
 	ProjectMgr.selected_channel_changed.connect(_refresh_header)
 	ProjectMgr.project_replaced.connect(_refresh_header)
+	ProjectMgr.current_pattern_changed.connect(_refresh_header)
 	ProjectMgr.project_changed.connect(func(k: StringName) -> void:
-		if k == ProjectMgr.KIND_CHANNELS:
+		if k == ProjectMgr.KIND_CHANNELS or k == ProjectMgr.KIND_NOTES or k == ProjectMgr.KIND_PATTERNS:
 			_refresh_header())
 	_apply_snap()
 	view.last_length = maxi(view.snap_ticks, ProjectMgr.project.ticks_per_step()) # 以後は最後にさわったノートの長さ
@@ -171,9 +174,29 @@ func _apply_snap() -> void:
 
 
 func _refresh_header() -> void:
-	var ch := ProjectMgr.selected_channel()
-	_channel_label.text = ch.name if ch else "（チャンネル未選択）"
-	_swatch.color = ch.color if ch else AppTheme.PANEL
+	# チャンネルの一覧（色・名前と、今のパターンにノートがあれば ♪）
+	var used := {}
+	var pat := ProjectMgr.current_pattern()
+	if pat:
+		for n in pat.notes:
+			used[n.channel_id] = true
+	_channel_pick.clear()
+	var sel := ProjectMgr.selected_channel()
+	for c in ProjectMgr.project.channels:
+		_channel_pick.add_icon_item(_icon(c.color), ("♪ " if used.has(c.id) else "    ") + c.name, c.id)
+		if c == sel:
+			_channel_pick.select(_channel_pick.item_count - 1)
+	if sel == null:
+		_channel_pick.select(-1)
+		_channel_pick.text = "（チャンネル未選択）"
+
+
+func _icon(p_color: Color) -> Texture2D:
+	if not _icons.has(p_color):
+		var img := Image.create(12, 12, false, Image.FORMAT_RGB8)
+		img.fill(p_color)
+		_icons[p_color] = ImageTexture.create_from_image(img)
+	return _icons[p_color]
 
 
 func _sync_scrollbars() -> void:
