@@ -82,6 +82,10 @@ static func format_value(p_info: Dictionary, p_value: float) -> String:
 			return "%d 声" % roundi(p_value)
 		"bit":
 			return "%d bit" % roundi(p_value)
+		"°":
+			return "%d°" % roundi(p_value)
+		"パン":
+			return "中央" if absf(p_value) < 0.005 else ("左 %d" % roundi(-p_value * 100.0) if p_value < 0.0 else "右 %d" % roundi(p_value * 100.0))
 		_:
 			return "%d%%" % roundi(p_value * 100.0)
 

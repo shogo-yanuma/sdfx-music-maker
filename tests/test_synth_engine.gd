@@ -17,6 +17,7 @@ func _initialize() -> void:
 	_test_gate_release()
 	_test_filter()
 	_test_unison()
+	_test_three_osc()
 	_test_lfo_synced()
 	_test_mono_glide()
 	_test_live_param_and_replace()
@@ -80,7 +81,11 @@ func _test_catalog() -> void:
 	print("[catalog]")
 	var e := SfxEngineStream.new()
 	var cat: Array = e.get_synth_catalog()
-	_check(cat.size() == 37, "パラメータ 37 個 (%d)" % cat.size())
+	_check(cat.size() == 52, "パラメータ 52 個 (%d)" % cat.size())
+	var names := cat.map(func(p: Dictionary) -> String: return p.name)
+	_check(names.has("osc3_wave") and names.has("osc1_pan") and names.has("osc2_phase") and names.has("osc3_mode") and names.has("phase_mode") and names.has("osc2_detune"), "オシレーター 3・パン・位相・AM がある（前からの名前もそのまま）")
+	var g3 := cat.filter(func(p: Dictionary) -> bool: return p.group == "オシレーター3")
+	_check(g3.size() == 10 and g3.all(func(p: Dictionary) -> bool: return p.name != "osc3_level" or p.default == 0.0), "オシレーター 3 は既定で鳴らない（今の曲の音は変わらない）")
 	var groups := {}
 	for p in cat:
 		groups[p.group] = true
@@ -132,6 +137,46 @@ func _test_unison() -> void:
 	for i in range(4000, FRAMES_PER_BEAT):
 		same = same and is_equal_approx(f[i].x, f[i].y)
 	_check(same, "ユニゾン 1 ならモノラル")
+
+
+## 区間を p_win ずつに分けた音量の、いちばん大きい所と小さい所の比
+func _swing(f: PackedVector2Array, from: int, to: int, p_win: int) -> float:
+	var lo := INF
+	var hi := 0.0
+	for a in range(from, to - p_win, p_win):
+		var r := _rms(f, a, a + p_win)
+		lo = minf(lo, r)
+		hi = maxf(hi, r)
+	return hi / maxf(lo, 1e-6)
+
+
+func _test_three_osc() -> void:
+	print("[3 osc] オシレーター 3・パン・位相・AM")
+	var only3 := {"osc1_level": 0.0, "osc3_wave": 3, "osc3_level": 1.0, "osc3_octave": -1}
+	var f := _play(_engine(only3), [[0, PPQ * 2, 69]], FRAMES_PER_BEAT)
+	_check(absf(_freq(f, 2000, FRAMES_PER_BEAT) - 220.0) < 2.0, "オシレーター 3 だけでも鳴る（-1 oct で 220Hz）(%.1f)" % _freq(f, 2000, FRAMES_PER_BEAT))
+	f = _play(_engine({"osc1_pan": -1.0}), [[0, PPQ * 2, 69]], FRAMES_PER_BEAT)
+	_check(_rms(f, 2000, 20000, 0) > 0.3 and _rms(f, 2000, 20000, 1) < 0.001, "パンを左いっぱいにすると、右から鳴らない")
+	f = _play(_engine({"osc1_pan": 0.5}), [[0, PPQ * 2, 69]], FRAMES_PER_BEAT)
+	_check(_rms(f, 2000, 20000, 1) > _rms(f, 2000, 20000, 0) * 1.8, "パンを右寄りにすると、右が大きい")
+	# 同じ高さのサインを 2 つ。位相を 180° ずらしてそろえると打ち消し合う
+	var pair := {"osc2_wave": 3, "osc2_level": 0.4, "osc1_level": 0.4, "phase_mode": 1, "osc2_phase": 180.0} # 足して 1 を超えると丸められるので小さめに
+	f = _play(_engine(pair), [[0, PPQ * 2, 69]], FRAMES_PER_BEAT)
+	_check(_rms(f, 2000, 20000) < 0.01, "位相をそろえて 180° ずらすと打ち消し合う (%.4f)" % _rms(f, 2000, 20000))
+	pair.osc2_phase = 0.0
+	f = _play(_engine(pair), [[0, PPQ * 2, 69]], FRAMES_PER_BEAT)
+	_check(absf(_rms(f, 2000, 20000) - 0.8 / sqrt(2.0)) < 0.02, "0° なら 2 倍の大きさで重なる (%.3f)" % _rms(f, 2000, 20000))
+	var first := _play(_engine(pair), [[0, PPQ * 2, 69]], 3000)
+	var again := _play(_engine(pair), [[0, PPQ * 2, 69]], 3000)
+	_check(first[1500].is_equal_approx(again[1500]), "そろえると、毎回同じ波形で鳴り始める")
+	# AM: オシレーター 3（低いサイン）で 1 の音量を揺らす。3 自体の音は出ない
+	var plain := _play(_engine(), [[0, PPQ * 2, 69]], FRAMES_PER_BEAT)
+	var am := {"osc3_wave": 3, "osc3_level": 1.0, "osc3_octave": -2, "osc3_semi": -12, "osc3_mode": 1} # A4 の 3 オクターブ下 = 55Hz で揺れる
+	f = _play(_engine(am), [[0, PPQ * 2, 69]], FRAMES_PER_BEAT)
+	_check(_swing(plain, 2000, 20000, 100) < 1.2 and _swing(f, 2000, 20000, 100) > 5.0, "AM で音量が大きく揺れる (%.1f 倍)" % _swing(f, 2000, 20000, 100))
+	am.osc1_level = 0.0
+	f = _play(_engine(am), [[0, PPQ * 2, 69]], FRAMES_PER_BEAT)
+	_check(_rms(f, 2000, 20000) < 0.0001, "AM のときオシレーター 3 の音そのものは鳴らない")
 
 
 func _test_lfo_synced() -> void:

@@ -4,7 +4,7 @@
 // - SynthPatch: 1 チャンネル分の音色。パラメータは atomic<float> で、メインスレッドから直接書き換える。
 // - SynthVoice: 発音中の 1 ノート分の状態。EngineCore の Voice が持ち、オーディオスレッドだけが触る。
 //
-// 構成: オシレーター 2 基（ユニゾン最大 7・デチューン）＋サブ → フィルター（専用エンベロープ・LFO）→ アンプ（ADSR）。
+// 構成: オシレーター 3 基（ユニゾン最大 7・デチューン・パン・位相。3 基目は 1・2 の音量を揺らす AM にもできる）＋サブ → フィルター（専用エンベロープ・LFO）→ アンプ（ADSR）。
 // LFO はテンポ同期。再トリガーしない設定では曲の拍に合わせて揺れる（ワブルベース向け）。
 
 #include "effects.h" // ParamInfo
@@ -25,6 +25,8 @@ enum SynthParam {
 	SP_OSC1_LEVEL,
 	SP_OSC1_UNISON,
 	SP_OSC1_DETUNE,
+	SP_OSC1_PAN,
+	SP_OSC1_PHASE,
 	SP_OSC2_WAVE,
 	SP_OSC2_OCTAVE,
 	SP_OSC2_SEMI,
@@ -32,6 +34,18 @@ enum SynthParam {
 	SP_OSC2_LEVEL,
 	SP_OSC2_UNISON,
 	SP_OSC2_DETUNE,
+	SP_OSC2_PAN,
+	SP_OSC2_PHASE,
+	SP_OSC3_WAVE,
+	SP_OSC3_OCTAVE,
+	SP_OSC3_SEMI,
+	SP_OSC3_FINE,
+	SP_OSC3_LEVEL,
+	SP_OSC3_UNISON,
+	SP_OSC3_DETUNE,
+	SP_OSC3_PAN,
+	SP_OSC3_PHASE,
+	SP_OSC3_MODE,
 	SP_SUB_LEVEL,
 	SP_SPREAD,
 	SP_FILTER_MODE,
@@ -55,6 +69,7 @@ enum SynthParam {
 	SP_MONO,
 	SP_GLIDE,
 	SP_VOLUME,
+	SP_PHASE_MODE,
 	SP_COUNT,
 };
 
@@ -106,7 +121,10 @@ private:
 	};
 	static float run_env(Env &e, bool p_released, float p_a_ms, float p_d_ms, float p_s, float p_r_ms, double p_rate);
 
-	double phase[2][MAX_UNISON] = {};
+	static constexpr int OSCS = 3;
+	static constexpr int OSC_PARAMS = SP_OSC2_WAVE - SP_OSC1_WAVE; // 1 基あたりのパラメータの数
+
+	double phase[OSCS][MAX_UNISON] = {};
 	double sub_phase = 0.0;
 	double lfo_phase = 0.0;
 	double key_cur = 60.0; // グライド中は小数

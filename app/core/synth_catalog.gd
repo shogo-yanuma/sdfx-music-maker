@@ -87,6 +87,21 @@ const PRESETS := {
 		"spread": 0.4, "cutoff": 500.0, "resonance": 0.3, "filter_env": 5.0, "fenv_decay": 90.0, "fenv_sustain": 0.0,
 		"amp_attack": 0.3, "amp_decay": 180.0, "amp_sustain": 0.0, "amp_release": 80.0, "volume": 0.55,
 	},
+	# 3 つのオシレーターを重ねた太いリード（3xOsc の定番の重ね方: 1 オクターブ下と 5 度上を左右に）
+	"3 Osc Stack": {
+		"osc1_wave": 0, "osc1_level": 0.6, "osc1_unison": 3, "osc1_detune": 0.25,
+		"osc2_wave": 0, "osc2_octave": -1, "osc2_fine": -8.0, "osc2_level": 0.5, "osc2_pan": -0.6,
+		"osc3_wave": 1, "osc3_semi": 7, "osc3_fine": 6.0, "osc3_level": 0.35, "osc3_pan": 0.6,
+		"spread": 0.6, "cutoff": 6000.0, "resonance": 0.15,
+		"amp_attack": 3.0, "amp_decay": 400.0, "amp_sustain": 0.8, "amp_release": 250.0, "volume": 0.45,
+	},
+	# AM のベル: オシレーター 3 で 1・2 の音量を速く揺らすと、金属的な倍音が出る
+	"AM Bell": {
+		"osc1_wave": 3, "osc1_level": 0.8, "osc2_wave": 2, "osc2_octave": 1, "osc2_level": 0.3,
+		"osc3_wave": 3, "osc3_semi": 5, "osc3_octave": 1, "osc3_level": 0.8, "osc3_mode": 1,
+		"phase_mode": 1, "spread": 0.3, "cutoff": 20000.0,
+		"amp_attack": 1.0, "amp_decay": 900.0, "amp_sustain": 0.0, "amp_release": 900.0, "volume": 0.55,
+	},
 	# ボコーダーに通すシンセ: 低い所から高い所までまんべんなく鳴る、明るいノコギリ波
 	"Vocoder Synth": {
 		"osc1_wave": 0, "osc1_unison": 3, "osc1_detune": 0.2, "osc1_level": 0.8,

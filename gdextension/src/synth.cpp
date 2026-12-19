@@ -43,19 +43,23 @@ ParamInfo C(const char *p_name, const char *p_label, const char *p_group, float 
 std::vector<ParamInfo> build_params() {
 	const std::vector<std::string> waves = { "ノコギリ", "矩形", "三角", "サイン", "ノイズ" };
 	std::vector<ParamInfo> v;
-	const char *groups[2] = { "オシレーター1", "オシレーター2" };
-	const char *names[2][7] = {
-		{ "osc1_wave", "osc1_octave", "osc1_semi", "osc1_fine", "osc1_level", "osc1_unison", "osc1_detune" },
-		{ "osc2_wave", "osc2_octave", "osc2_semi", "osc2_fine", "osc2_level", "osc2_unison", "osc2_detune" },
-	};
-	for (int o = 0; o < 2; ++o) {
-		v.push_back(C(names[o][0], "波形", groups[o], 0.0f, waves));
-		v.push_back(P(names[o][1], "オクターブ", groups[o], -2.0f, 2.0f, 0.0f, "oct", 5));
-		v.push_back(P(names[o][2], "半音", groups[o], -12.0f, 12.0f, 0.0f, "半音", 25));
-		v.push_back(P(names[o][3], "微調整", groups[o], -100.0f, 100.0f, 0.0f, "cent"));
-		v.push_back(P(names[o][4], "音量", groups[o], 0.0f, 1.0f, o == 0 ? 0.8f : 0.0f, ""));
-		v.push_back(P(names[o][5], "ユニゾン", groups[o], 1.0f, 7.0f, 1.0f, "声", 7));
-		v.push_back(P(names[o][6], "デチューン", groups[o], 0.0f, 1.0f, 0.3f, ""));
+	const char *groups[3] = { "オシレーター1", "オシレーター2", "オシレーター3" };
+	for (int o = 0; o < 3; ++o) {
+		const std::string n = "osc" + std::to_string(o + 1) + "_";
+		// 一時の文字列は式の終わりまで生きていて、P() / C() は中で std::string に写す
+		auto name = [&](const char *p_suffix) { return n + p_suffix; };
+		v.push_back(C(name("wave").c_str(), "波形", groups[o], 0.0f, waves));
+		v.push_back(P(name("octave").c_str(), "オクターブ", groups[o], -2.0f, 2.0f, 0.0f, "oct", 5));
+		v.push_back(P(name("semi").c_str(), "半音", groups[o], -12.0f, 12.0f, 0.0f, "半音", 25));
+		v.push_back(P(name("fine").c_str(), "微調整", groups[o], -100.0f, 100.0f, 0.0f, "cent"));
+		v.push_back(P(name("level").c_str(), "音量", groups[o], 0.0f, 1.0f, o == 0 ? 0.8f : 0.0f, ""));
+		v.push_back(P(name("unison").c_str(), "ユニゾン", groups[o], 1.0f, 7.0f, 1.0f, "声", 7));
+		v.push_back(P(name("detune").c_str(), "デチューン", groups[o], 0.0f, 1.0f, 0.3f, ""));
+		v.push_back(P(name("pan").c_str(), "パン", groups[o], -1.0f, 1.0f, 0.0f, "パン"));
+		v.push_back(P(name("phase").c_str(), "位相", groups[o], 0.0f, 360.0f, 0.0f, "°"));
+		if (o == 2) {
+			v.push_back(C("osc3_mode", "使い方", groups[o], 0.0f, { "ふつう", "1・2 を揺らす（AM）" }));
+		}
 	}
 	v.push_back(P("sub_level", "サブ", "全体", 0.0f, 1.0f, 0.0f, ""));
 	v.push_back(P("spread", "ステレオ幅", "全体", 0.0f, 1.0f, 0.7f, ""));
@@ -80,6 +84,7 @@ std::vector<ParamInfo> build_params() {
 	v.push_back(C("mono", "発音", "全体", 0.0f, { "ポリ", "モノ" }));
 	v.push_back(P("glide", "グライド", "全体", 0.0f, 1000.0f, 0.0f, "ms"));
 	v.push_back(P("volume", "音量", "全体", 0.0f, 1.0f, 0.7f, ""));
+	v.push_back(C("phase_mode", "位相", "全体", 0.0f, { "ばらばら", "そろえる" }));
 	return v;
 }
 
@@ -212,16 +217,18 @@ void SynthVoice::note_on(const SynthPatch &p_patch, int p_key, double p_rate, ui
 		}
 	}
 	rng = p_seed ? p_seed : 0x12345678u;
-	// ユニゾンの位相をばらす（そろっているとスーパーソウが太くならない）
-	for (int o = 0; o < 2; ++o) {
+	// ふつうはユニゾンの位相をばらす（そろっているとスーパーソウが太くならない）。
+	// 「そろえる」では毎回同じ位置から鳴らす（アタックがそろう。オシレーターの「位相」をずらして重ね方を変えられる）
+	const bool aligned = p_patch.get(SP_PHASE_MODE) >= 0.5f;
+	for (int o = 0; o < OSCS; ++o) {
+		const double start = (double)p_patch.get(SP_OSC1_PHASE + o * OSC_PARAMS) / 360.0;
 		for (int u = 0; u < MAX_UNISON; ++u) {
-			phase[o][u] = (double)(next_noise(rng) * 0.5f + 0.5f);
+			phase[o][u] = aligned ? frac(start) : (double)(next_noise(rng) * 0.5f + 0.5f);
 		}
 	}
 	sub_phase = 0.0;
 	lfo_phase = 0.0;
 	frames_played = 0;
-	(void)p_patch;
 	(void)p_rate;
 }
 
@@ -262,16 +269,20 @@ void SynthVoice::render(const SynthPatch &P_, float *p_out_l, float *p_out_r, in
 	auto g = [&](int i) { return P_.get(i); };
 
 	// ブロックごとに 1 回だけ読む値
-	int wave[2], unison[2];
-	float level[2], detune[2], offset[2];
-	for (int o = 0; o < 2; ++o) {
-		const int b = o == 0 ? SP_OSC1_WAVE : SP_OSC2_WAVE;
+	int wave[OSCS], unison[OSCS];
+	float level[OSCS], detune[OSCS], offset[OSCS], opan[OSCS];
+	for (int o = 0; o < OSCS; ++o) {
+		const int b = SP_OSC1_WAVE + o * OSC_PARAMS;
 		wave[o] = (int)std::lround(g(b));
 		offset[o] = g(b + 1) * 12.0f + g(b + 2) + g(b + 3) * 0.01f;
 		level[o] = g(b + 4);
 		unison[o] = std::clamp((int)std::lround(g(b + 5)), 1, MAX_UNISON);
 		detune[o] = g(b + 6) * 0.6f; // 最大 ±60 セント
+		opan[o] = g(b + 7);
 	}
+	// AM: オシレーター 3 は聞こえず、1・2 の音量を揺らす（深さは 3 の音量）
+	const bool am = g(SP_OSC3_MODE) >= 0.5f && level[2] > 0.0f;
+	const float am_depth = level[2];
 	const float sub = g(SP_SUB_LEVEL);
 	const float spread = g(SP_SPREAD);
 	const int fmode = (int)std::lround(g(SP_FILTER_MODE));
@@ -299,13 +310,13 @@ void SynthVoice::render(const SynthPatch &P_, float *p_out_l, float *p_out_r, in
 	const float nyq = (float)(sr * 0.45);
 	const bool use_lfo = lcut != 0.0f || lpitch != 0.0f || lvol != 0.0f;
 
-	double dt[2][MAX_UNISON] = {};
-	float pan_l[2][MAX_UNISON], pan_r[2][MAX_UNISON], norm[2];
-	for (int o = 0; o < 2; ++o) {
-		norm[o] = level[o] / std::sqrt((float)unison[o]);
+	double dt[OSCS][MAX_UNISON] = {};
+	float pan_l[OSCS][MAX_UNISON], pan_r[OSCS][MAX_UNISON], norm[OSCS];
+	for (int o = 0; o < OSCS; ++o) {
+		norm[o] = (o == 2 && am ? 1.0f : level[o]) / std::sqrt((float)unison[o]);
 		for (int u = 0; u < unison[o]; ++u) {
 			const float pos = unison[o] > 1 ? (float)u / (float)(unison[o] - 1) * 2.0f - 1.0f : 0.0f;
-			const float pan = pos * spread;
+			const float pan = std::clamp(opan[o] + pos * spread, -1.0f, 1.0f);
 			pan_l[o][u] = std::min(1.0f, 1.0f - pan);
 			pan_r[o][u] = std::min(1.0f, 1.0f + pan);
 		}
@@ -333,7 +344,7 @@ void SynthVoice::render(const SynthPatch &P_, float *p_out_l, float *p_out_r, in
 		// 音程は 16 サンプルごとに計算し直す
 		if (((i - p_from) & 15) == 0) {
 			const double key = key_cur + lfo * lpitch + bend;
-			for (int o = 0; o < 2; ++o) {
+			for (int o = 0; o < OSCS; ++o) {
 				if (level[o] <= 0.0f) {
 					continue;
 				}
@@ -346,19 +357,30 @@ void SynthVoice::render(const SynthPatch &P_, float *p_out_l, float *p_out_r, in
 		}
 
 		float l = 0.0f, r = 0.0f;
-		for (int o = 0; o < 2; ++o) {
+		float mod = 0.0f; // AM のときのオシレーター 3（-1..1 くらい）
+		for (int o = 0; o < OSCS; ++o) {
 			if (level[o] <= 0.0f) {
 				continue;
 			}
+			const bool to_mod = o == 2 && am;
 			for (int u = 0; u < unison[o]; ++u) {
 				const float s = osc(wave[o], phase[o][u], dt[o][u], rng) * norm[o];
 				phase[o][u] += dt[o][u];
 				if (phase[o][u] >= 1.0) {
 					phase[o][u] -= 1.0;
 				}
-				l += s * pan_l[o][u];
-				r += s * pan_r[o][u];
+				if (to_mod) {
+					mod += s;
+				} else {
+					l += s * pan_l[o][u];
+					r += s * pan_r[o][u];
+				}
 			}
+		}
+		if (am) {
+			const float m = 1.0f - am_depth * 0.5f * (1.0f - std::clamp(mod / std::sqrt((float)unison[2]), -1.0f, 1.0f));
+			l *= m;
+			r *= m;
 		}
 		if (sub > 0.0f) {
 			const float s = (float)std::sin(2.0 * PI * sub_phase) * sub;

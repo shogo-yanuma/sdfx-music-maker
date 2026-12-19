@@ -7,6 +7,14 @@ var _title: Label
 var _preset: MenuButton
 var _body: Control # シンセの編集画面
 var _empty: Control # 選択中のチャンネルがシンセでないときの案内
+const OSC_GROUP := "オシレーター"
+const TIPS := {
+	"pan": "このオシレーターを左右どちらから鳴らすか（ユニゾンの広がりは「全体」のステレオ幅）",
+	"phase": "鳴り始めの波の位置。「全体」の位相を「そろえる」にしたときに効く。\n同じ高さで重ねたオシレーターを 180° ずらすと打ち消し合い、少しずらすと音色が変わる",
+	"mode": "ふつう: 1・2 と一緒に鳴る\n1・2 を揺らす（AM）: 3 の音は出さず、3 の波で 1・2 の音量を揺らす（深さは 3 の音量）。\n3 を低くするとトレモロ、1・2 に近い高さにすると金属的な響きになる",
+	"phase_mode": "ばらばら: 鳴らすたびに波の位置が変わる（ユニゾンが太くなる）\nそろえる: 毎回同じ位置から鳴る（アタックがそろう。オシレーターの「位相」が効く）",
+}
+
 var _flow: HFlowContainer
 var _controls := {} # param name -> ParamControl
 var _shown_id := -1
@@ -141,23 +149,67 @@ func _rebuild(p_ch: ChannelData) -> void:
 		c.queue_free()
 	_controls.clear()
 	_shown_id = p_ch.id
-	for g in SynthCatalog.groups():
-		var panel := PanelContainer.new()
-		panel.add_theme_stylebox_override("panel", AppTheme.flat(AppTheme.PANEL_HEADER, 4, Vector4(8, 6, 8, 8)))
-		var v := VBoxContainer.new()
-		panel.add_child(v)
-		var t := Label.new()
-		t.text = g
-		t.add_theme_color_override("font_color", AppTheme.ACCENT)
-		v.add_child(t)
+	var groups := SynthCatalog.groups()
+	var osc_groups := Array(groups).filter(func(g: String) -> bool: return g.begins_with(OSC_GROUP))
+	if not osc_groups.is_empty():
+		_flow.add_child(_build_osc_table(osc_groups))
+	for g in groups:
+		if osc_groups.has(g):
+			continue
+		var panel := _panel(g)
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 4)
-		v.add_child(row)
+		panel.get_child(0).add_child(row)
 		for pi in SynthCatalog.params():
-			if pi.group != g:
-				continue
-			row.add_child(_make_param(pi))
+			if pi.group == g:
+				row.add_child(_make_param(pi))
 		_flow.add_child(panel)
+
+
+func _panel(p_title: String) -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", AppTheme.flat(AppTheme.PANEL_HEADER, 4, Vector4(8, 6, 8, 8)))
+	var v := VBoxContainer.new()
+	panel.add_child(v)
+	var t := Label.new()
+	t.text = p_title
+	t.add_theme_color_override("font_color", AppTheme.ACCENT)
+	v.add_child(t)
+	return panel
+
+
+## オシレーター 1〜3 を 1 つの表にする（3xOsc のように、同じつまみが縦にそろう）。つまみの名前は 1 段目だけに出す
+func _build_osc_table(p_groups: Array) -> Control:
+	var panel := _panel("オシレーター")
+	var grid := GridContainer.new()
+	grid.add_theme_constant_override("h_separation", 2)
+	grid.add_theme_constant_override("v_separation", 2)
+	var width := 0
+	for g in p_groups:
+		width = maxi(width, SynthCatalog.params().filter(func(pi: Dictionary) -> bool: return pi.group == g).size())
+	grid.columns = width + 1
+	panel.get_child(0).add_child(grid)
+	for r in p_groups.size():
+		var label := Label.new()
+		label.text = (p_groups[r] as String).trim_prefix(OSC_GROUP)
+		label.add_theme_color_override("font_color", AppTheme.ACCENT)
+		label.custom_minimum_size = Vector2(16, 0)
+		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER if r > 0 else VERTICAL_ALIGNMENT_BOTTOM
+		grid.add_child(label)
+		var cells := 0
+		for pi in SynthCatalog.params():
+			if pi.group != p_groups[r]:
+				continue
+			var pc := _make_param(pi)
+			pc.custom_minimum_size.x = 62
+			var suffix: String = (pi.name as String).substr(5) # "osc2_pan" → "pan"
+			if r > 0 and SynthCatalog.param_info(p_groups[0].replace(OSC_GROUP, "osc") + "_" + suffix).size() > 0:
+				pc.get_child(0).visible = false # 1 段目と同じつまみの名前は出さない
+			grid.add_child(pc)
+			cells += 1
+		for i in width - cells:
+			grid.add_child(Control.new())
+	return panel
 
 
 func _make_param(p_info: Dictionary) -> Control:
@@ -177,5 +229,8 @@ func _make_param(p_info: Dictionary) -> Control:
 		if c:
 			AutomationUi.popup_menu(pc, AutomationTarget.synth(c.id, pname)))
 	pc.tooltip_text = "右クリック: オートメーションを作る"
+	var tip: String = TIPS.get(pname.trim_prefix("osc1_").trim_prefix("osc2_").trim_prefix("osc3_"), "")
+	if not tip.is_empty():
+		pc.tooltip_text = tip + "\n" + pc.tooltip_text
 	_controls[pname] = pc
 	return pc
