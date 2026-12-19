@@ -20,6 +20,12 @@ const TUNE_SCALES := {
 	"minor_penta": ["マイナーペンタ（5 音）", [0, 3, 5, 7, 10]],
 }
 
+## アルペジエーターの並び方（エンジンの ArpSettings::Mode と同じ順）
+const ARP_MODES := ["上がる", "下がる", "上下", "弾いた順", "ランダム", "和音で刻む"]
+## [表示名, 1 歩の拍]
+const ARP_RATES := [["1/4", 1.0], ["1/8", 0.5], ["1/16", 0.25], ["1/32", 0.125], ["1/8 3連", 1.0 / 3.0], ["1/16 3連", 1.0 / 6.0]]
+const ARP_DEFAULTS := {"arp_on": false, "arp_mode": 0, "arp_rate": 2, "arp_gate": 0.5, "arp_octaves": 1}
+
 var id := 0
 var name := "Channel"
 var type := TYPE_SAMPLER
@@ -46,6 +52,13 @@ var keep_length := false ## ピッチを変えても長さを保つ
 var stretch := 1.0 ## 音程を変えずに長さを伸び縮みさせる倍率（MIN_STRETCH..MAX_STRETCH）
 var source_bpm := 0.0 ## 素材の BPM（「曲のテンポに合わせる」で決めた値。0 なら決めていない）。音には影響しない
 var slices: Array = [] ## チョップ: [{start, end, reverse}]（0..1）。あれば SLICE_KEY から順に鍵盤に割り当てる
+
+# ---- アルペジエーター（押さえた和音を、拍の刻みで 1 音ずつ鳴らす。どの楽器でも使える） ----
+var arp_on := false
+var arp_mode := 0 ## ARP_MODES の番号
+var arp_rate := 2 ## ARP_RATES の番号（既定は 1/16）
+var arp_gate := 0.5 ## 1 音の長さ（1 歩に対する割合 0.05..1）
+var arp_octaves := 1 ## 1..4（2 なら 1 オクターブ上まで広げる）
 
 var tune_on := false ## 音程補正（ケロケロボイス）。声の音程を、音階の一番近い音に吸い付かせる
 var tune_key := 0 ## 主音（0 = C … 11 = B）
@@ -86,6 +99,18 @@ func tune_scale_mask() -> int:
 	return mask
 
 
+## エンジンの set_arp に渡す形
+func arp_options() -> Dictionary:
+	return {"on": arp_on, "mode": arp_mode, "beats": ARP_RATES[clampi(arp_rate, 0, ARP_RATES.size() - 1)][1], "gate": arp_gate, "octaves": arp_octaves}
+
+
+func arp_values() -> Dictionary:
+	var d := {}
+	for k in ARP_DEFAULTS:
+		d[k] = get(k)
+	return d
+
+
 ## 元の長さに対する、鳴らしたときの長さの倍率（ピッチの早回しと「長さ」を合わせたもの）
 func length_factor() -> float:
 	return stretch if keep_length else stretch / pow(2.0, pitch / 12.0)
@@ -119,7 +144,16 @@ func to_dict(p_project_dir: String) -> Dictionary:
 		"mixer_track": mixer_track,
 		"synth": _snapped_synth() if is_synth() else {},
 		"edit": _edit_dict() if has_edits() else {},
+		"arp": _arp_dict(),
 	}
+
+
+func _arp_dict() -> Dictionary:
+	var d := arp_values()
+	if d == ARP_DEFAULTS:
+		return {}
+	d["arp_gate"] = snappedf(arp_gate, 0.001)
+	return d
 
 
 func _edit_dict() -> Dictionary:
@@ -160,6 +194,13 @@ static func from_dict(d: Dictionary, p_project_dir: String) -> ChannelData:
 	c.mixer_track = int(d.get("mixer_track", 0))
 	if c.is_synth():
 		c.synth = SynthCatalog.sanitize(d.get("synth", {}))
+	var arp = d.get("arp", {})
+	if typeof(arp) == TYPE_DICTIONARY:
+		c.arp_on = bool(arp.get("arp_on", false))
+		c.arp_mode = clampi(int(arp.get("arp_mode", 0)), 0, ARP_MODES.size() - 1)
+		c.arp_rate = clampi(int(arp.get("arp_rate", 2)), 0, ARP_RATES.size() - 1)
+		c.arp_gate = clampf(float(arp.get("arp_gate", 0.5)), 0.05, 1.0)
+		c.arp_octaves = clampi(int(arp.get("arp_octaves", 1)), 1, 4)
 	var ed = d.get("edit", {})
 	if typeof(ed) == TYPE_DICTIONARY:
 		c.sample_start = clampf(float(ed.get("sample_start", 0.0)), 0.0, 1.0)

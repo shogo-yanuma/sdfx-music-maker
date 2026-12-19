@@ -30,6 +30,7 @@ void SfxEngineStream::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_waveform", "path", "from", "to", "buckets"), &SfxEngineStream::get_waveform);
 	ClassDB::bind_method(D_METHOD("detect_onsets", "path", "sensitivity"), &SfxEngineStream::detect_onsets, DEFVAL(0.5));
 	ClassDB::bind_method(D_METHOD("get_pitch", "path"), &SfxEngineStream::get_pitch);
+	ClassDB::bind_method(D_METHOD("set_arp", "id", "settings"), &SfxEngineStream::set_arp);
 	ClassDB::bind_method(D_METHOD("get_voice_notes", "path"), &SfxEngineStream::get_voice_notes);
 	ClassDB::bind_method(D_METHOD("guess_major_key", "path"), &SfxEngineStream::guess_major_key);
 	ClassDB::bind_method(D_METHOD("get_synth_catalog"), &SfxEngineStream::get_synth_catalog);
@@ -354,6 +355,16 @@ PackedFloat64Array SfxEngineStream::detect_onsets(const String &p_path, double p
 		out.push_back(p);
 	}
 	return out;
+}
+
+void SfxEngineStream::set_arp(int p_id, const Dictionary &p_arp) {
+	sfx::ArpSettings a;
+	a.on = (bool)p_arp.get("on", false);
+	a.mode = (int)(int64_t)p_arp.get("mode", 0);
+	a.beats = std::max(1.0 / 64.0, (double)p_arp.get("beats", 0.25));
+	a.gate = (float)(double)p_arp.get("gate", 0.5);
+	a.octaves = (int)(int64_t)p_arp.get("octaves", 1);
+	core->set_arp(p_id, a);
 }
 
 void SfxEngineStream::unload_sample(int p_id) {

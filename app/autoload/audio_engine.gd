@@ -24,6 +24,7 @@ var _play_started_msec := 0
 var _loop_start := 0
 var _loop_end := 0
 var _preview_path := ""
+var _arps := {} # チャンネル id -> エンジンに送ったアルペジエーターの設定
 var _synth_preview_timer := Timer.new()
 var _synth_preview_name := ""
 var _automation_active := false
@@ -287,6 +288,7 @@ func _on_project_replaced() -> void:
 	for id in _loaded:
 		stream.unload_sample(id)
 	_loaded.clear()
+	_arps.clear()
 	stream.set_ppq(ProjectMgr.project.ppq)
 	stream.set_tempo(ProjectMgr.project.bpm)
 	_sync_meter()
@@ -322,13 +324,18 @@ func _sync_samples() -> void:
 	for ch in ProjectMgr.project.channels:
 		alive[ch.id] = true
 		if ch.is_synth():
+			_arps[ch.id] = ch.arp_values()
 			# 音色のオブジェクトはエンジン側で持ち続けるので、毎回まとめて値を送ってよい
 			ChannelLoader.load(stream, ch)
 			_loaded[ch.id] = ["synth"]
 			continue
 		var key := ChannelLoader.signature(ch)
 		if _loaded.get(ch.id) == key:
+			if _arps.get(ch.id) != ch.arp_values(): # アルペジエーターだけ変わった（音は読み直さない）
+				stream.set_arp(ch.id, ch.arp_options())
+				_arps[ch.id] = ch.arp_values()
 			continue
+		_arps[ch.id] = ch.arp_values()
 		ChannelLoader.load(stream, ch)
 		_loaded[ch.id] = key
 	for id in _loaded.keys():
@@ -342,6 +349,7 @@ func reload_samples() -> void:
 	for id in _loaded:
 		stream.unload_sample(id)
 	_loaded.clear()
+	_arps.clear()
 	_preview_path = ""
 	_sync_samples()
 

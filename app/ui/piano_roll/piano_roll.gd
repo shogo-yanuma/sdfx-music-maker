@@ -23,6 +23,15 @@ var _tool_draw: Button
 var _tool_select: Button
 var _edit_buttons := {} # 名前 -> Button
 var _loop_button: Button
+var _arp_button: Button
+var _arp_row: HBoxContainer
+var _arp_on: CheckBox
+var _arp_mode: OptionButton
+var _arp_rate: OptionButton
+var _arp_gate: HSlider
+var _arp_gate_label: Label
+var _arp_oct: OptionButton
+var _arp_gate_old := -1.0
 var _loop_clear: Button
 var _hscroll: HScrollBar
 var _vscroll: VScrollBar
@@ -90,6 +99,12 @@ func _ready() -> void:
 	bar.add_child(_loop_button)
 	bar.add_child(_loop_clear)
 
+	bar.add_child(VSeparator.new())
+	_arp_button = _make_button("♫ アルペジオ", "アルペジエーターの設定を出す / しまう。\nオンにすると、このチャンネルで押さえた和音（ピアノロールのノート・鍵盤の演奏）を、拍の刻みで 1 音ずつ鳴らす")
+	_arp_button.toggle_mode = true
+	_arp_button.toggled.connect(func(on: bool) -> void: _arp_row.visible = on)
+	bar.add_child(_arp_button)
+
 	var hint := Label.new()
 	hint.text = "右: 削除  Shift+ドラッグ: 複製  Ctrl+ドラッグ: 範囲選択  ↑↓: 移調  ←→: ずらす  Alt+クリック: 和音を試聴  Ctrl+ホイール: ズーム"
 	hint.add_theme_font_size_override("font_size", 12)
@@ -97,6 +112,8 @@ func _ready() -> void:
 	hint.clip_text = true
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.add_child(hint)
+
+	add_child(_build_arp_row())
 
 	var body := HBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -143,6 +160,97 @@ func _ready() -> void:
 	_refresh_tools()
 
 
+## アルペジエーターの設定の行（「♫ アルペジオ」で出す）
+func _build_arp_row() -> Control:
+	_arp_row = HBoxContainer.new()
+	_arp_row.add_theme_constant_override("separation", 8)
+	_arp_row.visible = false
+	_arp_on = CheckBox.new()
+	_arp_on.text = "アルペジエーター"
+	_arp_on.focus_mode = Control.FOCUS_NONE
+	_arp_on.tooltip_text = "オン: このチャンネルで押さえた和音を 1 音ずつ鳴らす（ノートは書き換えない。鍵盤で弾いても効く）"
+	_arp_on.toggled.connect(func(on: bool) -> void: _set_arp({"arp_on": on}, "アルペジエーター" if on else "アルペジエーターをやめる"))
+	_arp_row.add_child(_arp_on)
+	_arp_mode = _arp_option("並び", ChannelData.ARP_MODES, "鳴らす順番。「和音で刻む」は、押さえた音を全部まとめて刻む", "arp_mode")
+	var rates := ChannelData.ARP_RATES.map(func(r: Array) -> String: return r[0])
+	_arp_rate = _arp_option("速さ", rates, "1 音ずつ進む間隔（曲のテンポに合わせる）", "arp_rate")
+	var gl := Label.new()
+	gl.text = "長さ"
+	gl.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
+	_arp_row.add_child(gl)
+	_arp_gate = HSlider.new()
+	_arp_gate.min_value = 0.05
+	_arp_gate.max_value = 1.0
+	_arp_gate.step = 0.05
+	_arp_gate.custom_minimum_size = Vector2(110, 0)
+	_arp_gate.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_arp_gate.focus_mode = Control.FOCUS_NONE
+	_arp_gate.tooltip_text = "1 音の長さ（短いとスタッカート、100% で次の音までつながる）"
+	_arp_gate.value_changed.connect(func(v: float) -> void:
+		_arp_gate_label.text = "%d%%" % roundi(v * 100.0)
+		var ch := ProjectMgr.selected_channel()
+		if ch == null:
+			return
+		if _arp_gate_old >= 0.0: # ドラッグ中は反映だけして、離したときに 1 回の Undo にする
+			ProjectMgr.preview_channel_values(ch, {"arp_gate": v})
+		else: # クリックやホイールで動かした
+			ProjectMgr.update_channel(ch, {"arp_gate": v}, "アルペジオの長さ"))
+	_arp_gate.drag_started.connect(func() -> void:
+		var ch := ProjectMgr.selected_channel()
+		_arp_gate_old = ch.arp_gate if ch else -1.0)
+	_arp_gate.drag_ended.connect(func(_changed: bool) -> void:
+		var ch := ProjectMgr.selected_channel()
+		if ch and _arp_gate_old >= 0.0:
+			ProjectMgr.update_channel(ch, {"arp_gate": _arp_gate.value}, "アルペジオの長さ", {"arp_gate": _arp_gate_old})
+		_arp_gate_old = -1.0)
+	_arp_row.add_child(_arp_gate)
+	_arp_gate_label = Label.new()
+	_arp_gate_label.custom_minimum_size = Vector2(40, 0)
+	_arp_row.add_child(_arp_gate_label)
+	_arp_oct = _arp_option("オクターブ", ["1", "2", "3", "4"], "押さえた音を何オクターブ上まで広げて鳴らすか", "arp_octaves", 1)
+	return _arp_row
+
+
+func _arp_option(p_label: String, p_items: Array, p_tip: String, p_key: String, p_base := 0) -> OptionButton:
+	var l := Label.new()
+	l.text = p_label
+	l.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
+	_arp_row.add_child(l)
+	var o := OptionButton.new()
+	o.focus_mode = Control.FOCUS_NONE
+	o.tooltip_text = p_tip
+	for it in p_items:
+		o.add_item(it)
+	o.item_selected.connect(func(i: int) -> void: _set_arp({p_key: i + p_base}, "アルペジオの" + p_label))
+	_arp_row.add_child(o)
+	return o
+
+
+func _set_arp(p_values: Dictionary, p_name: String) -> void:
+	var ch := ProjectMgr.selected_channel()
+	if ch:
+		ProjectMgr.update_channel(ch, p_values, p_name)
+
+
+func _refresh_arp() -> void:
+	var ch := ProjectMgr.selected_channel()
+	_arp_button.add_theme_color_override("font_color", AppTheme.ACCENT if ch and ch.arp_on else AppTheme.TEXT)
+	_arp_button.text = "♫ アルペジオ: オン" if ch and ch.arp_on else "♫ アルペジオ"
+	for c in [_arp_on, _arp_mode, _arp_rate, _arp_gate, _arp_oct]:
+		c.set("disabled", ch == null)
+	if ch == null:
+		return
+	_arp_on.set_pressed_no_signal(ch.arp_on)
+	_arp_mode.select(ch.arp_mode)
+	_arp_rate.select(ch.arp_rate)
+	_arp_gate.set_value_no_signal(ch.arp_gate)
+	_arp_gate_label.text = "%d%%" % roundi(ch.arp_gate * 100.0)
+	_arp_oct.select(ch.arp_octaves - 1)
+	for c in [_arp_mode, _arp_rate, _arp_oct]:
+		c.disabled = not ch.arp_on
+	_arp_gate.editable = ch.arp_on
+
+
 func _refresh_tools() -> void:
 	_tool_draw.set_pressed_no_signal(view.tool == PianoRollView.Tool.DRAW)
 	_tool_select.set_pressed_no_signal(view.tool == PianoRollView.Tool.SELECT)
@@ -174,6 +282,7 @@ func _apply_snap() -> void:
 
 
 func _refresh_header() -> void:
+	_refresh_arp()
 	# チャンネルの一覧（色・名前と、今のパターンにノートがあれば ♪）
 	var used := {}
 	var pat := ProjectMgr.current_pattern()

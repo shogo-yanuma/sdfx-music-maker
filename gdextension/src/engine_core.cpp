@@ -42,12 +42,9 @@ void EngineCore::set_synth(int32_t p_id, SynthPtr p_synth) {
 		(*table)[p_id] = Instrument{ nullptr, std::move(p_synth), nullptr };
 	} else {
 		table->erase(p_id);
+		main_arps.erase(p_id); // 外した楽器の設定は残さない（同じ id を別の楽器が使うことがある）
 	}
-	main_samples = table;
-
-	std::lock_guard<std::mutex> lock(shared_mutex);
-	retired_samples.reset();
-	pending_samples = table;
+	publish_samples(table);
 }
 
 void EngineCore::set_multi(int32_t p_id, MultiPtr p_multi) {
@@ -56,12 +53,9 @@ void EngineCore::set_multi(int32_t p_id, MultiPtr p_multi) {
 		(*table)[p_id] = Instrument{ nullptr, nullptr, std::move(p_multi) };
 	} else {
 		table->erase(p_id);
+		main_arps.erase(p_id); // 外した楽器の設定は残さない（同じ id を別の楽器が使うことがある）
 	}
-	main_samples = table;
-
-	std::lock_guard<std::mutex> lock(shared_mutex);
-	retired_samples.reset();
-	pending_samples = table;
+	publish_samples(table);
 }
 
 void EngineCore::set_sample(int32_t p_id, SamplePtr p_sample) {
@@ -70,12 +64,26 @@ void EngineCore::set_sample(int32_t p_id, SamplePtr p_sample) {
 		(*table)[p_id] = Instrument{ std::move(p_sample), nullptr, nullptr };
 	} else {
 		table->erase(p_id);
+		main_arps.erase(p_id); // 外した楽器の設定は残さない（同じ id を別の楽器が使うことがある）
 	}
-	main_samples = table;
+	publish_samples(table);
+}
 
+void EngineCore::set_arp(int32_t p_id, const ArpSettings &p_arp) {
+	main_arps[p_id] = p_arp;
+	publish_samples(std::make_shared<SampleTable>(*main_samples));
+}
+
+// アルペジエーターの設定を楽器に写してから、オーディオスレッドへ渡す
+void EngineCore::publish_samples(std::shared_ptr<SampleTable> p_table) {
+	for (auto &kv : *p_table) {
+		auto a = main_arps.find(kv.first);
+		kv.second.arp = a != main_arps.end() ? a->second : ArpSettings();
+	}
+	main_samples = p_table;
 	std::lock_guard<std::mutex> lock(shared_mutex);
 	retired_samples.reset();
-	pending_samples = table;
+	pending_samples = p_table;
 }
 
 void EngineCore::publish_sequence(std::shared_ptr<const Sequence> p_seq) {
@@ -230,6 +238,7 @@ void EngineCore::apply_commands() {
 				break;
 			case CommandType::STOP:
 				playing.store(false);
+				arp_clear();
 				for (Voice &v : voices) {
 					if (v.active && v.release_step <= 0.0f) {
 						v.release_step = (float)(1.0 / (RELEASE_SEC * mix_rate.load()));
@@ -240,11 +249,13 @@ void EngineCore::apply_commands() {
 				// 負の位置はカウントイン（その間はシーケンスに何も無く、メトロノームだけ鳴る）
 				reanchor(frame_pos, cmd.tick, tpf);
 				position_tick.store(anchor_tick);
+				arp_clear();
 				break;
 			case CommandType::PREVIEW:
 				trigger(cmd.note, 0, tpf);
 				break;
 			case CommandType::NOTE_OFF:
+				arp_release(cmd.note.channel, cmd.note.key);
 				for (Voice &v : voices) {
 					if (v.active && v.held_key == cmd.note.key && v.channel == cmd.note.channel) {
 						// held_key はシンセとワンショットでないサンプルにだけ付く。ゲートを 0 にしてリリースへ
@@ -255,6 +266,7 @@ void EngineCore::apply_commands() {
 				}
 				break;
 			case CommandType::ALL_NOTES_OFF:
+				arp_clear();
 				for (Voice &v : voices) {
 					if (v.active && v.release_step <= 0.0f) {
 						v.release_step = (float)(1.0 / (RELEASE_SEC * mix_rate.load()));
@@ -272,6 +284,10 @@ void EngineCore::trigger(const NoteEvent &p_note, int p_offset, double p_ticks_p
 		return;
 	}
 	const Instrument &inst = it->second;
+	if (inst.arp.on && !arp_bypass) {
+		arp_add(p_note, inst.arp, p_offset, p_ticks_per_frame);
+		return;
+	}
 	if (inst.synth) {
 		trigger_synth(p_note, inst.synth, p_offset, p_ticks_per_frame);
 		return;
@@ -664,6 +680,7 @@ void EngineCore::render_chunk(float *p_out, int p_frames) {
 			if (loop_end_frame <= block_end) {
 				schedule_clicks(frame_pos, loop_end_frame, block_begin);
 				trigger_events(seq, frame_pos, loop_end_frame, block_begin);
+				arp_advance(frame_pos, loop_end_frame, block_begin);
 				if (seq.cut_at_loop) {
 					// ここまでに鳴っている音を、ループの切れ目から素早く消す（鍵盤で押さえている音は除く）
 					const int at = (int)(loop_end_frame - block_begin);
@@ -678,13 +695,17 @@ void EngineCore::render_chunk(float *p_out, int p_frames) {
 			} else {
 				schedule_clicks(frame_pos, block_end, block_begin);
 				trigger_events(seq, frame_pos, block_end, block_begin);
+				arp_advance(frame_pos, block_end, block_begin);
 				frame_pos = block_end;
 			}
 		}
 		position_tick.store(tick_at(frame_pos));
+	} else {
+		arp_advance(0, p_frames, 0); // 止まっているとき（鍵盤の演奏・試聴）は、自分で刻む
 	}
 
 	render_voices(p_frames);
+	arp_clock += p_frames;
 	mix_tracks(p_out, p_frames);
 	render_clicks(p_out, p_frames);
 }
@@ -812,6 +833,181 @@ void EngineCore::mix_tracks(float *p_out, int p_frames) {
 	for (int f = 0; f < p_frames; ++f) {
 		p_out[f * 2 + 0] = ML[f];
 		p_out[f * 2 + 1] = MR[f];
+	}
+}
+
+// ------------------------------------------------------------
+// アルペジエーター
+// ------------------------------------------------------------
+
+void EngineCore::arp_clear() {
+	for (ArpState &a : arps) {
+		a.count = 0;
+	}
+}
+
+void EngineCore::arp_add(const NoteEvent &p_note, const ArpSettings &p_arp, int p_offset, double p_ticks_per_frame) {
+	ArpState *st = nullptr;
+	for (ArpState &a : arps) {
+		if (a.id == p_note.sample_id) {
+			st = &a;
+			break;
+		}
+	}
+	if (!st) {
+		for (ArpState &a : arps) {
+			if (a.count == 0) {
+				st = &a;
+				st->id = p_note.sample_id;
+				break;
+			}
+		}
+	}
+	if (!st) {
+		return; // 同時に使えるアルペジエーターの数を超えた
+	}
+	const int64_t start = arp_clock + p_offset;
+	bool idle = true; // 押さえている音が無かった: 止まっているときは、ここから刻み始める
+	for (int i = 0; i < st->count; ++i) {
+		if (st->notes[i].end > start) {
+			idle = false;
+		}
+	}
+	if (idle) {
+		st->count = 0;
+		st->step = 0;
+		st->next_free = start;
+	}
+	int64_t end = INT64_MAX;
+	if (!p_note.held) {
+		const double tpf = p_ticks_per_frame > 0.0 ? p_ticks_per_frame : free_tpf();
+		end = start + std::max<int64_t>(1, p_note.length > 0 ? (int64_t)std::llround((double)p_note.length / tpf) : (int64_t)(0.3 * mix_rate.load()));
+	}
+	ArpNote *slot = nullptr;
+	for (int i = 0; i < st->count; ++i) {
+		if (st->notes[i].note.key == p_note.key) {
+			slot = &st->notes[i]; // 同じ音をもう一度: 押さえ直したことにする
+		}
+	}
+	if (!slot) {
+		if (st->count >= MAX_ARP_NOTES) {
+			return;
+		}
+		slot = &st->notes[st->count++];
+	}
+	slot->note = p_note;
+	slot->start = start;
+	slot->end = end;
+	slot->order = ++st->order;
+	(void)p_arp;
+}
+
+void EngineCore::arp_release(int32_t p_channel, int p_key) {
+	for (ArpState &a : arps) {
+		for (int i = 0; i < a.count; ++i) {
+			if (a.notes[i].note.channel == p_channel && a.notes[i].note.key == p_key && a.notes[i].end == INT64_MAX) {
+				a.notes[i].end = arp_clock;
+			}
+		}
+	}
+}
+
+// [p_seg_begin, p_seg_end)（p_block_begin からのフレーム）にある刻みの位置で音を出す。
+// 再生中は曲の拍にそろえ、止まっているときは押さえた所から数える
+void EngineCore::arp_advance(int64_t p_seg_begin, int64_t p_seg_end, int64_t p_block_begin) {
+	const bool synced = playing.load();
+	for (ArpState &st : arps) {
+		if (st.count == 0) {
+			continue;
+		}
+		auto it = samples->find(st.id);
+		if (it == samples->end() || !it->second.arp.on) {
+			st.count = 0;
+			continue;
+		}
+		const ArpSettings &arp = it->second.arp;
+		const double step_ticks = std::max(1.0, arp.beats * (double)ppq.load());
+		if (synced) {
+			const double t0 = tick_at(p_seg_begin) - 0.5 * anchor_tpf;
+			for (double t = std::ceil(t0 / step_ticks - 1e-9) * step_ticks;; t += step_ticks) {
+				const int64_t f = frame_of(t);
+				if (f >= p_seg_end) {
+					break;
+				}
+				arp_fire(st, arp, (int)(std::max(f, p_seg_begin) - p_block_begin));
+			}
+		} else {
+			const double step_frames = step_ticks / free_tpf();
+			while (st.next_free < arp_clock + (p_seg_end - p_block_begin)) {
+				arp_fire(st, arp, (int)std::max<int64_t>(0, st.next_free - arp_clock));
+				st.next_free += std::max<int64_t>(1, (int64_t)std::llround(step_frames));
+			}
+		}
+		// 離し終わった音を外す
+		const int64_t now = arp_clock + (p_seg_end - p_block_begin);
+		int keep = 0;
+		for (int i = 0; i < st.count; ++i) {
+			if (st.notes[i].end > now) {
+				st.notes[keep++] = st.notes[i];
+			}
+		}
+		st.count = keep;
+	}
+}
+
+void EngineCore::arp_fire(ArpState &r_state, const ArpSettings &p_arp, int p_offset) {
+	const int64_t at = arp_clock + p_offset;
+	const ArpNote *held[MAX_ARP_NOTES];
+	int n = 0;
+	for (int i = 0; i < r_state.count; ++i) {
+		if (r_state.notes[i].start <= at && r_state.notes[i].end > at) {
+			held[n++] = &r_state.notes[i];
+		}
+	}
+	if (n == 0) {
+		return;
+	}
+	if (p_arp.mode == ArpSettings::PLAYED) {
+		std::sort(held, held + n, [](const ArpNote *a, const ArpNote *b) { return a->order < b->order; });
+	} else {
+		std::sort(held, held + n, [](const ArpNote *a, const ArpNote *b) { return a->note.key < b->note.key; });
+	}
+	const int octaves = std::clamp(p_arp.octaves, 1, 4);
+	const int total = n * octaves; // 押さえた音を 1 オクターブずつ上へ並べた列
+	const double tpf = playing.load() ? anchor_tpf : free_tpf();
+	const int64_t length = std::max<int64_t>(1, (int64_t)std::llround(p_arp.beats * ppq.load() * std::clamp(p_arp.gate, 0.05f, 1.0f)));
+	auto play = [&](int p_index) {
+		NoteEvent e = held[p_index % n]->note;
+		e.key = std::clamp(e.key + 12 * (p_index / n), 0, 127);
+		e.held = false;
+		e.length = length;
+		arp_bypass = true;
+		trigger(e, p_offset, tpf);
+		arp_bypass = false;
+	};
+	const int64_t s = r_state.step++;
+	switch (p_arp.mode) {
+		case ArpSettings::CHORD:
+			for (int i = 0; i < n; ++i) {
+				play(i + n * (int)(s % octaves));
+			}
+			return;
+		case ArpSettings::DOWN:
+			play(total - 1 - (int)(s % total));
+			return;
+		case ArpSettings::UP_DOWN: {
+			const int period = std::max(1, total * 2 - 2);
+			const int i = (int)(s % period);
+			play(i < total ? i : period - i);
+			return;
+		}
+		case ArpSettings::RANDOM:
+			r_state.rnd = r_state.rnd * 1664525u + 1013904223u;
+			play((int)((r_state.rnd >> 8) % (uint32_t)total));
+			return;
+		default: // UP・PLAYED
+			play((int)(s % total));
+			return;
 	}
 }
 

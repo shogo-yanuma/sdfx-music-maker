@@ -73,6 +73,8 @@ public:
 	PackedFloat64Array detect_onsets(const String &p_path, double p_sensitivity);
 	// 声の高さ（5ms ごとの MIDI ノート番号。音程の無い所は -1）
 	PackedFloat32Array get_pitch(const String &p_path);
+	// アルペジエーター: {on, mode (0 上がる / 1 下がる / 2 上下 / 3 弾いた順 / 4 ランダム / 5 和音で刻む), beats (1 歩の拍), gate (0..1), octaves (1..4)}
+	void set_arp(int p_id, const Dictionary &p_arp);
 	// 歌を 1 音ずつに分けたもの [{start, end (0..1), key (ノート番号、小数あり)}]
 	Array get_voice_notes(const String &p_path);
 	// 声によく合うメジャーの主音（0 = C … 11 = B）。音程が見つからなければ -1

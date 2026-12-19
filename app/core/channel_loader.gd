@@ -12,6 +12,7 @@ static func signature(p_ch: ChannelData) -> Array:
 
 ## 読み込めたら true（読めなければエンジンからも外す）
 static func load(p_engine: SfxEngineStream, p_ch: ChannelData) -> bool:
+	p_engine.set_arp(p_ch.id, p_ch.arp_options()) # 楽器を読み直しても残るので、先に入れてよい
 	if p_ch.is_synth():
 		p_engine.set_synth(p_ch.id, p_ch.synth)
 		return true

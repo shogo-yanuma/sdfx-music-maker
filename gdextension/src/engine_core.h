@@ -50,11 +50,22 @@ struct MultiSampleData {
 };
 using MultiPtr = std::shared_ptr<const MultiSampleData>;
 
+// アルペジエーター（チャンネルごと）: 押さえている音を、拍の刻みで 1 音ずつ鳴らす
+struct ArpSettings {
+	enum Mode : int { UP, DOWN, UP_DOWN, PLAYED, RANDOM, CHORD };
+	bool on = false;
+	int mode = UP;
+	double beats = 0.25; // 1 歩の長さ（拍）
+	float gate = 0.5f; // 1 音の長さ（1 歩に対する割合）
+	int octaves = 1; // 何オクターブ上まで広げるか（1 = 押さえた音だけ）
+};
+
 // 楽器。サンプラー（sample）・マルチサンプル（multi）・シンセ（synth）のどれか 1 つを持つ
 struct Instrument {
 	SamplePtr sample;
 	SynthPtr synth;
 	MultiPtr multi;
+	ArpSettings arp;
 };
 using SampleTable = std::unordered_map<int32_t, Instrument>;
 
@@ -167,6 +178,7 @@ public:
 	void set_sample(int32_t p_id, SamplePtr p_sample); // nullptr で削除
 	void set_synth(int32_t p_id, SynthPtr p_synth); // nullptr で削除（同じ id のサンプルも消える）
 	void set_multi(int32_t p_id, MultiPtr p_multi); // nullptr で削除
+	void set_arp(int32_t p_id, const ArpSettings &p_arp); // 楽器を差し替えても残る
 	void set_sequence(std::vector<NoteEvent> p_events);
 	void set_loop(int64_t p_start, int64_t p_end, bool p_enabled, bool p_cut = false);
 	// オートメーションを差し替える（再生中のみ効く）。p_slots はチャンネル id -> スロット
@@ -248,6 +260,38 @@ private:
 			bool p_one_shot, double p_release_sec, int p_offset, double p_ticks_per_frame);
 	void trigger_multi(const NoteEvent &p_note, const MultiSampleData &p_multi, int p_offset, double p_ticks_per_frame);
 	void render_voices(int p_frames);
+
+	// ---- アルペジエーター（オーディオスレッドのみ）----
+	// 位置は arp_clock（止まっている間も進む、通しのフレーム数）で数える
+	static constexpr int MAX_ARPS = 32;
+	static constexpr int MAX_ARP_NOTES = 16;
+	struct ArpNote {
+		NoteEvent note;
+		int64_t start = 0;
+		int64_t end = 0; // 離す位置（押さえたままなら INT64_MAX）
+		uint64_t order = 0; // 押さえた順
+	};
+	struct ArpState {
+		int32_t id = -1;
+		ArpNote notes[MAX_ARP_NOTES];
+		int count = 0;
+		int64_t next_free = 0; // 止まっているときの、次の 1 歩の位置
+		int64_t step = 0; // 何歩目か（並び方を決める）
+		uint64_t order = 0;
+		uint32_t rnd = 12345;
+	};
+	ArpState arps[MAX_ARPS];
+	int64_t arp_clock = 0; // このブロックの先頭
+	bool arp_bypass = false; // アルペジエーターが鳴らす音は、もう一度アルペジエーターに入れない
+	void arp_add(const NoteEvent &p_note, const ArpSettings &p_arp, int p_offset, double p_ticks_per_frame);
+	void arp_release(int32_t p_channel, int p_key);
+	void arp_advance(int64_t p_seg_begin, int64_t p_seg_end, int64_t p_block_begin);
+	void arp_fire(ArpState &r_state, const ArpSettings &p_arp, int p_offset);
+	void arp_clear();
+	double free_tpf() const { return bpm.load() * ppq.load() / (60.0 * mix_rate.load()); }
+	std::unordered_map<int32_t, ArpSettings> main_arps; // メインスレッド: 楽器を差し替えても設定を残すため
+	void publish_samples(std::shared_ptr<SampleTable> p_table);
+
 	bool track_has_signal[MAX_TRACKS] = {};
 	void apply_automation(const Sequence &p_seq, double p_tick);
 	float chan_gain[MAX_CHANNEL_SLOTS];
