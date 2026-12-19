@@ -229,6 +229,7 @@ func _make_param(p_info: Dictionary) -> Control:
 		if c:
 			AutomationUi.popup_menu(pc, AutomationTarget.synth(c.id, pname)))
 	pc.tooltip_text = "右クリック: オートメーションを作る"
+	pc.set_automation(AutomationTarget.synth(ch.id, pname))
 	var tip: String = TIPS.get(pname.trim_prefix("osc1_").trim_prefix("osc2_").trim_prefix("osc3_"), "")
 	if not tip.is_empty():
 		pc.tooltip_text = tip + "\n" + pc.tooltip_text

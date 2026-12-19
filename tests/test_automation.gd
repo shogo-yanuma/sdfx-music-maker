@@ -46,6 +46,7 @@ func _run() -> void:
 	_test_lanes(a)
 	_test_playlist_clip(a)
 	await _test_playback(a)
+	await _test_knob_display()
 	_test_other_targets()
 	_test_save_roundtrip(a)
 	_test_render_uses_automation(a)
@@ -251,6 +252,66 @@ func _test_playback(a: AutomationData) -> void:
 	engine.stop()
 	_check(got, "PAT ではオートメーションがかからず、スネアが鳴る")
 	pm.set_automation_points(a, old)
+
+
+## 曲線の値（エンジンと同じ計算）と、オートメーションの付いたつまみの色・再生中の表示
+func _test_knob_display() -> void:
+	print("[knob] オートメーションが付いたつまみの色と、再生中の値")
+	var pts := PackedFloat64Array([0, 0.0, 100, 1.0, 200, 1.0, 300, 0.25])
+	_check(AutomationTarget.eval_points(pts, -5) == 0.0 and is_equal_approx(AutomationTarget.eval_points(pts, 50), 0.5) and AutomationTarget.eval_points(pts, 150) == 1.0
+		and is_equal_approx(AutomationTarget.eval_points(pts, 250), 0.625) and AutomationTarget.eval_points(pts, 999) == 0.25, "点の間はまっすぐつなぐ（前後は端の値）")
+	var p: SongProject = pm.project
+	var fx: EffectData = pm.add_effect(3, "filter")
+	pm.select_mixer_track(3)
+	main._show_tab(main.TAB_MIXER)
+	await process_frame
+	var rack = main.find_children("*", "EffectRack", true, false)[0]
+	var pc = rack._widgets[fx.id]["cutoff"]
+	var knob: Knob = pc.get_knob()
+	var res = rack._widgets[fx.id]["resonance"].get_knob()
+	_check(not knob.automated, "オートメーションが無いうちは、いつもの色")
+	var target := AutomationTarget.effect(fx.id, "cutoff")
+	var auto: AutomationData = pm.create_automation(target, 0)
+	main._show_tab(main.TAB_MIXER)
+	await process_frame
+	pc = rack._widgets[fx.id]["cutoff"]
+	knob = pc.get_knob()
+	res = rack._widgets[fx.id]["resonance"].get_knob()
+	_check(knob.automated and not res.automated, "付けたつまみだけ色が変わる")
+	var strip = main.find_children("*", "MixerStrip", true, false)[2]
+	_check(engine.automated_keys.has(AutomationTarget.key(AutomationTarget.mixer_volume(2))), "ミキサーの音量のオートメーションも分かる")
+	# 4 小節で 20Hz → 20kHz へ上げる曲線にして、SONG で再生
+	pm.set_automation_points(auto, PackedVector2Array([Vector2(0, 0.0), Vector2(auto.length_ticks, 1.0)]))
+	var info := AutomationTarget.info(p, target)
+	var stored := knob.value
+	engine.set_play_mode(engine.PlayMode.SONG)
+	engine.play()
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 3000 and not (knob.is_showing_automation() and engine.get_display_tick() > 200):
+		await process_frame
+	var tick: float = engine.get_display_tick()
+	var want := AutomationTarget.norm_to_value(info, clampf(tick / auto.length_ticks, 0.0, 1.0))
+	var shown: float = engine.live_values.get(AutomationTarget.key(target), -1.0)
+	_check(knob.is_showing_automation() and absf(log(shown / want)) < 0.15, "再生中は今の値を出す (%.0f Hz / 計算 %.0f Hz)" % [shown, want])
+	_check(is_equal_approx(knob.value, EffectCatalog.value_to_norm(info, shown)) and pc.value_text() == EffectCatalog.format_value(info, shown), "つまみの角度と数値の表示 (%s)" % pc.value_text())
+	var vkey := AutomationTarget.key(AutomationTarget.mixer_volume(2))
+	_check(engine.live_values.has(vkey) and is_equal_approx(strip.shown_volume(), engine.live_values[vkey]), "ミキサーのフェーダーも、オートメーションの音量の位置に (%.3f)" % strip.shown_volume())
+	var before := knob.value
+	t0 = Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 1500 and is_equal_approx(knob.value, before):
+		await process_frame
+	_check(knob.value > before, "再生に合わせて動く")
+	engine.stop()
+	await process_frame
+	_check(not knob.is_showing_automation() and is_equal_approx(knob.value, stored) and pc.value_text() == EffectCatalog.format_value(info, float(fx.params.cutoff)), "止めると元の値の表示に戻る")
+	_check(is_equal_approx(strip.shown_volume(), p.mixer_track(2).volume), "フェーダーも戻る")
+	engine.set_play_mode(engine.PlayMode.PATTERN)
+	um.undo() # 曲線
+	um.undo() # オートメーション
+	await process_frame
+	pc = rack._widgets[fx.id]["cutoff"]
+	_check(not pc.get_knob().automated, "オートメーションを消すと、いつもの色に戻る")
+	um.undo() # エフェクト
 
 
 func _test_other_targets() -> void:

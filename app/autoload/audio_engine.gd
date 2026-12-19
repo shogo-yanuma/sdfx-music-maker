@@ -24,6 +24,13 @@ var _play_started_msec := 0
 var _loop_start := 0
 var _loop_end := 0
 var _preview_path := ""
+## オートメーションが付いている対象（AutomationTarget.key の集合）が変わった
+signal automation_targets_changed
+## SONG の再生中、オートメーションで動いている今の値が変わった（止まったときも 1 回。live_values が空になる）
+signal automation_live_changed
+var automated_keys := {} ## AutomationTarget.key -> true
+var live_values := {} ## AutomationTarget.key -> 今の値（実際の単位）。SONG の再生中だけ
+var _live_lanes := [] # [[key, 点, パラメータの定義]]
 var _arps := {} # チャンネル id -> エンジンに送ったアルペジエーターの設定
 var _synth_preview_timer := Timer.new()
 var _synth_preview_name := ""
@@ -86,6 +93,7 @@ func play(p_count_in := false) -> void:
 
 
 func _process(_delta: float) -> void:
+	_update_live_values()
 	if not _count_in_clicks:
 		return
 	# 再生を始めた直後は、位置がまだ前回のまま（次のミックスで変わる）ことがある。一度手前にいるのを見てから、頭に着いたら止める
@@ -93,6 +101,28 @@ func _process(_delta: float) -> void:
 		_count_in_seen = true
 	elif _count_in_seen:
 		_end_count_in_clicks()
+
+
+## 再生中のオートメーションの値を、聞こえている位置で求める（つまみの表示用。計算はエンジンと同じ）
+func _update_live_values() -> void:
+	if not (_playing and _automation_active and play_mode == PlayMode.SONG):
+		if not live_values.is_empty():
+			live_values = {}
+			automation_live_changed.emit()
+		return
+	var tick := get_display_tick()
+	var now := {}
+	for l in _live_lanes:
+		now[l[0]] = AutomationTarget.norm_to_value(l[2], AutomationTarget.eval_points(l[1], tick))
+	live_values = now
+	automation_live_changed.emit()
+
+
+func _refresh_automated_keys() -> void:
+	var keys := AutomationTarget.automated_keys(ProjectMgr.project)
+	if keys != automated_keys:
+		automated_keys = keys
+		automation_targets_changed.emit()
 
 
 func _end_count_in_clicks() -> void:
@@ -283,6 +313,7 @@ func stop_preview() -> void:
 # ------------------------------------------------------------
 
 func _on_project_replaced() -> void:
+	_refresh_automated_keys()
 	stop()
 	song_start_tick = 0
 	for id in _loaded:
@@ -299,6 +330,7 @@ func _on_project_replaced() -> void:
 
 
 func _on_project_changed(p_kind: StringName) -> void:
+	_refresh_automated_keys()
 	match p_kind:
 		ProjectMgr.KIND_TEMPO:
 			stream.set_tempo(ProjectMgr.project.bpm)
@@ -412,9 +444,13 @@ func _rebuild_automation() -> void:
 		var lanes := SequenceCompiler.compile_automation(ProjectMgr.project)
 		stream.set_automation(lanes)
 		_automation_active = not lanes.is_empty()
+		_live_lanes = lanes.map(func(l: Dictionary) -> Array:
+			var t: Dictionary = ProjectMgr.project.automations.filter(func(a: AutomationData) -> bool: return AutomationTarget.key(a.target) == l.key)[0].target
+			return [l.key, l.points, AutomationTarget.info(ProjectMgr.project, t)])
 	else:
 		stream.set_automation([])
 		_automation_active = false
+		_live_lanes = []
 	if was_active and not _automation_active:
 		_restore_automated_values()
 

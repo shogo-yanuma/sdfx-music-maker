@@ -6,6 +6,8 @@ extends Control
 
 signal value_changed(value: float)
 signal edit_committed(old_value: float, new_value: float)
+## オートメーションの今の値を表示し始めた・表示している値が変わった（p_live=true）／やめて元に戻った（false）
+signal live_changed(real_value: float, live: bool)
 
 const START_ANGLE := deg_to_rad(135.0)
 const SWEEP := deg_to_rad(270.0)
@@ -25,6 +27,18 @@ var value := 0.0:
 		tooltip_text = "%s: %s" % [title, format_value.call(value)] if not title.is_empty() else format_value.call(value)
 		queue_redraw()
 
+## オートメーションの対象（AutomationTarget.key）。付いていれば色を変え、SONG の再生中は今の値を出す
+var automation_key := "":
+	set(v):
+		automation_key = v
+		_on_targets_changed()
+## オートメーションの値（実際の単位）→ このつまみの値。つまみが 0..1 で動いているもの（ParamControl）で置き換える
+var live_convert: Callable = func(v: float) -> float: return v
+var automated := false
+
+var _base := 0.0 # 本当の値（オートメーションを表示している間も覚えておく）
+var _live := false
+var _engine: Node
 var _dragging := false
 var _drag_start_value := 0.0
 
@@ -42,8 +56,51 @@ func _init(p_title := "", p_min := 0.0, p_max := 1.0, p_default := 0.0, p_bipola
 
 
 func set_value_no_signal(p_value: float) -> void:
-	if not _dragging:
+	if _dragging:
+		return
+	_base = p_value
+	if not _live:
 		value = p_value
+
+
+func is_showing_automation() -> bool:
+	return _live
+
+
+func _enter_tree() -> void:
+	# autoload を名前で参照すると、Knob を型に書いたテストが読み込めなくなるので、ここで探す
+	_engine = get_node_or_null("/root/AudioEngine")
+	if _engine and not _engine.automation_targets_changed.is_connected(_on_targets_changed):
+		_engine.automation_targets_changed.connect(_on_targets_changed)
+		_engine.automation_live_changed.connect(_on_live_changed)
+	_on_targets_changed()
+
+
+func _exit_tree() -> void:
+	if _engine and _engine.automation_targets_changed.is_connected(_on_targets_changed):
+		_engine.automation_targets_changed.disconnect(_on_targets_changed)
+		_engine.automation_live_changed.disconnect(_on_live_changed)
+
+
+func _on_targets_changed() -> void:
+	var now: bool = _engine != null and not automation_key.is_empty() and _engine.automated_keys.has(automation_key)
+	if now != automated:
+		automated = now
+		queue_redraw()
+
+
+func _on_live_changed() -> void:
+	if automation_key.is_empty() or _engine == null:
+		return
+	if _engine.live_values.has(automation_key) and not _dragging:
+		var real: float = _engine.live_values[automation_key]
+		_live = true
+		value = live_convert.call(real)
+		live_changed.emit(real, true)
+	elif _live:
+		_live = false
+		value = _base
+		live_changed.emit(NAN, false)
 
 
 func _ratio(p_value: float) -> float:
@@ -58,7 +115,9 @@ func _draw() -> void:
 	var a := START_ANGLE + SWEEP * _ratio(value)
 	var from := START_ANGLE + SWEEP * (0.5 if bipolar else 0.0)
 	if not is_equal_approx(a, from):
-		draw_arc(c, r - 1.5, minf(from, a), maxf(from, a), 24, color, 3.0, true)
+		draw_arc(c, r - 1.5, minf(from, a), maxf(from, a), 24, AppTheme.AUTOMATION if automated else color, 3.0, true)
+	if automated: # 弧が短くても分かるよう、外側にも細い輪
+		draw_arc(c, r + 0.5, START_ANGLE, START_ANGLE + SWEEP, 32, Color(AppTheme.AUTOMATION, 0.55), 1.0, true)
 	draw_line(c, c + Vector2.from_angle(a) * (r - 4.0), AppTheme.TEXT, 2.0, true)
 
 
@@ -73,6 +132,9 @@ func _gui_input(event: InputEvent) -> void:
 				edit_committed.emit(old, value)
 			elif mb.pressed:
 				_dragging = true
+				if _live: # オートメーションを表示している間は、本当の値から動かす
+					_live = false
+					value = _base
 				_drag_start_value = value
 			elif _dragging:
 				_dragging = false
@@ -97,5 +159,6 @@ func _gui_input(event: InputEvent) -> void:
 func _set_and_emit(p_value: float) -> void:
 	var old := value
 	value = p_value
+	_base = value
 	if not is_equal_approx(old, value):
 		value_changed.emit(value)

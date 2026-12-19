@@ -270,6 +270,7 @@ func _make_param(p_effect: EffectData, p_info: Dictionary, r_widgets: Dictionary
 		if TRACK_PARAMS.get(p_effect.type, "") == pname:
 			_refresh()) # 選んだトラックに合わせて案内を変える
 	pc.context_requested.connect(func() -> void: AutomationUi.popup_menu(pc, AutomationTarget.effect(p_effect.id, pname)))
+	pc.set_automation(AutomationTarget.effect(p_effect.id, pname))
 	pc.tooltip_text = "右クリック: オートメーションを作る"
 	var tip: String = TIPS.get(p_effect.type, {}).get(pname, "")
 	if not tip.is_empty():

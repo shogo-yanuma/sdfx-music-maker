@@ -239,6 +239,7 @@ func _make_row(p_ch: ChannelData) -> Control:
 	vol.name = "Volume"
 	vol.format_value = func(v: float) -> String: return "%d%%" % roundi(v * 100)
 	_connect_knob(vol, p_ch, "volume", "音量")
+	vol.automation_key = AutomationTarget.key(AutomationTarget.channel_volume(p_ch.id))
 	row.add_child(vol)
 
 	var track_box := MixerTrackBox.new(p_ch)

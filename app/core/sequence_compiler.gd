@@ -84,6 +84,7 @@ static func compile_automation(p_project: SongProject) -> Array:
 			last_value = cp[cp.size() - 1].y
 		var lane := AutomationTarget.engine_lane(p_project, targets[k])
 		lane["points"] = pts
+		lane["key"] = k # 画面で今の値を出すため（エンジンは見ない）
 		lanes.append(lane)
 	return lanes
 

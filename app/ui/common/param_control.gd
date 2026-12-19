@@ -77,6 +77,17 @@ func set_value_no_signal(p_value: float) -> void:
 	_update_label()
 
 
+## オートメーションの対象を付ける（付いていれば色が変わり、SONG の再生中は今の値を出す）
+func set_automation(p_target: Dictionary) -> void:
+	if _knob == null:
+		return
+	_knob.live_convert = func(v: float) -> float: return EffectCatalog.value_to_norm(info, v)
+	_knob.live_changed.connect(func(v: float, live: bool) -> void:
+		_value_label.text = EffectCatalog.format_value(info, v if live else _current)
+		_value_label.add_theme_color_override("font_color", AppTheme.AUTOMATION) if live else _value_label.remove_theme_color_override("font_color"))
+	_knob.automation_key = AutomationTarget.key(p_target)
+
+
 func get_knob() -> Knob:
 	return _knob
 

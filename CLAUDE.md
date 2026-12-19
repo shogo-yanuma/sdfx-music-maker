@@ -50,7 +50,7 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_synth` | シンセのプリセットをメニューで選んでいる間の試聴・チャンネルの追加・つまみと Undo・プリセット・再生・保存 |
 | `test_export` | 曲の描画・OGG/WAV・ファイル名・ソロ・書き出し画面（書き出し先は tests/out） |
 | `test_automation_engine` | エンジン単体のオートメーション（音量・パン・エフェクト・シンセ・チャンネルの音量とピッチ） |
-| `test_automation` | オートメーションの作成・曲線の編集と Undo・プレイリスト・再生・保存・書き出し |
+| `test_automation` | オートメーションの作成・曲線の編集と Undo・プレイリスト・再生・つまみの色と再生中の表示・保存・書き出し |
 | `test_live_input` | 鍵盤の演奏（PC キーボード・MIDI）・録音と Undo・カウントイン・メトロノーム・トランスポートの ● と入力メニュー |
 | `test_midi_import` | MIDI の解析（フォーマット 0/1・ランニングステータス）・パターンへの分割と使い回し・取り込みと Undo・ダイアログ |
 | `test_mcp` | MCP の JSON-RPC（initialize・tools/list・通知・エラー）と全ツールでの曲づくり・保存・書き出し、HTTP（Origin・GET・壊れた JSON） |
@@ -115,6 +115,8 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 - ボコーダーは**シンセのトラック**に挿し、声はサイドチェインと同じ `key_l/r`（エフェクト・音量・ミュートの前の音）で受け取る。
   だから声のトラックをミュートしても届く（チャンネルラックでミュートすると届かない）。声のトラックの EQ なども反映されない。
   エフェクトのパラメータは 8 個まで（`Effect::MAX_PARAMS`）。ボコーダーは使い切っている。
+- オートメーションの今の値（つまみの表示用）は、GDScript でエンジンと同じ計算をする（`AutomationTarget.eval_points` / `AudioEngine.live_values`）。
+  つまみは `Knob.automation_key` を付けるだけで、色と再生中の表示が付く。`Knob` は autoload を名前で参照しない（テストが `var k: Knob` と書いているため。`/root/AudioEngine` を探す）。
 - **MCP のツール（`McpTools`）も `ProjectMgr` だけを使う**。UI クラスを呼ばない（ヘッドレスのテストと同じ経路で動くように）。
   ツールを足したら `test_mcp` に検証を足す。手動確認は `tests/helpers/mcp_serve.gd`（設定を汚さずに起動）＋ curl。
 - オーケストラ音源（`samples/vsco2`、VSCO 2 CE）は**git 管理外**で `.gdignore` を置いている（3000 個の WAV を Godot に取り込ませない）。

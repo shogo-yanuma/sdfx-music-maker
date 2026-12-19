@@ -42,8 +42,27 @@ func _ready() -> void:
 	_pan.value_changed.connect(func(v: float) -> void: ProjectMgr.preview_mixer_values(index, {"pan": v}))
 	_pan.edit_committed.connect(func(old: float, new: float) -> void:
 		ProjectMgr.update_mixer_track(index, {"pan": new}, "パン", {"pan": old}))
+	_pan.automation_key = AutomationTarget.key(AutomationTarget.mixer_pan(index))
 	add_child(_pan)
+	AudioEngine.automation_targets_changed.connect(queue_redraw)
+	AudioEngine.automation_live_changed.connect(func() -> void:
+		if AudioEngine.live_values.has(_volume_key()) or _showing_live:
+			queue_redraw())
 	refresh()
+
+
+var _showing_live := false # 前回の描画でオートメーションの音量を出していたか
+
+
+func _volume_key() -> String:
+	return AutomationTarget.key(AutomationTarget.mixer_volume(index))
+
+
+## 描く音量: SONG の再生中にオートメーションで動いていれば、その値（ドラッグ中は自分の値）
+func shown_volume() -> float:
+	if not _drag_fader and AudioEngine.live_values.has(_volume_key()):
+		return AudioEngine.live_values[_volume_key()]
+	return track().volume
 
 
 func track() -> MixerTrackData:
@@ -76,7 +95,8 @@ static func pos_to_gain(p_pos: float) -> float:
 static func gain_to_text(p_gain: float) -> String:
 	if p_gain <= 0.0001:
 		return "-inf dB"
-	return "%+.1f dB" % (20.0 * log(p_gain) / log(10.0))
+	var db := snappedf(20.0 * log(p_gain) / log(10.0), 0.1)
+	return "%+.1f dB" % (0.0 if absf(db) < 0.05 else db) # 計算の誤差で「-0.0」と出ないように
 
 
 func _fader_rect() -> Rect2:
@@ -138,8 +158,11 @@ func _draw() -> void:
 	draw_rect(Rect2(cx - 2, fr.position.y, 4, fr.size.y), AppTheme.PANEL_DARK)
 	var zero_y := fr.end.y - fr.size.y * gain_to_pos(1.0)
 	draw_line(Vector2(fr.position.x - 3, zero_y), Vector2(fr.end.x + 3, zero_y), AppTheme.TEXT_DIM, 1.0)
-	var hy := fr.end.y - fr.size.y * gain_to_pos(t.volume)
-	draw_rect(Rect2(fr.position.x - 2, hy - 6, fr.size.x + 4, 12), AppTheme.TEXT if not _drag_fader else AppTheme.ACCENT)
+	var vol := shown_volume()
+	_showing_live = not is_equal_approx(vol, t.volume) or AudioEngine.live_values.has(_volume_key())
+	var automated: bool = AudioEngine.automated_keys.has(_volume_key())
+	var hy := fr.end.y - fr.size.y * gain_to_pos(vol)
+	draw_rect(Rect2(fr.position.x - 2, hy - 6, fr.size.x + 4, 12), AppTheme.ACCENT if _drag_fader else (AppTheme.AUTOMATION if automated else AppTheme.TEXT))
 	draw_line(Vector2(fr.position.x, hy), Vector2(fr.end.x, hy), AppTheme.PANEL_DARK, 2.0)
 
 	# メーター（L / R）
@@ -161,7 +184,7 @@ func _draw() -> void:
 	draw_line(Vector2(mr.position.x - 2, zero_m), Vector2(mr.end.x, zero_m), Color(1, 1, 1, 0.35), 1.0)
 
 	# 音量の数値
-	draw_string(font, Vector2(4, size.y - 8), gain_to_text(t.volume), HORIZONTAL_ALIGNMENT_CENTER, size.x - 8, 11, AppTheme.TEXT_DIM)
+	draw_string(font, Vector2(4, size.y - 8), gain_to_text(vol), HORIZONTAL_ALIGNMENT_CENTER, size.x - 8, 11, AppTheme.AUTOMATION if _showing_live and AudioEngine.live_values.has(_volume_key()) else AppTheme.TEXT_DIM)
 
 
 # ------------------------------------------------------------

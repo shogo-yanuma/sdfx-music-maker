@@ -106,6 +106,37 @@ static func label(p_project: SongProject, p_target: Dictionary) -> String:
 			return "%s: %s" % [ch.name, pi.label]
 
 
+## プロジェクトにあるオートメーションの対象（key の集合）。つまみの色分け用
+static func automated_keys(p_project: SongProject) -> Dictionary:
+	var out := {}
+	for a in p_project.automations:
+		out[key(a.target)] = true
+	return out
+
+
+## レーンの点 [tick, 値, tick, 値, ...] の p_tick での値（0..1）。エンジンの AutoLane::eval と同じ
+static func eval_points(p_points: PackedFloat64Array, p_tick: float) -> float:
+	var n := p_points.size() / 2
+	if n == 0:
+		return 0.0
+	if p_tick <= p_points[0]:
+		return p_points[1]
+	if p_tick >= p_points[(n - 1) * 2]:
+		return p_points[(n - 1) * 2 + 1]
+	var lo := 0
+	var hi := n - 1
+	while hi - lo > 1: # p_tick を挟む 2 点を二分探索
+		var mid := (lo + hi) / 2
+		if p_points[mid * 2] <= p_tick:
+			lo = mid
+		else:
+			hi = mid
+	var t0 := p_points[lo * 2]
+	var t1 := p_points[hi * 2]
+	var f := (p_tick - t0) / (t1 - t0) if t1 > t0 else 1.0
+	return lerpf(p_points[lo * 2 + 1], p_points[hi * 2 + 1], f)
+
+
 static func norm_to_value(p_info: Dictionary, p_norm: float) -> float:
 	if p_info.get("map", "") == "gain":
 		return float(p_info.max) * pow(clampf(p_norm, 0.0, 1.0), 3.0)
