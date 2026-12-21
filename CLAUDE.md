@@ -81,6 +81,15 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
   使用中の DLL は別名（`bin/old_in_use.tmp` など。bin は git 管理外）に変えられるので、動いているアプリを止めずに作り直せる（動いているほうは古いまま）。
 - macOS には `timeout` が無いので、`run_tests.sh` は `gtimeout` か perl の alarm で代わりにする。
 
+## リリース（GitHub Actions）
+
+- `.github/workflows/release.yml`: `v*` のタグを push すると Windows 版と macOS 版（ユニバーサル）をビルドし、Releases に**下書き**で載せる
+  （リリースノートを書いて Publish するのは手で行う）。Actions の「Run workflow」で手動実行すると、zip を Artifacts に置くだけ。
+- タグと `config/version` が違うと止まる。先に版を上げてコミットしてからタグを付ける。
+- zip は `tools/package_release.py windows|macos` で作る（手元でも同じ。中身の案内は `tools/release/readme_windows.txt`）。
+- Godot の版は workflow の `GODOT_VERSION`。Godot を上げたらここも変える（テンプレートはキャッシュのキーに版が入っている）。
+- 署名・公証はしていない（Windows は SmartScreen、macOS は「開発元を確認できない」が出る）。Linux 版は確かめる環境が無いので作っていない。
+
 ## アプリ側の約束ごと
 
 - UI はモデル（`app/core/model`）を直接書き換えない。**必ず `ProjectMgr` の編集メソッドを通す**

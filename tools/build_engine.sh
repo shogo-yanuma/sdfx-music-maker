@@ -4,6 +4,7 @@
 #   tools/build_engine.sh release    # release（書き出し用）
 # Windows（Git Bash など）は Visual Studio、macOS / Linux は Ninja（無ければ Unix Makefiles）でビルドする。
 # macOS は arm64 と x86_64 のユニバーサルバイナリ（bin/sfx_engine.macos.<target>.universal.dylib）を作る。
+# Windows のジェネレータは SFX_VS_GENERATOR で変えられる（空にすると CMake が入っている Visual Studio を選ぶ。GitHub Actions 用）。
 set -euo pipefail
 cd "$(dirname "$0")/../gdextension"
 
@@ -21,7 +22,12 @@ esac
 build_dir="build/${1:-debug}"
 case "$(uname -s)" in
 	MINGW* | MSYS* | CYGWIN*)
-		cmake -S . -B "$build_dir" -G "Visual Studio 17 2022" -A x64 -DGODOTCPP_TARGET="$target"
+		vs_gen="${SFX_VS_GENERATOR-Visual Studio 17 2022}"
+		if [ -n "$vs_gen" ]; then
+			cmake -S . -B "$build_dir" -G "$vs_gen" -A x64 -DGODOTCPP_TARGET="$target"
+		else
+			cmake -S . -B "$build_dir" -A x64 -DGODOTCPP_TARGET="$target"
+		fi
 		;;
 	*)
 		if command -v ninja >/dev/null 2>&1; then generator=Ninja; else generator="Unix Makefiles"; fi

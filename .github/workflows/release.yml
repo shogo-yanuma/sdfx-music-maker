@@ -1,0 +1,162 @@
+# Windows 版と macOS 版をビルドする。
+# - v で始まるタグ（v0.4.0 など）を push すると、両方を作って GitHub Releases に「下書き」で載せる。
+#   リリースノートを書いて「Publish」するのは手で行う（勝手に公開しない）。
+# - Actions の画面の「Run workflow」で手動でも動かせる。そのときはリリースを作らず、zip を Artifacts に置くだけ。
+name: Build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: "4.8"
+  GODOT_URL: https://github.com/godotengine/godot/releases/download/4.8-stable
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            os: windows-latest
+            preset: Windows Desktop
+            export_path: dist/SDFX Music Maker.exe
+          - platform: macos
+            os: macos-latest
+            preset: macOS
+            export_path: dist/SDFX Music Maker.app
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: タグと config/version が同じか確かめる
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          ver=$(sed -n 's/^config\/version="\(.*\)"/\1/p' project.godot)
+          if [ "v$ver" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::タグ $GITHUB_REF_NAME と project.godot の config/version ($ver) が違います"
+            exit 1
+          fi
+
+      - name: 音声エンジン（GDExtension）をビルド
+        env:
+          SFX_VS_GENERATOR: "" # 入っている Visual Studio を CMake に選ばせる
+        run: tools/build_engine.sh release
+
+      - name: Godot と書き出しテンプレートを取ってくる（キャッシュ）
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/godot
+          key: godot-${{ env.GODOT_VERSION }}-${{ matrix.platform }}-v1
+
+      - name: Godot をダウンロード
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        env:
+          GODOT_DIR: ${{ runner.temp }}/godot
+        run: |
+          GODOT_DIR=$(cygpath -u "$GODOT_DIR" 2>/dev/null || echo "$GODOT_DIR")
+          mkdir -p "$GODOT_DIR"
+          cd "$GODOT_DIR"
+          if [ "${{ matrix.platform }}" = windows ]; then
+            editor=Godot_v${GODOT_VERSION}-stable_win64.exe.zip
+            want="templates/version.txt templates/windows_release_x86_64.exe"
+          else
+            editor=Godot_v${GODOT_VERSION}-stable_macos.arm64.zip
+            want="templates/version.txt templates/macos.zip"
+          fi
+          curl -fsSL -o editor.zip "$GODOT_URL/$editor"
+          curl -fsSL -o templates.tpz "$GODOT_URL/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          python - $want <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile("editor.zip") as z:
+              z.extractall("editor")
+          with zipfile.ZipFile("templates.tpz") as z:
+              for name in sys.argv[1:]:
+                  z.extract(name, ".")
+          PY
+          rm editor.zip templates.tpz
+          ls -R editor templates | head -20
+
+      - name: 書き出しテンプレートを置く
+        env:
+          GODOT_DIR: ${{ runner.temp }}/godot
+        run: |
+          GODOT_DIR=$(cygpath -u "$GODOT_DIR" 2>/dev/null || echo "$GODOT_DIR")
+          if [ "${{ matrix.platform }}" = windows ]; then
+            dest="$(cygpath -u "$APPDATA")/Godot/export_templates/${GODOT_VERSION}.stable"
+            godot=$(ls "$GODOT_DIR"/editor/*_console.exe)
+          else
+            dest="$HOME/Library/Application Support/Godot/export_templates/${GODOT_VERSION}.stable"
+            godot="$GODOT_DIR/editor/Godot.app/Contents/MacOS/Godot"
+            chmod +x "$godot"
+          fi
+          mkdir -p "$dest"
+          cp "$GODOT_DIR"/templates/* "$dest/"
+          echo "GODOT=$godot" >> "$GITHUB_ENV"
+
+      - name: 書き出し
+        run: |
+          mkdir -p dist
+          "$GODOT" --headless --path . --import || true
+          "$GODOT" --headless --path . --export-release "${{ matrix.preset }}" "${{ matrix.export_path }}"
+          ls -la dist
+
+      - name: 起動して確かめる（ヘッドレスで数秒動かす）
+        run: |
+          if [ "${{ matrix.platform }}" = windows ]; then
+            exe="dist/SDFX Music Maker.exe"
+          else
+            exe="dist/SDFX Music Maker.app/Contents/MacOS/SDFX Music Maker"
+          fi
+          "$exe" --headless --quit-after 300 > smoke.log 2>&1 || true
+          cat smoke.log
+          if grep -E "SCRIPT ERROR|Can't open dynamic library|Failed to load GDExtension|GDExtension dynamic library not found" smoke.log; then
+            echo "::error::書き出したアプリの起動でエラーが出ました"
+            exit 1
+          fi
+
+      - name: zip にまとめる
+        run: |
+          zip=$(python tools/package_release.py ${{ matrix.platform }})
+          echo "ZIP=$zip" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: ${{ env.ZIP }}
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # リリースの下書きを作る
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: リリースの下書きを作る
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la out
+          gh release create "$GITHUB_REF_NAME" out/*.zip --repo "$GITHUB_REPOSITORY" --draft \
+            --title "SDFX Music Maker ${GITHUB_REF_NAME#v}" \
+            --notes "（リリースノートを書いてから Publish する）"
