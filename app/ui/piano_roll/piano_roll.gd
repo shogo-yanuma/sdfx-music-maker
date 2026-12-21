@@ -32,6 +32,8 @@ var _arp_gate: HSlider
 var _arp_gate_label: Label
 var _arp_oct: OptionButton
 var _arp_gate_old := -1.0
+var _layer_button: Button ## 重ねて鳴らすチャンネルを選ぶ（押すと一覧のメニュー）
+var _layer_menu: PopupMenu
 var _loop_clear: Button
 var _hscroll: HScrollBar
 var _vscroll: VScrollBar
@@ -104,6 +106,17 @@ func _ready() -> void:
 	_arp_button.toggle_mode = true
 	_arp_button.toggled.connect(func(on: bool) -> void: _arp_row.visible = on)
 	bar.add_child(_arp_button)
+	_layer_button = _make_button("⧉ 重ねる", "このチャンネルに、別のチャンネルの音を重ねる（ピアノにシンセを足す など）。\n" +
+		"このチャンネルのノートや鍵盤の演奏で、選んだチャンネルも同じ音を鳴らす。\n" +
+		"音量・パン・ミキサーのトラック・アルペジエーターは、重ねたチャンネルのものが使われる（ミュートするとその音だけ消える）")
+	_layer_menu = PopupMenu.new()
+	_layer_menu.hide_on_checkable_item_selection = false # 続けて何個でも選べる
+	_layer_menu.id_pressed.connect(toggle_layer)
+	_layer_button.add_child(_layer_menu)
+	_layer_button.pressed.connect(func() -> void:
+		_fill_layer_menu()
+		UiUtil.popup_at_mouse(_layer_menu, _layer_button))
+	bar.add_child(_layer_button)
 
 	var hint := Label.new()
 	hint.text = "右: 削除  Shift+ドラッグ: 複製  Ctrl+ドラッグ: 範囲選択  ↑↓: 移調  ←→: ずらす  Alt+クリック: 和音を試聴  Ctrl+ホイール: ズーム"
@@ -251,6 +264,52 @@ func _refresh_arp() -> void:
 	_arp_gate.editable = ch.arp_on
 
 
+## 重ねるチャンネルの一覧（今のチャンネル以外。チェックが付いているものを重ねる）
+func _fill_layer_menu() -> void:
+	_layer_menu.clear()
+	var ch := ProjectMgr.selected_channel()
+	if ch == null:
+		return
+	for c in ProjectMgr.project.channels:
+		if c == ch:
+			continue
+		_layer_menu.add_icon_check_item(_icon(c.color), c.name + ("（ミュート中）" if c.muted else ""), c.id)
+		_layer_menu.set_item_checked(_layer_menu.item_count - 1, ch.layers.has(c.id))
+	if _layer_menu.item_count == 0:
+		_layer_menu.add_item("（重ねられるチャンネルがありません）")
+		_layer_menu.set_item_disabled(0, true)
+
+
+## 選んでいるチャンネルに、p_id のチャンネルを重ねる / 外す
+func toggle_layer(p_id: int) -> void:
+	var ch := ProjectMgr.selected_channel()
+	var other := ProjectMgr.project.find_channel(p_id)
+	if ch == null or other == null or other == ch:
+		return
+	var layers := ch.layers.duplicate() # Undo の履歴と同じ配列を書き換えない
+	if layers.has(p_id):
+		layers.erase(p_id)
+		ProjectMgr.update_channel(ch, {"layers": layers}, "重ねるのをやめる: " + other.name)
+	else:
+		layers.append(p_id)
+		ProjectMgr.update_channel(ch, {"layers": layers}, "重ねる: " + other.name)
+	if _layer_menu.visible:
+		_fill_layer_menu()
+
+
+func _refresh_layers() -> void:
+	var ch := ProjectMgr.selected_channel()
+	var names := []
+	if ch:
+		for c in ProjectMgr.project.layer_channels(ch):
+			names.append(c.name)
+	_layer_button.disabled = ch == null
+	if names.size() > 2:
+		names = [names[0], "ほか %d" % (names.size() - 1)]
+	_layer_button.text = "⧉ 重ねる: " + " + ".join(names) if not names.is_empty() else "⧉ 重ねる"
+	_layer_button.add_theme_color_override("font_color", AppTheme.ACCENT if not names.is_empty() else AppTheme.TEXT)
+
+
 func _refresh_tools() -> void:
 	_tool_draw.set_pressed_no_signal(view.tool == PianoRollView.Tool.DRAW)
 	_tool_select.set_pressed_no_signal(view.tool == PianoRollView.Tool.SELECT)
@@ -283,6 +342,7 @@ func _apply_snap() -> void:
 
 func _refresh_header() -> void:
 	_refresh_arp()
+	_refresh_layers()
 	# チャンネルの一覧（色・名前と、今のパターンにノートがあれば ♪）
 	var used := {}
 	var pat := ProjectMgr.current_pattern()

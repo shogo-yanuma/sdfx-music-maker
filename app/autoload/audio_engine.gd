@@ -229,11 +229,14 @@ func get_display_tick() -> float:
 # 試聴
 # ------------------------------------------------------------
 
-## p_length_ticks < 0 なら 8 分音符、p_velocity < 0 なら 1.0（チャンネル音量は常に掛かる）
+## p_length_ticks < 0 なら 8 分音符、p_velocity < 0 なら 1.0（チャンネル音量は常に掛かる）。重ねたチャンネルも一緒に鳴らす
 func preview_channel(p_channel: ChannelData, p_key := 60, p_length_ticks := -1, p_velocity := -1.0, p_reverse := false) -> void:
 	var length := p_length_ticks if p_length_ticks >= 0 else ProjectMgr.project.ppq / 2
 	var vel := p_velocity if p_velocity >= 0.0 else 1.0
-	stream.preview_note(p_channel.id, p_key, vel * p_channel.volume, length, p_channel.mixer_track, vel, p_reverse)
+	var list: Array[ChannelData] = [p_channel]
+	list.append_array(ProjectMgr.project.layer_channels(p_channel))
+	for ch in list:
+		stream.preview_note(ch.id, p_key, vel * ch.volume, length, ch.mixer_track, vel, p_reverse)
 
 
 ## シンセのプリセットを、チャンネルを作らずに 1 拍鳴らす（ベースは低い音で）

@@ -19,7 +19,7 @@ static func compile_pattern(p_project: SongProject, p_pattern: PatternData) -> A
 	var cut := cut_at_pattern_end()
 	for n in p_pattern.notes:
 		if n.tick < limit:
-			_append(events, channels, n, 0, false, limit - n.tick if cut else -1)
+			_append(events, channels, n, 0, {}, limit - n.tick if cut else -1)
 	return events
 
 
@@ -44,7 +44,7 @@ static func compile_song(p_project: SongProject) -> Array:
 			var rep_end := mini(clip_len, offset + pat_len) # この繰り返しの終わり（クリップの先頭から）
 			for n in pat.notes:
 				if n.tick < pat_len and offset + n.tick < clip_len:
-					_append(events, channels, n, clip.start_tick + offset, auto_volume.has(n.channel_id), rep_end - offset - n.tick if cut else -1)
+					_append(events, channels, n, clip.start_tick + offset, auto_volume, rep_end - offset - n.tick if cut else -1)
 			offset += pat_len
 	return events
 
@@ -100,30 +100,33 @@ static func automated_volume_channels(p_project: SongProject) -> Dictionary:
 	return r
 
 
-## 鳴らすチャンネルだけを返す。ソロが 1 つでもあればソロのチャンネルだけ、なければミュート以外
+## 鳴らすチャンネルだけを返す（チャンネル id -> 鳴らす ChannelData の配列。先頭が自分、続けて重ねたチャンネル）。
+## ソロが 1 つでもあればソロのチャンネルだけ、なければミュート以外。
+## 重ねたチャンネルは、元のチャンネルが鳴るなら、ミュートしていない限り鳴る（ソロにしていなくても）
 static func _channel_map(p_project: SongProject) -> Dictionary:
 	var any_solo := p_project.channels.any(func(c: ChannelData) -> bool: return c.solo)
 	var m := {}
 	for c in p_project.channels:
 		if (c.solo if any_solo else not c.muted):
-			m[c.id] = c
+			var list: Array[ChannelData] = [c]
+			list.append_array(p_project.layer_channels(c))
+			m[c.id] = list
 	return m
 
 
-## p_max_length >= 0 なら、ノートの長さをそこまでに切る（パターンの終わりを越えない）
-static func _append(r_events: Array, p_channels: Dictionary, p_note: NoteData, p_offset: int, p_volume_automated := false, p_max_length := -1) -> void:
-	var ch: ChannelData = p_channels.get(p_note.channel_id)
-	if ch == null:
-		return
-	r_events.append({
-		"tick": p_offset + p_note.tick,
-		"length": mini(p_note.length, p_max_length) if p_max_length > 0 else p_note.length,
-		"sample": ch.id,
-		"key": p_note.key,
-		"velocity": p_note.velocity * (1.0 if p_volume_automated else ch.volume),
-		"note_velocity": p_note.velocity, # マルチサンプルの強さの層を選ぶ（チャンネル音量を含めない）
-		"reverse": p_note.reverse,
-		"pan": ch.pan,
-		"channel": ch.id,
-		"track": ch.mixer_track,
-	})
+## p_max_length >= 0 なら、ノートの長さをそこまでに切る（パターンの終わりを越えない）。
+## p_auto_volume: 音量をオートメーションで動かすチャンネル id（エンジン側で音量を掛けるので velocity に含めない）
+static func _append(r_events: Array, p_channels: Dictionary, p_note: NoteData, p_offset: int, p_auto_volume := {}, p_max_length := -1) -> void:
+	for ch: ChannelData in p_channels.get(p_note.channel_id, []):
+		r_events.append({
+			"tick": p_offset + p_note.tick,
+			"length": mini(p_note.length, p_max_length) if p_max_length > 0 else p_note.length,
+			"sample": ch.id,
+			"key": p_note.key,
+			"velocity": p_note.velocity * (1.0 if p_auto_volume.has(ch.id) else ch.volume),
+			"note_velocity": p_note.velocity, # マルチサンプルの強さの層を選ぶ（チャンネル音量を含めない）
+			"reverse": p_note.reverse,
+			"pan": ch.pan,
+			"channel": ch.id,
+			"track": ch.mixer_track,
+		})

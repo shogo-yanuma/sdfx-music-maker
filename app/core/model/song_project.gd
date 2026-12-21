@@ -67,6 +67,16 @@ func find_channel(p_id: int) -> ChannelData:
 	return null
 
 
+## p_channel に重ねて鳴らすチャンネル（今あるもの・自分以外・ミュートしていないもの。1 段だけで、重ねた先の重ねは見ない）
+func layer_channels(p_channel: ChannelData) -> Array[ChannelData]:
+	var r: Array[ChannelData] = []
+	for id in p_channel.layers:
+		var c := find_channel(int(id))
+		if c and c != p_channel and not c.muted and not r.has(c):
+			r.append(c)
+	return r
+
+
 func find_automation(p_id: int) -> AutomationData:
 	for a in automations:
 		if a.id == p_id:

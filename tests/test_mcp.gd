@@ -99,6 +99,11 @@ func _test_build_song() -> void:
 	_check(bad_preset.has("__error"), "知らないプリセットはエラー")
 	var smp := await _tool("add_channel", {"kind": "sample", "name": "Kick2", "sample_path": "res://samples/kit_basic/kick.wav"})
 	_check(pm.project.find_channel(int(smp.channel_id)) != null, "add_channel: サンプル")
+	var lay := await _tool("update_channel", {"channel_id": wob.id, "layers": [int(smp.channel_id)]})
+	_check(wob.layers == [int(smp.channel_id)] and lay.layers.map(func(v) -> int: return int(v)) == [int(smp.channel_id)], "update_channel: 重ねるチャンネル")
+	var bad_layer := await _tool("update_channel", {"channel_id": wob.id, "layers": [wob.id]})
+	_check(bad_layer.has("__error") and wob.layers.size() == 1, "自分は重ねられない")
+	await _tool("update_channel", {"channel_id": wob.id, "layers": []})
 
 	var syn := await _tool("set_synth", {"channel_id": wob.id, "params": {"cutoff": 800.0, "nonsense": 1}})
 	_check(is_equal_approx(wob.synth.cutoff, 800.0) and syn.unknown_params == ["nonsense"], "set_synth: パラメータと知らない名前の報告")

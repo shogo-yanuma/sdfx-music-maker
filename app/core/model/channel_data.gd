@@ -60,6 +60,10 @@ var arp_rate := 2 ## ARP_RATES の番号（既定は 1/16）
 var arp_gate := 0.5 ## 1 音の長さ（1 歩に対する割合 0.05..1）
 var arp_octaves := 1 ## 1..4（2 なら 1 オクターブ上まで広げる）
 
+## 重ねて鳴らすチャンネルの id（FL Studio の Layer）。このチャンネルのノート・鍵盤の演奏で、これらも同じ音を鳴らす。
+## 音量・パン・ミキサーのトラック・アルペジエーターは重ねた先のものを使う。書き換えるときは丸ごと差し替える
+var layers: Array = []
+
 var tune_on := false ## 音程補正（ケロケロボイス）。声の音程を、音階の一番近い音に吸い付かせる
 var tune_key := 0 ## 主音（0 = C … 11 = B）
 var tune_scale := "chromatic" ## TUNE_SCALES の名前
@@ -145,6 +149,7 @@ func to_dict(p_project_dir: String) -> Dictionary:
 		"synth": _snapped_synth() if is_synth() else {},
 		"edit": _edit_dict() if has_edits() else {},
 		"arp": _arp_dict(),
+		"layers": layers.duplicate(),
 	}
 
 
@@ -201,6 +206,11 @@ static func from_dict(d: Dictionary, p_project_dir: String) -> ChannelData:
 		c.arp_rate = clampi(int(arp.get("arp_rate", 2)), 0, ARP_RATES.size() - 1)
 		c.arp_gate = clampf(float(arp.get("arp_gate", 0.5)), 0.05, 1.0)
 		c.arp_octaves = clampi(int(arp.get("arp_octaves", 1)), 1, 4)
+	var ly = d.get("layers", [])
+	if typeof(ly) == TYPE_ARRAY:
+		for v in ly:
+			if (typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT) and not c.layers.has(int(v)) and int(v) != c.id:
+				c.layers.append(int(v))
 	var ed = d.get("edit", {})
 	if typeof(ed) == TYPE_DICTIONARY:
 		c.sample_start = clampf(float(ed.get("sample_start", 0.0)), 0.0, 1.0)

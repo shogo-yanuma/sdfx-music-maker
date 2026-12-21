@@ -32,8 +32,9 @@ func definitions() -> Array:
 		_def("set_tempo", "曲のテンポ（BPM）を変える", {"bpm": {"type": "number"}}, ["bpm"]),
 		_def("add_channel", "チャンネル（楽器）を追加する。kind=synth はシンセ（preset で音色）、kind=sample はサンプル（sample_path は get_catalog の samples・orchestra（生楽器）か WAV / SFZ の絶対パス）。シンセは空いているミキサートラックに自動で送られる",
 			{"kind": {"type": "string", "enum": ["synth", "sample"]}, "name": {"type": "string"}, "preset": {"type": "string"}, "sample_path": {"type": "string"}}, ["kind", "name"]),
-		_def("update_channel", "チャンネルの名前・音量（0..1.25）・パン（-1..1）・ミュート・ミキサートラック（0 = マスター, 1..32）を変える",
-			{"channel_id": {"type": "integer"}, "name": {"type": "string"}, "volume": {"type": "number"}, "pan": {"type": "number"}, "muted": {"type": "boolean"}, "mixer_track": {"type": "integer"}}, ["channel_id"]),
+		_def("update_channel", "チャンネルの名前・音量（0..1.25）・パン（-1..1）・ミュート・ミキサートラック（0 = マスター, 1..32）・重ねるチャンネル（layers: このチャンネルのノートで一緒に鳴らすチャンネル id の配列）を変える",
+			{"channel_id": {"type": "integer"}, "name": {"type": "string"}, "volume": {"type": "number"}, "pan": {"type": "number"}, "muted": {"type": "boolean"}, "mixer_track": {"type": "integer"},
+				"layers": {"type": "array", "items": {"type": "integer"}}}, ["channel_id"]),
 		_def("remove_channel", "チャンネルを消す（全パターンのそのチャンネルのノートも消える）", {"channel_id": {"type": "integer"}}, ["channel_id"]),
 		_def("set_synth", "シンセのチャンネルの音色を変える。preset で丸ごと入れ替えてから、params（パラメータ名 → 値）を個別に変える",
 			{"channel_id": {"type": "integer"}, "preset": {"type": "string"}, "params": {"type": "object"}}, ["channel_id"]),
@@ -132,7 +133,7 @@ func _t_get_project(_a: Dictionary) -> Dictionary:
 	var chans := []
 	for c in p.channels:
 		var d := {"id": c.id, "name": c.name, "kind": "synth" if c.is_synth() else "sample", "volume": snappedf(c.volume, 0.001),
-			"pan": snappedf(c.pan, 0.001), "muted": c.muted, "mixer_track": c.mixer_track}
+			"pan": snappedf(c.pan, 0.001), "muted": c.muted, "mixer_track": c.mixer_track, "layers": c.layers.duplicate()}
 		if not c.is_synth():
 			d["sample_path"] = c.sample_path
 		chans.append(d)
@@ -281,13 +282,22 @@ func _t_update_channel(a: Dictionary) -> Dictionary:
 		vals["volume"] = clampf(float(a.volume), 0.0, 1.25)
 	if a.has("pan"):
 		vals["pan"] = clampf(float(a.pan), -1.0, 1.0)
+	if a.get("layers") is Array:
+		var ly := []
+		for v in a.layers:
+			var other := ProjectMgr.project.find_channel(int(v))
+			if other == null or other == ch:
+				return {"error": "重ねられないチャンネルです: %s" % str(v)}
+			if not ly.has(other.id):
+				ly.append(other.id)
+		vals["layers"] = ly
 	if not vals.is_empty():
 		ProjectMgr.update_channel(ch, vals)
 	if a.has("muted"):
 		ProjectMgr.set_channel_muted(ch, bool(a.muted))
 	if a.has("mixer_track"):
 		ProjectMgr.set_channel_mixer_track(ch, clampi(int(a.mixer_track), 0, SongProject.MIXER_TRACKS - 1))
-	return {"channel_id": ch.id, "name": ch.name, "volume": ch.volume, "pan": ch.pan, "muted": ch.muted, "mixer_track": ch.mixer_track}
+	return {"channel_id": ch.id, "name": ch.name, "volume": ch.volume, "pan": ch.pan, "muted": ch.muted, "mixer_track": ch.mixer_track, "layers": ch.layers.duplicate()}
 
 
 func _t_remove_channel(a: Dictionary) -> Dictionary:
