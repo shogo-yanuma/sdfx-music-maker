@@ -9,6 +9,12 @@
 
 ![SDFX Music Maker の画面（macOS）](docs/images/screenshot.png)
 
+## ダウンロード
+
+ビルド済みのアプリは [Tags](https://github.com/shogo-yanuma/sdfx-music-maker/tags) から。
+版のリリースを開き、Windows（`...-windows-x86_64.zip`）か macOS（`...-macos-universal.zip`）の zip を展開して起動する（アプリを配っているのは 0.3.0 から）。
+開き方と、警告が出たときの対処は各リリースの説明にある。
+
 ## セットアップ
 
 ```bash
