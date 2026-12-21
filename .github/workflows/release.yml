@@ -35,11 +35,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -55,11 +55,14 @@ jobs:
       - name: 音声エンジン（GDExtension）をビルド
         env:
           SFX_VS_GENERATOR: "" # 入っている Visual Studio を CMake に選ばせる
-        run: tools/build_engine.sh release
+        # release は書き出したアプリ用、debug は Godot エディタ（読み込み・書き出し）用
+        run: |
+          tools/build_engine.sh release
+          tools/build_engine.sh debug
 
       - name: Godot と書き出しテンプレートを取ってくる（キャッシュ）
         id: godot-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/godot
           key: godot-${{ env.GODOT_VERSION }}-${{ matrix.platform }}-v1
@@ -112,9 +115,14 @@ jobs:
       - name: 書き出し
         run: |
           mkdir -p dist
-          "$GODOT" --headless --path . --import || true
-          "$GODOT" --headless --path . --export-release "${{ matrix.preset }}" "${{ matrix.export_path }}"
+          "$GODOT" --headless --path . --import > import.log 2>&1 || true
+          "$GODOT" --headless --path . --export-release "${{ matrix.preset }}" "${{ matrix.export_path }}" > export.log 2>&1 || { cat import.log export.log; exit 1; }
+          cat import.log export.log
           ls -la dist
+          if grep -E "SCRIPT ERROR|GDExtension dynamic library not found|Error loading extension" export.log; then
+            echo "::error::書き出しのときにエラーが出ました（上のログ）"
+            exit 1
+          fi
 
       - name: 起動して確かめる（ヘッドレスで数秒動かす）
         run: |
@@ -135,7 +143,7 @@ jobs:
           zip=$(python tools/package_release.py ${{ matrix.platform }})
           echo "ZIP=$zip" >> "$GITHUB_ENV"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.platform }}
           path: ${{ env.ZIP }}
@@ -148,7 +156,7 @@ jobs:
     permissions:
       contents: write # リリースの下書きを作る
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: out
           merge-multiple: true
