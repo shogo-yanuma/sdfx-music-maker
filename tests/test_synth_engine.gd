@@ -1,4 +1,4 @@
-extends SceneTree
+extends TestBase
 ## エンジンのシンセをオフライン描画で検証する（音程・ゲートとリリース・フィルター・ユニゾン・LFO・モノとグライド）。
 ## 実行: Godot --headless --path . -s res://tests/test_synth_engine.gd
 
@@ -8,10 +8,8 @@ const BPM := 120.0
 const FRAMES_PER_BEAT := 22050
 const ID := 5
 
-var _failed := 0
 
-
-func _initialize() -> void:
+func _run() -> void:
 	_test_catalog()
 	_test_pitch()
 	_test_gate_release()
@@ -24,16 +22,6 @@ func _initialize() -> void:
 	_test_preview_ends()
 	_test_live_notes()
 	_test_presets_sound()
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 ## サイン波 1 本・フィルター全開・サステイン 1 の素直な音色を基準にする

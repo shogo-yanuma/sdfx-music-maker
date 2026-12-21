@@ -233,9 +233,7 @@ func get_display_tick() -> float:
 func preview_channel(p_channel: ChannelData, p_key := 60, p_length_ticks := -1, p_velocity := -1.0, p_reverse := false) -> void:
 	var length := p_length_ticks if p_length_ticks >= 0 else ProjectMgr.project.ppq / 2
 	var vel := p_velocity if p_velocity >= 0.0 else 1.0
-	var list: Array[ChannelData] = [p_channel]
-	list.append_array(ProjectMgr.project.layer_channels(p_channel))
-	for ch in list:
+	for ch in ProjectMgr.project.sounding_channels(p_channel):
 		stream.preview_note(ch.id, p_key, vel * ch.volume, length, ch.mixer_track, vel, p_reverse)
 
 

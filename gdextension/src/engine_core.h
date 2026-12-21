@@ -260,6 +260,9 @@ private:
 			bool p_one_shot, double p_release_sec, int p_offset, double p_ticks_per_frame);
 	void trigger_multi(const NoteEvent &p_note, const MultiSampleData &p_multi, int p_offset, double p_ticks_per_frame);
 	void render_voices(int p_frames);
+	// RELEASE_SEC で 1 から 0 まで下げるときの 1 フレームの減り（停止・ループの切れ目・パターンの終わりで音を切る）
+	float quick_release_step() const { return (float)(1.0 / (RELEASE_SEC * mix_rate.load())); }
+	void fade_out_all();
 
 	// ---- アルペジエーター（オーディオスレッドのみ）----
 	// 位置は arp_clock（止まっている間も進む、通しのフレーム数）で数える

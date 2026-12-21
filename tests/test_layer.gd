@@ -1,28 +1,15 @@
-extends SceneTree
+extends TestBase
 ## チャンネルを重ねる（レイヤー）: 曲の展開（ミュート・ソロ・1 段だけ・音量のオートメーション）、保存、
 ## 鍵盤の演奏と試聴、書き出しの音、ピアノロールの「⧉ 重ねる」と Undo。
 ## 実行: Godot --headless --path . -s res://tests/test_layer.gd
 
 const RATE := 44100
 
-var _failed := 0
 var pm
 var um
 var live
 var engine
 var main: Control
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -39,15 +26,6 @@ func _run() -> void:
 	await _test_live()
 	await _test_ui()
 	_test_export()
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
-
-
-func _wait_until(p_cond: Callable, p_timeout := 3.0) -> void:
-	var t := 0.0
-	while not p_cond.call() and t < p_timeout:
-		await create_timer(0.05).timeout
-		t += 0.05
 
 
 func _chan(p_id: int, p_volume: float, p_track: int) -> ChannelData:
@@ -147,6 +125,7 @@ func _test_live() -> void:
 	live.release_all()
 	pm.update_channel(pad, {"muted": false})
 	_check(p.layer_channels(piano) == ([pad] as Array[ChannelData]), "layer_channels")
+	_check(p.sounding_channels(piano) == ([piano, pad] as Array[ChannelData]), "sounding_channels は自分が先頭")
 
 
 func _test_ui() -> void:

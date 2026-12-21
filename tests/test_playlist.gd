@@ -1,27 +1,14 @@
-extends SceneTree
+extends TestBase
 ## プレイリストの操作 → モデル → Undo、ソングの開始位置・ループ範囲・トラックのミュートを確かめる。
 ## 実行: Godot --headless --path . -s res://tests/test_playlist.gd
 ## （autoload を参照する UI クラスは型注釈に書かない。CLAUDE.md 参照）
 
-var _failed := 0
 var pm
 var um
 var engine
 var view
 var main: Control
 var bar := 384
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -51,9 +38,6 @@ func _run() -> void:
 	_test_split_join()
 	await _test_song_playback()
 	_test_save_roundtrip()
-
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
 
 
 func _pos(tick: float, track: int) -> Vector2:
@@ -179,7 +163,6 @@ func _test_select_pattern_by_click() -> void:
 	_btn(MOUSE_BUTTON_LEFT, true, _pos(bar * 4 + 10, 3))
 	_btn(MOUSE_BUTTON_LEFT, false, _pos(bar * 4 + 10, 3))
 	_check(pm.current_pattern_id == pm.project.patterns[0].id, "Pattern 1 のクリップをクリック → Pattern 1 が選択される")
-
 
 
 func _test_pattern_order_color() -> void:
@@ -505,13 +488,6 @@ func _test_song_playback() -> void:
 	await _wait_until(func() -> bool: return absf(engine.stream.get_position_tick() - bar * 2) < 1.0)
 	_check(absf(engine.stream.get_position_tick() - bar * 2) < 1.0, "停止で開始位置に戻る")
 	engine.set_play_mode(engine.PlayMode.PATTERN)
-
-
-func _wait_until(p_cond: Callable, p_timeout := 3.0) -> void:
-	var t := 0.0
-	while not p_cond.call() and t < p_timeout:
-		await create_timer(0.05).timeout
-		t += 0.05
 
 
 func _test_save_roundtrip() -> void:

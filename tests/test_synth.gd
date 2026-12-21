@@ -1,27 +1,14 @@
-extends SceneTree
+extends TestBase
 ## シンセのチャンネル: 追加・編集画面のつまみ → Undo、プリセット、保存と読み込み、再生（メーター）を確かめる。
 ## 実行: Godot --headless --path . -s res://tests/test_synth.gd
 ## （autoload を参照する UI クラスは型注釈に書かない。CLAUDE.md 参照）
 
-var _failed := 0
 var pm
 var um
 var engine
 var main: Control
 var editor
 var rack
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -45,9 +32,6 @@ func _run() -> void:
 	_test_save_roundtrip(ch)
 	_test_replace_with_sample(ch)
 	_test_undo_add()
-
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
 
 
 func _btn(target: Control, pressed: bool, pos: Vector2) -> void:

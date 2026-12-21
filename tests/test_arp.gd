@@ -1,4 +1,4 @@
-extends SceneTree
+extends TestBase
 ## アルペジエーター: エンジンの刻み（並び方・速さ・長さ・オクターブ・曲の拍にそろう・止まっているときの鍵盤）、
 ## チャンネルの設定・保存・書き出し、ピアノロールの設定の行と Undo。
 ## 実行: Godot --headless --path . -s res://tests/test_arp.gd
@@ -9,22 +9,9 @@ const BPM := 120.0
 const STEP := RATE / 8 ## 120BPM の 1/16 = 0.125 秒
 const ID := 5
 
-var _failed := 0
 var pm
 var um
 var main: Control
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -37,8 +24,6 @@ func _run() -> void:
 	um = root.get_node("UndoMgr")
 	await process_frame
 	await _test_ui()
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
 
 
 ## サイン波・アタックの速い素直な音（高さを測りやすい）

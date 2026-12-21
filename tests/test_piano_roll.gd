@@ -1,25 +1,12 @@
-extends SceneTree
+extends TestBase
 ## ピアノロールのマウス・キー操作 → モデル → Undo を確かめる。
 ## 実行: Godot --headless --path . -s res://tests/test_piano_roll.gd
 ## （autoload を参照する UI クラスは型注釈に書かない。CLAUDE.md 参照）
 
-var _failed := 0
 var pm
 var um
 var view
 var main: Control
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -57,9 +44,6 @@ func _run() -> void:
 	_test_zoom()
 	_test_channel_switch()
 	await _test_loop(piano)
-
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
 
 
 func _pos(tick: float, key: int) -> Vector2:
@@ -219,7 +203,6 @@ func _test_box_select_delete() -> void:
 	_check(view.selection.size() == _notes().size(), "Ctrl+A で全選択")
 	_key(KEY_ESCAPE)
 	_check(view.selection.is_empty(), "Esc で選択解除")
-
 
 
 func _test_long_press() -> void:
@@ -464,16 +447,6 @@ func _test_channel_switch() -> void:
 	um.undo()
 	pm.select_channel(kick.id)
 	_check(pick.get_selected_id() == kick.id, "ほかの所で選んでも、一覧が追いかける")
-
-
-## 条件が満たされるまで時間で待つ（ヘッドレスはフレームが速く回るため）
-func _wait_until(p_cond: Callable, p_timeout := 5.0) -> bool:
-	var t0 := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - t0 < p_timeout * 1000.0:
-		if p_cond.call():
-			return true
-		await process_frame
-	return p_cond.call()
 
 
 func _test_loop(p_piano: ChannelData) -> void:

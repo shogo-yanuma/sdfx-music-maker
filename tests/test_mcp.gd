@@ -1,4 +1,4 @@
-extends SceneTree
+extends TestBase
 ## MCP サーバー: JSON-RPC（initialize・tools/list・tools/call）と各ツール、HTTP（POST・Origin・GET）。
 ## 書き出し・保存は tests/out に。
 ## 実行: Godot --headless --path . -s res://tests/test_mcp.gd
@@ -6,25 +6,12 @@ extends SceneTree
 
 const TEST_PORT := 47899
 
-var _failed := 0
 var pm
 var um
 var engine
 var mcp
 var main: Control
 var _id := 0
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -43,8 +30,6 @@ func _run() -> void:
 	await _test_http()
 
 	mcp.stop()
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
 
 
 func _rpc(method: String, params := {}) -> Dictionary:

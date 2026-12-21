@@ -64,6 +64,8 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_sound_packs` | FLAC の読み込み・音源の置き場所の読み替え・zip からの展開（軽量版を除く）・失敗と取り消し・削除・「音源の追加」画面・ブラウザの案内・使っている音源が無い曲の案内（ダウンロードはしない） |
 | `test_ui_main` | メイン画面を組み立て、ステップのドラッグ・ノブ・ドロップ・ソロ・ベロシティ → Undo、起動時に前回のプロジェクトを開く |
 
+- テストは `extends TestBase`（`tests/helpers/test_base.gd`）にして `_run()` だけを書く。`_check` / `_wait_until`、最後の `RESULT: PASS` / `FAIL` と終了は TestBase が行う
+  （`_run` は 1 フレーム後に呼ばれるので autoload を使ってよい。`test_engine_realtime` だけは録音の都合で SceneTree のまま）。
 - テストは最後に `RESULT: PASS` / `FAIL` を出す。出力物は `tests/out/`（git 管理外）。
   補助スクリプトは `tests/helpers/` に置く（`test_` 始まりにすると run_tests.sh が拾ってしまう）。
 - `-s` のテストスクリプトは autoload より先にコンパイルされる。**autoload を参照する UI クラス

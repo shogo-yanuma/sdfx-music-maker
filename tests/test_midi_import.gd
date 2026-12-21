@@ -1,4 +1,4 @@
-extends SceneTree
+extends TestBase
 ## MIDI ファイルの読み込み: 解析（フォーマット 0/1・ランニングステータス・ベロシティ 0）、
 ## パターンへの分割と使い回し、チャンネルの作成、プレイリスト、テンポ、Undo、ダイアログ。
 ## 実行: Godot --headless --path . -s res://tests/test_midi_import.gd
@@ -6,22 +6,9 @@ extends SceneTree
 
 const DIV := 480
 
-var _failed := 0
 var pm
 var um
 var main: Control
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -37,8 +24,6 @@ func _run() -> void:
 	_test_import_new_channels()
 	_test_import_selected_channel()
 	_test_dialog()
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
 
 
 # ------------------------------------------------------------

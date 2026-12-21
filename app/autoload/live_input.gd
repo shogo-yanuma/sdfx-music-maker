@@ -186,9 +186,7 @@ func note_on(p_source: String, p_key: int, p_velocity: float) -> void:
 	# 音量にはチャンネル音量を掛けるが、生楽器の強さの層は素の強さで選ぶ（掛けると弱い録音ばかりになる）。
 	# 重ねたチャンネルも一緒に鳴らす（録音するノートは選んでいるチャンネルの分だけ）
 	var sounding: Array[int] = []
-	var list: Array[ChannelData] = [ch]
-	list.append_array(ProjectMgr.project.layer_channels(ch))
-	for c in list:
+	for c in ProjectMgr.project.sounding_channels(ch):
 		AudioEngine.stream.live_note_on(c.id, p_key, p_velocity * c.volume, c.mixer_track, p_velocity)
 		sounding.append(c.id)
 	_held[p_source] = {"channel_id": ch.id, "sounding": sounding, "key": p_key, "velocity": p_velocity, "start": _record_tick()}

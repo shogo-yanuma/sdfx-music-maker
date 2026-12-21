@@ -1,26 +1,13 @@
-extends SceneTree
+extends TestBase
 ## ボコーダーの一式（声のチャンネル → シンセに歌わせる）: ボタン・トラック分け・仮の和音・Undo・保存・書き出しの音、ミキサーの案内。
 ## エフェクト本体の音は test_mixer_engine で見る。
 ## 実行: Godot --headless --path . -s res://tests/test_vocoder.gd
 
 const RATE := 44100
 
-var _failed := 0
 var pm
 var um
 var main: Control
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -32,8 +19,6 @@ func _run() -> void:
 	um = root.get_node("UndoMgr")
 	await process_frame
 	await _test_build()
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
 
 
 ## 2 秒の声の代わり（倍音のある A3。0.5 秒ごとに鳴ったり止んだり）

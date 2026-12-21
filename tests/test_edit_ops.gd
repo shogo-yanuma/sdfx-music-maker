@@ -1,22 +1,9 @@
-extends SceneTree
+extends TestBase
 ## ProjectMgr の編集操作（チャンネル・パターン・ベロシティ・ソロ）と Undo の検証。
 ## 実行: Godot --headless --path . -s res://tests/test_edit_ops.gd
 
-var _failed := 0
 var pm
 var um
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -29,8 +16,6 @@ func _run() -> void:
 	_test_solo()
 	_test_patterns()
 	_test_velocity()
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
 
 
 func _names() -> Array:

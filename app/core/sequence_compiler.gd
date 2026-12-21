@@ -108,9 +108,7 @@ static func _channel_map(p_project: SongProject) -> Dictionary:
 	var m := {}
 	for c in p_project.channels:
 		if (c.solo if any_solo else not c.muted):
-			var list: Array[ChannelData] = [c]
-			list.append_array(p_project.layer_channels(c))
-			m[c.id] = list
+			m[c.id] = p_project.sounding_channels(c)
 	return m
 
 

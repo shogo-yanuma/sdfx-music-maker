@@ -1,13 +1,6 @@
-extends SceneTree
+extends TestBase
 ## データモデル・保存/読み込み・シーケンス展開・Undo/Redo の検証。
 ## 実行: Godot --headless --path . -s res://tests/test_project.gd
-
-var _failed := 0
-
-
-func _initialize() -> void:
-	# autoload は _initialize の後に準備されるので、1 フレーム待ってから始める
-	_run.call_deferred()
 
 
 func _run() -> void:
@@ -19,16 +12,6 @@ func _run() -> void:
 	_test_save_and_open()
 	_test_bad_files()
 	_test_recent()
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _test_roundtrip() -> void:

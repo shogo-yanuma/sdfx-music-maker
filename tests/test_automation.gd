@@ -1,28 +1,15 @@
-extends SceneTree
+extends TestBase
 ## オートメーション: 作成（右クリックのメニュー）・曲線の編集と Undo・プレイリストのクリップ・
 ## エンジンへのレーン・再生で値が動くこと・停止で戻ること・保存と読み込み・書き出しへの反映。
 ## 実行: Godot --headless --path . -s res://tests/test_automation.gd
 ## （autoload を参照する UI クラスは型注釈に書かない。CLAUDE.md 参照）
 
-var _failed := 0
 var pm
 var um
 var engine
 var main: Control
 var editor
 var view
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -51,9 +38,6 @@ func _run() -> void:
 	_test_save_roundtrip(a)
 	_test_render_uses_automation(a)
 	_test_delete(a)
-
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
 
 
 func _btn(target: Control, button: MouseButton, pressed: bool, pos: Vector2, ctrl := false) -> void:

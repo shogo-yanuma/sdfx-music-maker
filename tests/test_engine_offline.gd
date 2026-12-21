@@ -1,4 +1,4 @@
-extends SceneTree
+extends TestBase
 ## 音声エンジンをオフライン描画して、発音タイミング・ループ・音程を検証する。
 ## 実行: Godot --headless --path . -s res://tests/test_engine_offline.gd
 
@@ -7,10 +7,8 @@ const PPQ := 96
 const BPM := 120.0
 const FRAMES_PER_BEAT := 22050 # 120BPM / 44.1kHz
 
-var _failed := 0
 
-
-func _initialize() -> void:
+func _run() -> void:
 	_test_timing_and_loop()
 	_test_pitch()
 	_test_release()
@@ -20,16 +18,6 @@ func _initialize() -> void:
 	_test_cut_at_loop()
 	_test_tempo_change_rate()
 	_render_demo()
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _new_engine() -> SfxEngineStream:
@@ -87,7 +75,6 @@ func _test_release() -> void:
 	var out := e.render_offline(RATE * 2, RATE)
 	var len_r := _sounding_length(out)
 	_check(absi(len_r - (11025 + 4410)) <= 4, "長さ %d (期待 約 %d)" % [len_r, 11025 + 4410])
-
 
 
 func _test_live_sample() -> void:

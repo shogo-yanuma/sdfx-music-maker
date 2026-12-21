@@ -1,26 +1,13 @@
-extends SceneTree
+extends TestBase
 ## SFZ（マルチサンプル楽器）: 解析（見出しの上書き・同じ行の opcode・音名・キースイッチ・リリーストリガー）、
 ## 同梱オーケストラ（VSCO 2 CE）とギター・ベース（FreePats。どちらも無い環境では飛ばす）の一覧・表示名、ブラウザからのチャンネル追加・再生・書き出し。
 ## 実行: Godot --headless --path . -s res://tests/test_sfz.gd
 ## （autoload を参照する UI クラスは型注釈に書かない。CLAUDE.md 参照）
 
-var _failed := 0
 var pm
 var um
 var engine
 var main: Control
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -35,8 +22,6 @@ func _run() -> void:
 	await process_frame
 	await _test_channel_and_playback()
 	await _test_freepats()
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
 
 
 func _test_parser() -> void:

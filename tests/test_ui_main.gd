@@ -1,23 +1,9 @@
-extends SceneTree
+extends TestBase
 ## メイン画面を組み立てて、チャンネルラックのマウス操作 → モデル → Undo の流れを確かめる。
 ## 実行: Godot --headless --path . -s res://tests/test_ui_main.gd
 ##
 ## 注意: autoload を参照するクラス（StepRow など）を型として書くと、このスクリプトのコンパイル時点では
 ## autoload がまだ無いためコンパイルに失敗する。UI のクラスは型を付けずに扱うこと。
-
-var _failed := 0
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -165,9 +151,6 @@ func _run() -> void:
 	var lic: String = about.license_text.text
 	_check(lic.count("Xiph.org Foundation") >= 2 and lic.contains("shogo-yanuma") and lic.contains("Godot Engine contributors"), "ライブラリのライセンスが出る (%d 文字)" % lic.length())
 	about.hide()
-
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
 
 
 func _mouse(p_target: Control, p_button: MouseButton, p_pressed: bool, p_x: float) -> void:

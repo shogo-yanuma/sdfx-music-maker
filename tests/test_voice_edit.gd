@@ -1,4 +1,4 @@
-extends SceneTree
+extends TestBase
 ## 歌を 1 音ずつ直す: 音の分かれ方・1 音だけの音程／長さ／タイミング（エンジン）、位置の計算（VoiceNotes）、
 ## 画面（「歌」のタブ）の操作・Undo・保存。
 ## 実行: Godot --headless --path . -s res://tests/test_voice_edit.gd
@@ -8,24 +8,11 @@ const RATE := 44100
 const SUNG := [[0.2, 0.7, 57.3], [0.7, 1.2, 60.2], [1.5, 1.95, 62.0], [1.95, 2.4, 62.0]]
 const SECS := 2.7
 
-var _failed := 0
 var pm
 var um
 var ae
 var main: Control
 var _path := ""
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -41,8 +28,6 @@ func _run() -> void:
 	ae = root.get_node("AudioEngine")
 	await process_frame
 	await _test_ui()
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
 
 
 ## 倍音のある声のような音（ビブラートと、ごく小さな雑音つき）

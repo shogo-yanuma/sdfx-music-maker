@@ -67,6 +67,14 @@ func find_channel(p_id: int) -> ChannelData:
 	return null
 
 
+## p_channel のノート（鍵盤の演奏・試聴）で鳴らすチャンネル: 先頭が自分、続けて重ねたチャンネル。
+## 自分のミュート・ソロは見ない（呼ぶ側で決める）
+func sounding_channels(p_channel: ChannelData) -> Array[ChannelData]:
+	var r: Array[ChannelData] = [p_channel]
+	r.append_array(layer_channels(p_channel))
+	return r
+
+
 ## p_channel に重ねて鳴らすチャンネル（今あるもの・自分以外・ミュートしていないもの。1 段だけで、重ねた先の重ねは見ない）
 func layer_channels(p_channel: ChannelData) -> Array[ChannelData]:
 	var r: Array[ChannelData] = []

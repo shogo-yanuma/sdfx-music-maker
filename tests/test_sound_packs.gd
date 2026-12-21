@@ -1,4 +1,4 @@
-extends SceneTree
+extends TestBase
 ## 追加音源: FLAC の読み込み（エンジン）、音源の置き場所の読み替え、zip からの展開・取り消し・失敗・削除、
 ## 「音源の追加」画面とブラウザの「＋ 音源を追加...」。ダウンロード（ネットワーク）そのものは試さない
 ## （手元で作った zip を install_from_zips で入れる。中身は GitHub のアーカイブと同じ形）。
@@ -8,21 +8,8 @@ extends SceneTree
 const FIXTURE := "res://tests/fixtures/sine_440_660.flac" ## tools/make_test_flac.py が作る。左 440Hz・右 660Hz、振幅 0.5
 const OUT := "res://tests/out/sound_packs/"
 
-var _failed := 0
 var main: Control
 var pm
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -43,9 +30,6 @@ func _run() -> void:
 	await _test_fail_and_cancel()
 	await _test_dialog_and_browser()
 	_test_uninstall()
-
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
 
 
 func _test_flac() -> void:

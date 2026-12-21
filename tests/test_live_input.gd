@@ -1,26 +1,13 @@
-extends SceneTree
+extends TestBase
 ## 鍵盤での演奏と録音（LiveInput）: PC キーボード・MIDI の発音、録音したノート、Undo、ショートカットとの両立。
 ## 実行: Godot --headless --path . -s res://tests/test_live_input.gd
 ## （autoload を参照する UI クラスは型注釈に書かない。CLAUDE.md 参照）
 
-var _failed := 0
 var pm
 var um
 var engine
 var live
 var main: Control
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -41,9 +28,6 @@ func _run() -> void:
 	await _test_count_in()
 	_test_transport_ui()
 
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
-
 
 func _key(code: Key, pressed: bool, ctrl := false) -> void:
 	var ev := InputEventKey.new()
@@ -60,13 +44,6 @@ func _midi(pitch: int, velocity: int, off := false) -> void:
 	ev.pitch = pitch
 	ev.velocity = velocity
 	live._input(ev)
-
-
-func _wait_until(p_cond: Callable, p_timeout := 3.0) -> void:
-	var t := 0.0
-	while not p_cond.call() and t < p_timeout:
-		await create_timer(0.05).timeout
-		t += 0.05
 
 
 func _piano() -> ChannelData:
@@ -120,7 +97,6 @@ func _test_midi() -> void:
 	_midi(65, 100)
 	_midi(65, 0, true)
 	_check(live.held_count() == 0, "ノートオフで離す")
-
 
 
 func _test_velocity_curve() -> void:
@@ -194,7 +170,6 @@ func _test_record() -> void:
 	_check(pat.notes.size() == before, "SONG の再生中は書き込まない")
 	engine.set_play_mode(engine.PlayMode.PATTERN)
 	live.set_recording(false)
-
 
 
 func _test_count_in() -> void:

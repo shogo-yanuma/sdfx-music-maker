@@ -1,4 +1,4 @@
-extends SceneTree
+extends TestBase
 ## マイクの録音: 曲との位置合わせ・無音の切り取り・音量・実際のレートの補正（VoiceRecorder）、
 ## 録音の画面（偽のマイクで）・保存先・チャンネルへの追加・パターン／プレイリストへの配置・Undo。
 ## 本物のマイクは使わない。
@@ -6,7 +6,6 @@ extends SceneTree
 
 const RATE := 44100.0
 
-var _failed := 0
 var pm
 var um
 var engine
@@ -14,18 +13,6 @@ var main: Control
 var dlg
 var mic
 var _dir := ""
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -43,8 +30,6 @@ func _run() -> void:
 	_clean(_dir.path_join("録音"))
 	await process_frame
 	await _test_dialog()
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
 
 
 func _clean(p_dir: String) -> void:
@@ -124,15 +109,6 @@ func _test_recorder() -> void:
 	short.push(_tone(0.1, 0.0, 0.1, 0.5), 0.1)
 	short.finish()
 	_check(short.use_range().y > 0.05 and not short.to_wav(true).is_empty(), "とても短い録音でも壊れない")
-
-
-func _wait_until(p_cond: Callable, p_sec := 10.0) -> bool:
-	var t0 := Time.get_ticks_msec()
-	while not p_cond.call():
-		if Time.get_ticks_msec() - t0 > p_sec * 1000.0:
-			return false
-		await process_frame
-	return true
 
 
 func _record_for(p_seconds: float) -> void:

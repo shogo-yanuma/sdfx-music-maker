@@ -1,4 +1,4 @@
-extends SceneTree
+extends TestBase
 ## 音声エンジンのミキサー（トラックへの振り分け・音量・パン・ミュート・メーター）とエフェクトを
 ## オフライン描画で検証する。
 ## 実行: Godot --headless --path . -s res://tests/test_mixer_engine.gd
@@ -12,10 +12,8 @@ const SINE_5K := 101
 const SINE_60 := 102
 const SINE_LOUD := 103
 
-var _failed := 0
 
-
-func _initialize() -> void:
+func _run() -> void:
 	_make_sines()
 	_test_catalog()
 	_test_routing()
@@ -33,16 +31,6 @@ func _initialize() -> void:
 	_test_bitcrusher()
 	_test_trancegate()
 	_test_effect_state_kept()
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 # ------------------------------------------------------------
@@ -163,7 +151,6 @@ func _test_routing() -> void:
 	e.set_track_params(3, 0.0, 0.0, false)
 	var f3 := e.render_offline(512, RATE)
 	_check(_peak(f3, 0, 8) > 0.05 and _peak(f3, 300, 512) < 1e-6, "音量の変更は 1 ブロックかけてなめらかに 0 へ（クリック防止）")
-
 
 
 func _test_meter() -> void:
@@ -353,7 +340,6 @@ func _test_limiter() -> void:
 	var pk := _peak(f)
 	_check(pk <= 0.5013, "ピークがシーリング -6dB 以下 (%.4f)" % pk)
 	_check(_rms(f, RATE / 4, RATE / 2) > 0.3, "音は残っている")
-
 
 
 ## 窓ごとの RMS の最大 / 最小（揺れの大きさ）

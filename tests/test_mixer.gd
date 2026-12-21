@@ -1,27 +1,14 @@
-extends SceneTree
+extends TestBase
 ## ミキサー画面の操作 → モデル → Undo、エンジンへの反映（メーター）、保存と読み込みを確かめる。
 ## 実行: Godot --headless --path . -s res://tests/test_mixer.gd
 ## （autoload を参照する UI クラスは型注釈に書かない。CLAUDE.md 参照）
 
-var _failed := 0
 var pm
 var um
 var engine
 var main: Control
 var mixer
 var rack
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -49,9 +36,6 @@ func _run() -> void:
 	await _test_meter_and_mute()
 	_test_save_roundtrip()
 	_test_old_file_gets_limiter()
-
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
 
 
 func _strip(i: int):
@@ -149,7 +133,6 @@ func _test_effects() -> void:
 	_check(pm.add_effect(4, "eq") == null and rack._add.disabled, "8 個で満杯")
 	for i in pm.MAX_EFFECTS:
 		um.undo()
-
 
 
 func _test_effect_copy_paste() -> void:

@@ -1,4 +1,4 @@
-extends SceneTree
+extends TestBase
 ## エンジンのオートメーション（再生中に値を動かす）をオフライン描画で検証する。
 ## 実行: Godot --headless --path . -s res://tests/test_automation_engine.gd
 
@@ -9,10 +9,8 @@ const B := 22050 # 1 拍のフレーム数
 const SINE := 100
 const SYN := 7
 
-var _failed := 0
 
-
-func _initialize() -> void:
+func _run() -> void:
 	_make_sine()
 	_test_track_gain()
 	_test_track_pan()
@@ -22,16 +20,6 @@ func _initialize() -> void:
 	_test_channel_volume()
 	_test_only_while_playing()
 	_test_hold_and_missing_target()
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _make_sine() -> void:

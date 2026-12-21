@@ -1,25 +1,12 @@
-extends SceneTree
+extends TestBase
 ## 音声ファイルの書き出し: 曲の描画・OGG と WAV・ファイル名・ソロ・書き出し画面。
 ## 実行: Godot --headless --path . -s res://tests/test_export.gd
 ## 書き出し先は tests/out/export。
 
 const OUT := "res://tests/out/export"
 
-var _failed := 0
 var pm
 var main: Control
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -36,9 +23,6 @@ func _run() -> void:
 	_test_write(frames)
 	_test_solo_in_render()
 	await _test_dialog()
-
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
 
 
 func _clean(p_dir: String) -> void:

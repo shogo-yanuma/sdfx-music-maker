@@ -1,4 +1,4 @@
-extends SceneTree
+extends TestBase
 ## サンプルの編集（非破壊）: エンジンの切り取り・逆再生・音量・ピッチ・チョップ・波形・立ち上がりの検出、
 ## 音程補正（ケロケロ）・画面（サンプルのタブ）の操作・Undo・ピアノロールへの並べ・保存。
 ## 実行: Godot --headless --path . -s res://tests/test_sample_edit.gd
@@ -6,23 +6,10 @@ extends SceneTree
 
 const RATE := 44100
 
-var _failed := 0
 var pm
 var um
 var main: Control
 var _path := ""
-
-
-func _initialize() -> void:
-	_run.call_deferred()
-
-
-func _check(cond: bool, msg: String) -> void:
-	if cond:
-		print("  ok   ", msg)
-	else:
-		_failed += 1
-		print("  FAIL ", msg)
 
 
 func _run() -> void:
@@ -39,8 +26,6 @@ func _run() -> void:
 	await process_frame
 	await _test_ui()
 	await _test_tempo_ui()
-	print("RESULT: ", "PASS" if _failed == 0 else "FAIL (%d)" % _failed)
-	quit(1 if _failed > 0 else 0)
 
 
 ## 声の代わり: 1 秒のファイルに 0.1s / 0.4s / 0.7s から 0.2 秒ずつ、振幅 0.2 / 0.5 / 0.8 の 440Hz（間は無音）

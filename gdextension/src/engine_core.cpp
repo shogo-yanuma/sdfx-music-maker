@@ -239,11 +239,7 @@ void EngineCore::apply_commands() {
 			case CommandType::STOP:
 				playing.store(false);
 				arp_clear();
-				for (Voice &v : voices) {
-					if (v.active && v.release_step <= 0.0f) {
-						v.release_step = (float)(1.0 / (RELEASE_SEC * mix_rate.load()));
-					}
-				}
+				fade_out_all();
 				break;
 			case CommandType::SEEK:
 				// 負の位置はカウントイン（その間はシーケンスに何も無く、メトロノームだけ鳴る）
@@ -267,15 +263,21 @@ void EngineCore::apply_commands() {
 				break;
 			case CommandType::ALL_NOTES_OFF:
 				arp_clear();
-				for (Voice &v : voices) {
-					if (v.active && v.release_step <= 0.0f) {
-						v.release_step = (float)(1.0 / (RELEASE_SEC * mix_rate.load()));
-					}
-				}
+				fade_out_all();
 				break;
 		}
 	}
 	command_work.clear();
+}
+
+// 鳴っている音を、まだ消え始めていなければ RELEASE_SEC で消す（停止・全音停止。クリックを出さない）
+void EngineCore::fade_out_all() {
+	const float step = quick_release_step();
+	for (Voice &v : voices) {
+		if (v.active && v.release_step <= 0.0f) {
+			v.release_step = step;
+		}
+	}
 }
 
 void EngineCore::trigger(const NoteEvent &p_note, int p_offset, double p_ticks_per_frame) {
@@ -488,7 +490,7 @@ void EngineCore::render_synth_voice(Voice &v, int p_frames) {
 
 	float *out_l = buf_l(v.track);
 	float *out_r = buf_r(v.track);
-	const float cut_rate = (float)(1.0 / (RELEASE_SEC * mix_rate.load()));
+	const float cut_rate = quick_release_step();
 	for (int f = v.start_offset; f < p_frames; ++f) {
 		if (v.cut_at >= 0 && f >= v.cut_at && v.release_step <= 0.0f) {
 			v.release_step = cut_rate;
@@ -558,7 +560,7 @@ void EngineCore::render_voices(int p_frames) {
 		const double step = bend != 0.0 ? v.step * std::pow(2.0, bend / 12.0) : v.step;
 		const float gl = v.gain_l * cg;
 		const float gr = v.gain_r * cg;
-		const float cut_rate = (float)(1.0 / (RELEASE_SEC * mix_rate.load()));
+		const float cut_rate = quick_release_step();
 		for (int f = v.start_offset; f < p_frames; ++f) {
 			if (v.cut_at >= 0 && f >= v.cut_at && v.release_step <= 0.0f) {
 				v.release_step = cut_rate;
