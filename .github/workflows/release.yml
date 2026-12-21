@@ -27,7 +27,7 @@ jobs:
             preset: Windows Desktop
             export_path: dist/SDFX Music Maker.exe
           - platform: macos
-            os: macos-latest
+            os: macos-15 # macos-latest（macOS 26）は混んでいて割り当てられないことがあった
             preset: macOS
             export_path: dist/SDFX Music Maker.app
     runs-on: ${{ matrix.os }}
@@ -55,10 +55,14 @@ jobs:
       - name: 音声エンジン（GDExtension）をビルド
         env:
           SFX_VS_GENERATOR: "" # 入っている Visual Studio を CMake に選ばせる
-        # release は書き出したアプリ用、debug は Godot エディタ（読み込み・書き出し）用
+        # Godot エディタ（読み込み・書き出し）は debug の名前のライブラリを読む。debug もビルドすると 10 分以上かかるので、
+        # release を debug の名前にも置く（書き出しのときだけ使い、アプリには入らない）
         run: |
           tools/build_engine.sh release
-          tools/build_engine.sh debug
+          for f in bin/sfx_engine.*.template_release.*; do
+            cp -R "$f" "${f/template_release/template_debug}"
+          done
+          ls -la bin
 
       - name: Godot と書き出しテンプレートを取ってくる（キャッシュ）
         id: godot-cache
