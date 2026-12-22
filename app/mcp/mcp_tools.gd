@@ -32,9 +32,9 @@ func definitions() -> Array:
 		_def("set_tempo", "曲のテンポ（BPM）を変える", {"bpm": {"type": "number"}}, ["bpm"]),
 		_def("add_channel", "チャンネル（楽器）を追加する。kind=synth はシンセ（preset で音色）、kind=sample はサンプル（sample_path は get_catalog の samples・orchestra（生楽器）か WAV / SFZ の絶対パス）。シンセは空いているミキサートラックに自動で送られる",
 			{"kind": {"type": "string", "enum": ["synth", "sample"]}, "name": {"type": "string"}, "preset": {"type": "string"}, "sample_path": {"type": "string"}}, ["kind", "name"]),
-		_def("update_channel", "チャンネルの名前・音量（0..1.25）・パン（-1..1）・ミュート・ミキサートラック（0 = マスター, 1..32）・重ねるチャンネル（layers: このチャンネルのノートで一緒に鳴らすチャンネル id の配列）を変える",
+		_def("update_channel", "チャンネルの名前・音量（0..1.25）・パン（-1..1）・ミュート・ミキサートラック（0 = マスター, 1..32）・重ねるチャンネル（layers: このチャンネルのノートで一緒に鳴らすチャンネル id の配列）を変える。sample_path でサンプルを差し替える（ノートはそのまま。get_catalog の samples・orchestra か WAV / SFZ の絶対パス。シンセのチャンネルはサンプラーに変わる）",
 			{"channel_id": {"type": "integer"}, "name": {"type": "string"}, "volume": {"type": "number"}, "pan": {"type": "number"}, "muted": {"type": "boolean"}, "mixer_track": {"type": "integer"},
-				"layers": {"type": "array", "items": {"type": "integer"}}}, ["channel_id"]),
+				"layers": {"type": "array", "items": {"type": "integer"}}, "sample_path": {"type": "string"}}, ["channel_id"]),
 		_def("remove_channel", "チャンネルを消す（全パターンのそのチャンネルのノートも消える）", {"channel_id": {"type": "integer"}}, ["channel_id"]),
 		_def("set_synth", "シンセのチャンネルの音色を変える。preset で丸ごと入れ替えてから、params（パラメータ名 → 値）を個別に変える",
 			{"channel_id": {"type": "integer"}, "preset": {"type": "string"}, "params": {"type": "object"}}, ["channel_id"]),
@@ -275,6 +275,11 @@ func _t_update_channel(a: Dictionary) -> Dictionary:
 	var ch := _channel(a)
 	if ch == null:
 		return {"error": "チャンネルがありません"}
+	if a.has("sample_path"):
+		var path := str(a.sample_path)
+		if path.is_empty() or not FileAccess.file_exists(SoundPacks.resolve(path)):
+			return {"error": "サンプルが見つかりません: %s" % path}
+		ProjectMgr.replace_sample(ch, path)
 	var vals := {}
 	if a.has("name"):
 		vals["name"] = str(a.name)

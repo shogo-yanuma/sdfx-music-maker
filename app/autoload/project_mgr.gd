@@ -230,6 +230,18 @@ func update_channel(p_channel: ChannelData, p_values: Dictionary, p_name := "チ
 		UndoRedo.MERGE_DISABLE, not already)
 
 
+## サンプルを差し替える（Undo 1 回分。ノートはそのまま）。samples.cfg の設定を入れ直し、前の音の切り取り・チョップは外す。
+## シンセのチャンネルならサンプラーに変わる。p_new_name が空でなければ名前も変える
+func replace_sample(p_channel: ChannelData, p_path: String, p_new_name := "") -> void:
+	var values := SampleInfo.lookup(p_path)
+	values["sample_path"] = p_path
+	values["type"] = ChannelData.TYPE_SAMPLER
+	values.merge(ChannelData.EDIT_DEFAULTS.duplicate(true), true)
+	if not p_new_name.is_empty():
+		values["name"] = p_new_name
+	update_channel(p_channel, values, "サンプルの差し替え")
+
+
 ## Undo を登録せずに反映する（ドラッグ中のプレビュー用）。最後に update_channel(..., p_old) で確定すること
 func preview_channel_values(p_channel: ChannelData, p_values: Dictionary) -> void:
 	_apply_channel_values(p_channel, p_values)

@@ -375,13 +375,10 @@ func add_channel_from_file(p_path: String) -> void:
 func replace_sample(p_ch: ChannelData, p_path: String) -> void:
 	if not SampleBrowser.is_sample_file(p_path):
 		return
-	var values := SampleInfo.lookup(p_path)
-	values["sample_path"] = p_path
-	values["type"] = ChannelData.TYPE_SAMPLER # シンセに WAV をドロップしたらサンプラーに変わる
-	values.merge(ChannelData.EDIT_DEFAULTS.duplicate(true), true) # 前の音の切り取り・チョップは外す
+	var new_name := ""
 	if p_ch.name == SampleBrowser.display_name(p_ch.sample_path) or p_ch.name == p_ch.sample_path.get_file().get_basename():
-		values["name"] = SampleBrowser.display_name(p_path)
-	ProjectMgr.update_channel(p_ch, values, "サンプルの差し替え")
+		new_name = SampleBrowser.display_name(p_path)
+	ProjectMgr.replace_sample(p_ch, p_path, new_name)
 	AudioEngine.preview_channel(p_ch)
 
 

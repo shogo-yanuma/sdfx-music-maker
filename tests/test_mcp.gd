@@ -89,6 +89,16 @@ func _test_build_song() -> void:
 	var bad_layer := await _tool("update_channel", {"channel_id": wob.id, "layers": [wob.id]})
 	_check(bad_layer.has("__error") and wob.layers.size() == 1, "自分は重ねられない")
 	await _tool("update_channel", {"channel_id": wob.id, "layers": []})
+	var kick2: ChannelData = pm.project.find_channel(int(smp.channel_id))
+	var kick2_vol := kick2.volume
+	await _tool("update_channel", {"channel_id": kick2.id, "sample_path": "res://samples/analog_kit/909_kick.wav", "volume": 0.5})
+	_check(kick2.sample_path == "res://samples/analog_kit/909_kick.wav" and kick2.name == "Kick2" and is_equal_approx(kick2.volume, 0.5), "update_channel: サンプルの差し替え（名前はそのまま）")
+	var bad_sample := await _tool("update_channel", {"channel_id": kick2.id, "sample_path": "res://samples/none.wav"})
+	_check(bad_sample.has("__error") and kick2.sample_path.ends_with("909_kick.wav"), "無いサンプルはエラー")
+	um.undo()
+	_check(kick2.sample_path.ends_with("909_kick.wav") and is_equal_approx(kick2.volume, kick2_vol), "Undo 1 回目は音量だけ戻る")
+	um.undo()
+	_check(kick2.sample_path == "res://samples/kit_basic/kick.wav", "Undo 2 回目でサンプルが戻る")
 
 	var syn := await _tool("set_synth", {"channel_id": wob.id, "params": {"cutoff": 800.0, "nonsense": 1}})
 	_check(is_equal_approx(wob.synth.cutoff, 800.0) and syn.unknown_params == ["nonsense"], "set_synth: パラメータと知らない名前の報告")
