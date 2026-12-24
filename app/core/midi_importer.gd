@@ -32,7 +32,7 @@ static func build(p_project: SongProject, p_midi: MidiFile, p_options: Dictionar
 			continue
 		var ch := ChannelData.new()
 		ch.id = p_project.new_id()
-		ch.name = part.name + (" (ドラム)" if part.channel == GM_DRUM_CHANNEL else "")
+		ch.name = part.name + (" (ドラム)" if part.channel == GM_DRUM_CHANNEL and not part.name.contains("ドラム") else "")
 		if gm:
 			var bp := gm_preset(part)
 			var v := GmCatalog.channel_values(bp[0], bp[1])

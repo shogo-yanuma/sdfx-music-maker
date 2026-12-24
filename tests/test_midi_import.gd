@@ -13,9 +13,12 @@ var main: Control
 
 func _run() -> void:
 	TestUtil.isolate_settings()
+	# 本物の user://sound_packs に GM 音源が入っていても使わない（ダイアログの既定が GM に変わるため）
+	SoundPacks.user_root = "res://tests/out/midi_no_packs/"
 	_test_parse()
 	_test_parse_format0()
 	_test_parse_errors()
+	_test_text_encoding()
 	main = load("res://app/scenes/main/main.tscn").instantiate()
 	root.add_child(main)
 	pm = root.get_node("ProjectMgr")
@@ -113,6 +116,16 @@ func _test_parse() -> void:
 	_check(m.parts[0].program == 81, "プログラムチェンジ")
 
 
+func _test_text_encoding() -> void:
+	print("[text] トラック名の文字コード")
+	var sjis := PackedByteArray([0x83, 0x73, 0x83, 0x41, 0x83, 0x6D]) # 「ピアノ」（Shift_JIS）
+	_check(MidiFile.decode_text(sjis) == "ピアノ", "Shift_JIS の名前を読める (%s)" % MidiFile.decode_text(sjis))
+	_check(MidiFile.decode_text("ベース".to_utf8_buffer()) == "ベース", "UTF-8 の名前はそのまま")
+	_check(MidiFile.decode_text("Lead 1".to_ascii_buffer()) == "Lead 1", "ASCII はそのまま")
+	_check(not MidiFile.is_valid_utf8(sjis) and MidiFile.is_valid_utf8("ピアノ".to_utf8_buffer()), "UTF-8 かどうかの見分け")
+	_check(not MidiFile.is_valid_utf8(PackedByteArray([0xE3, 0x83])), "途中で切れた UTF-8 は正しくない")
+
+
 func _test_parse_format0() -> void:
 	print("[parse] フォーマット 0（チャンネルが混在）・ランニングステータス・ベロシティ 0 のノートオフ")
 	# ランニングステータスで ch1 のノートオン（ベロシティ 0 で離す）を続ける
@@ -133,7 +146,8 @@ func _test_parse_format0() -> void:
 	_check(m.error.is_empty() and m.parts.size() == 3, "チャンネルごとに 3 パート (%d)" % m.parts.size())
 	if m.parts.size() == 3:
 		_check(m.parts[0].notes.size() == 2 and m.parts[0].notes[1].key == 64 and m.parts[0].notes[1].length == DIV, "ランニングステータスとベロシティ 0")
-		_check(m.parts[0].name == "Track 1 (ch 1)" and m.parts[2].channel == 9, "パート名とチャンネル（ドラム = ch10）")
+		_check(m.parts[0].name == "アコースティック・ピアノ (ch 1)" and m.parts[2].name == "ドラム (ch 10)" and m.parts[2].channel == 9,
+			"1 つのトラックのパートは楽器の名前とチャンネル（ドラム = ch10）: %s / %s" % [m.parts[0].name, m.parts[2].name])
 		_check(m.parts[1].notes[0].length == DIV, "閉じていない音はトラックの終わりまで")
 		_check(MidiImporter.guess_preset(m.parts[2]) == "Chip Square", "ドラムのチャンネルは Chip Square")
 	_check(absf(m.first_bpm() - 120.0) < 0.001, "テンポが無ければ 120")

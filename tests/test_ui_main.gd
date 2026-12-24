@@ -101,7 +101,7 @@ func _run() -> void:
 
 	print("[velocity] Alt+ホイール")
 	var hat_row = rack._rows.get_child(3)
-	var hat_steps = hat_row.find_children("*", "StepRow", false, false)[0]
+	var hat_steps = hat_row.find_children("*", "StepRow", true, false)[0]
 	var hat: ChannelData = hat_row.get_meta("channel")
 	var note: NoteData = pm.current_pattern().find_note(hat.id, 0)
 	var vel := note.velocity
@@ -113,6 +113,48 @@ func _run() -> void:
 	hat_steps._gui_input(wheel)
 	hat_steps._gui_input(wheel)
 	_check(is_equal_approx(note.velocity, vel - 0.1), "2 ノッチで 0.1 下がる")
+
+	print("[scroll] ステップだけを横にスクロール（チャンネル名は残す）")
+	var bars_before: int = pm.current_pattern().length_bars
+	pm.set_pattern_length(pm.current_pattern(), 16)
+	await process_frame
+	await process_frame
+	var hs: HScrollBar = rack._hscroll
+	var name_x: float = hat_row.get_node("Name").global_position.x
+	var step_x: float = hat_steps.global_position.x
+	_check(hs.visible and hs.max_value > hs.page, "長いパターンでは横のスクロールバーが出る (%.0f > %.0f)" % [hs.max_value, hs.page])
+	hs.value = 200.0
+	_check(is_equal_approx(hat_row.get_node("Name").global_position.x, name_x) and is_equal_approx(hat_steps.global_position.x, step_x - 200.0),
+		"チャンネル名はそのままで、ステップだけずれる")
+	var other_steps = rack._rows.get_child(0).find_children("*", "StepRow", true, false)[0]
+	_check(is_equal_approx(other_steps.position.x, -200.0), "全部の行が同じだけずれる")
+	var sw := InputEventMouseButton.new()
+	sw.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	sw.pressed = true
+	sw.shift_pressed = true
+	hat_row.get_node("Steps").gui_input.emit(sw)
+	_check(hs.value > 200.0, "Shift+ホイールで横にスクロール")
+	# 中ボタンのドラッグ: 左へ動かすと右側が見える
+	var before_pan := hs.value
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_MIDDLE
+	press.pressed = true
+	press.position = rack._scroll.get_global_rect().get_center()
+	press.global_position = press.position
+	rack._input(press)
+	var drag := InputEventMouseMotion.new()
+	drag.relative = Vector2(-50, 0)
+	drag.button_mask = MOUSE_BUTTON_MASK_MIDDLE
+	rack._input(drag)
+	var release := press.duplicate()
+	release.pressed = false
+	rack._input(release)
+	_check(rack._panning == false and is_equal_approx(hs.value, before_pan + 50.0), "中ボタンのドラッグで横に動く (%.0f → %.0f)" % [before_pan, hs.value])
+	pm.set_pattern_length(pm.current_pattern(), bars_before)
+	await process_frame
+	await process_frame
+	_check(hs.visible == (hs.max_value > hs.page + 0.5) and hat_steps.position.x >= -maxf(0.0, hs.max_value - hs.page) - 0.5,
+		"短くすると、はみ出す分だけのスクロールになる（全部見えればバーを隠す）(%s %.0f/%.0f %.0f)" % [hs.visible, hs.max_value, hs.page, hat_steps.position.x])
 
 	print("[recent] 最近使ったプロジェクトのメニュー")
 	var missing := ProjectSettings.globalize_path("res://tests/out/does_not_exist.sfxproj")
