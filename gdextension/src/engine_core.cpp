@@ -110,6 +110,53 @@ void EngineCore::set_loop(int64_t p_start, int64_t p_end, bool p_enabled, bool p
 	publish_sequence(seq);
 }
 
+void EngineCore::set_tempo_map(std::vector<TempoPoint> p_points) {
+	p_points.erase(std::remove_if(p_points.begin(), p_points.end(),
+						   [](const TempoPoint &t) { return t.tick <= 0 || t.bpm <= 1.0; }),
+			p_points.end());
+	std::stable_sort(p_points.begin(), p_points.end(),
+			[](const TempoPoint &a, const TempoPoint &b) { return a.tick < b.tick; });
+	auto seq = std::make_shared<Sequence>(*main_sequence);
+	seq->tempos = std::move(p_points);
+	publish_sequence(seq);
+}
+
+double EngineCore::bpm_at(const Sequence &p_seq, double p_tick) const {
+	double b = bpm.load();
+	for (const TempoPoint &t : p_seq.tempos) {
+		if ((double)t.tick > p_tick) {
+			break;
+		}
+		b = t.bpm;
+	}
+	return b;
+}
+
+const TempoPoint *EngineCore::next_tempo(const Sequence &p_seq, double p_tick) {
+	for (const TempoPoint &t : p_seq.tempos) {
+		if ((double)t.tick > p_tick) {
+			return &t;
+		}
+	}
+	return nullptr;
+}
+
+double EngineCore::frames_between(const Sequence &p_seq, double p_from, double p_to) const {
+	double frames = 0.0;
+	double t = p_from;
+	double b = bpm_at(p_seq, t);
+	while (t < p_to) {
+		const TempoPoint *n = next_tempo(p_seq, t);
+		const double seg_end = n ? std::min(p_to, (double)n->tick) : p_to;
+		frames += (seg_end - t) / tpf_of(b);
+		t = seg_end;
+		if (n) {
+			b = n->bpm;
+		}
+	}
+	return frames;
+}
+
 void EngineCore::set_track_params(int p_track, float p_gain, float p_pan, bool p_muted) {
 	if (p_track < 0 || p_track >= MAX_TRACKS) {
 		return;
@@ -243,7 +290,7 @@ void EngineCore::apply_commands() {
 				break;
 			case CommandType::SEEK:
 				// 負の位置はカウントイン（その間はシーケンスに何も無く、メトロノームだけ鳴る）
-				reanchor(frame_pos, cmd.tick, tpf);
+				reanchor(frame_pos, cmd.tick, sequence ? tpf_of(bpm_at(*sequence, cmd.tick)) : tpf);
 				position_tick.store(anchor_tick);
 				arp_clear();
 				break;
@@ -526,7 +573,18 @@ void EngineCore::trigger_events(const Sequence &p_seq, int64_t p_seg_begin, int6
 			[](const NoteEvent &e, double t) { return (double)e.tick < t; });
 	for (; it != p_seq.events.end() && (double)it->tick < hi; ++it) {
 		const int64_t f = std::clamp(frame_of((double)it->tick), p_seg_begin, p_seg_end - 1);
-		trigger(*it, (int)(f - p_block_begin), anchor_tpf);
+		double tpf = anchor_tpf;
+		if (!p_seq.tempos.empty() && it->length > 0) {
+			// 途中でテンポが変わるノートは、変わった後のテンポで長さを数える
+			const TempoPoint *n = next_tempo(p_seq, (double)it->tick);
+			if (n && (double)n->tick < (double)(it->tick + it->length)) {
+				const double fr = frames_between(p_seq, (double)it->tick, (double)(it->tick + it->length));
+				if (fr > 0.0) {
+					tpf = (double)it->length / fr;
+				}
+			}
+		}
+		trigger(*it, (int)(f - p_block_begin), tpf);
 	}
 }
 
@@ -648,8 +706,18 @@ void EngineCore::render_chunk(float *p_out, int p_frames) {
 	}
 	apply_commands();
 
+	cur_bpm = bpm.load();
+	if (playing.load() && sequence) {
+		cur_bpm = bpm_at(*sequence, tick_at(frame_pos));
+		const double tpf = tpf_of(cur_bpm);
+		if (tpf != anchor_tpf) {
+			// テンポ変更（ツールバーの BPM）: 現在位置を基準点にして新しい tpf で数え直す
+			reanchor(frame_pos, tick_at(frame_pos), tpf);
+		}
+	}
+
 	synth_ctx.rate = mix_rate.load();
-	synth_ctx.bpm = bpm.load();
+	synth_ctx.bpm = cur_bpm;
 	synth_ctx.ppq = ppq.load();
 	synth_ctx.playing = playing.load();
 	synth_ctx.free_beats = free_beats;
@@ -667,11 +735,6 @@ void EngineCore::render_chunk(float *p_out, int p_frames) {
 
 	if (playing.load() && sequence) {
 		const Sequence &seq = *sequence;
-		const double tpf = bpm.load() * ppq.load() / (60.0 * mix_rate.load());
-		if (tpf != anchor_tpf) {
-			// テンポ変更: 現在位置を基準点にして新しい tpf で数え直す
-			reanchor(frame_pos, tick_at(frame_pos), tpf);
-		}
 		const int64_t block_begin = frame_pos;
 		const int64_t block_end = frame_pos + p_frames;
 		click_count = 0;
@@ -679,6 +742,23 @@ void EngineCore::render_chunk(float *p_out, int p_frames) {
 			const double now_tick = tick_at(frame_pos);
 			const bool looping = seq.loop_enabled && seq.loop_end > seq.loop_start && now_tick < (double)seq.loop_end;
 			const int64_t loop_end_frame = looping ? std::max(frame_pos + 1, frame_of((double)seq.loop_end)) : INT64_MAX;
+			// 曲の途中のテンポの切り替え: その位置で区切り、新しいテンポで数え直す
+			const TempoPoint *next = next_tempo(seq, now_tick);
+			if (next && (!looping || next->tick < seq.loop_end)) {
+				const int64_t tf = frame_of((double)next->tick);
+				if (tf <= frame_pos) {
+					reanchor(frame_pos, (double)next->tick, tpf_of(next->bpm));
+					continue;
+				}
+				if (tf < block_end && tf < loop_end_frame) {
+					schedule_clicks(frame_pos, tf, block_begin);
+					trigger_events(seq, frame_pos, tf, block_begin);
+					arp_advance(frame_pos, tf, block_begin);
+					frame_pos = tf;
+					reanchor(frame_pos, (double)next->tick, tpf_of(next->bpm));
+					continue;
+				}
+			}
 			if (loop_end_frame <= block_end) {
 				schedule_clicks(frame_pos, loop_end_frame, block_begin);
 				trigger_events(seq, frame_pos, loop_end_frame, block_begin);
@@ -693,7 +773,7 @@ void EngineCore::render_chunk(float *p_out, int p_frames) {
 					}
 				}
 				frame_pos = loop_end_frame;
-				reanchor(frame_pos, (double)seq.loop_start, tpf);
+				reanchor(frame_pos, (double)seq.loop_start, tpf_of(bpm_at(seq, (double)seq.loop_start)));
 			} else {
 				schedule_clicks(frame_pos, block_end, block_begin);
 				trigger_events(seq, frame_pos, block_end, block_begin);
@@ -765,7 +845,7 @@ void EngineCore::mix_tracks(float *p_out, int p_frames) {
 	std::copy(track_buf.begin(), track_buf.end(), key_buf.begin());
 	ProcessContext ctx;
 	ctx.rate = mix_rate.load();
-	ctx.bpm = bpm.load();
+	ctx.bpm = cur_bpm;
 	ctx.playing = playing.load();
 	ctx.tick = synth_ctx.block_tick; // ブロックの先頭の位置
 	ctx.ticks_per_frame = anchor_tpf;

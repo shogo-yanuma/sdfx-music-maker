@@ -3,6 +3,7 @@ extends Control
 ## プレイリストの描画と操作。パターンのクリップをトラックに並べて曲を組み立てる。
 ##
 ## ┌トラック名┬ ルーラー（小節番号・ループ範囲・開始位置）┐
+## │テンポ     │ ♩=128        ◆♩=150    ◆♩=96             │（曲の途中のテンポの切り替え）
 ## │Track 1 ● │ クリップ                                  │
 ##
 ## 操作（FL Studio に合わせている）
@@ -14,6 +15,8 @@ extends Control
 ##   Ctrl+ドラッグ        : 範囲選択（Ctrl+クリックで選択の追加・解除）
 ##   ルーラーをクリック   : 再生開始位置（再生中ならそこへ移動）
 ##   ルーラーをドラッグ   : ループ範囲。右クリックで解除
+##   テンポの行           : 空いた所をクリックでテンポの切り替えを置く（BPM を入力）。◆ をクリックで BPM を変える、
+##                          ドラッグで移動、右クリックで消す。左端の「♩=」は見えている範囲の先頭のテンポ（曲の頭をクリックで最初のテンポを変える）
 ##   トラック名の ●       : トラックのミュート
 ##   ホイール / Shift+ホイール / Ctrl+ホイール / 中ボタンドラッグ : 縦 / 横スクロール / 横ズーム / スクロール
 ##   Delete / Ctrl+A / Esc : 削除 / 全選択 / 選択解除
@@ -25,11 +28,14 @@ signal split_tool_changed(on: bool)
 signal selection_changed
 signal message(text: String) ## ステータスバーに出す知らせ
 
-enum Drag { NONE, MOVE, RESIZE, SELECT_BOX, ERASE, PAN, RULER, TRACK }
+enum Drag { NONE, MOVE, RESIZE, SELECT_BOX, ERASE, PAN, RULER, TRACK, TEMPO }
 enum TrackMenu { RENAME, INSERT_ABOVE, INSERT_BELOW, MOVE_UP, MOVE_DOWN, DELETE }
 
 const HEADER_W := 120.0
 const RULER_H := 24.0
+const TEMPO_H := 20.0 ## ルーラーの下のテンポの行
+const TOP_H := RULER_H + TEMPO_H ## トラックの行が始まる位置
+const TEMPO_GRAB := 7.0 ## テンポの切り替えの ◆ をつかめる幅（左右）
 const TRACK_H := 46.0
 const CLIP_HEADER_H := 14.0
 const RESIZE_GRIP := 6.0
@@ -68,6 +74,8 @@ var _drag_track := -1 ## Drag.TRACK で動かしているトラック
 var _track_menu: PopupMenu
 var _menu_track := -1
 var _text_dialog: TextInputDialog
+var _tempo_tick := -1 ## Drag.TEMPO で動かしている切り替えの元の位置
+var _tempo_old: Array = [] ## Drag.TEMPO を始める前の一覧
 
 
 func _ready() -> void:
@@ -115,7 +123,7 @@ func _on_content_changed() -> void:
 # ------------------------------------------------------------
 
 func grid_rect() -> Rect2:
-	return Rect2(HEADER_W, RULER_H, maxf(0.0, size.x - HEADER_W), maxf(0.0, size.y - RULER_H))
+	return Rect2(HEADER_W, TOP_H, maxf(0.0, size.x - HEADER_W), maxf(0.0, size.y - TOP_H))
 
 
 func tick_to_x(p_tick: float) -> float:
@@ -127,11 +135,11 @@ func x_to_tick(p_x: float) -> float:
 
 
 func track_to_y(p_track: int) -> float:
-	return RULER_H + p_track * TRACK_H - scroll_y
+	return TOP_H + p_track * TRACK_H - scroll_y
 
 
 func y_to_track(p_y: float) -> int:
-	return maxi(0, floori((p_y - RULER_H + scroll_y) / TRACK_H))
+	return maxi(0, floori((p_y - TOP_H + scroll_y) / TRACK_H))
 
 
 func clip_rect(p_clip: ClipData) -> Rect2:
@@ -215,7 +223,7 @@ func _draw() -> void:
 	# トラックの行
 	for tr in visible_track_count():
 		var y := track_to_y(tr)
-		if y > size.y or y + TRACK_H < RULER_H:
+		if y > size.y or y + TRACK_H < TOP_H:
 			continue
 		var c := Color(0.19, 0.2, 0.23) if tr % 2 == 0 else Color(0.17, 0.18, 0.21)
 		if p.is_track_muted(tr):
@@ -251,9 +259,16 @@ func _draw() -> void:
 		draw_rect(box, Color(AppTheme.ACCENT, 0.15))
 		draw_rect(box, AppTheme.ACCENT, false, 1.0)
 
+	# テンポの切り替えの位置（うっすら縦線）
+	for tc in p.tempo_changes:
+		var tx := tick_to_x(tc.tick)
+		if tx >= g.position.x and tx <= g.end.x:
+			draw_line(Vector2(tx, g.position.y), Vector2(tx, g.end.y), Color(AppTheme.TEMPO, 0.25), 1.0)
+
 	_draw_split_line(g)
 	_draw_playhead(g)
 	_draw_ruler(g)
+	_draw_tempo_lane(g)
 	_draw_headers(g)
 
 
@@ -364,6 +379,35 @@ func _draw_playhead(p_g: Rect2) -> void:
 		draw_line(Vector2(x, RULER_H), Vector2(x, size.y), Color(1, 1, 1, 0.75), 1.5)
 
 
+## テンポの行: 曲の最初のテンポ（左端）と、途中の切り替え（◆ と BPM）
+func _draw_tempo_lane(p_g: Rect2) -> void:
+	var p := ProjectMgr.project
+	var lane := Rect2(p_g.position.x, RULER_H, p_g.size.x, TEMPO_H)
+	draw_rect(lane, AppTheme.PANEL_DARK.lightened(0.04))
+	draw_line(Vector2(lane.position.x, lane.end.y - 0.5), Vector2(lane.end.x, lane.end.y - 0.5), AppTheme.BORDER)
+	# 左端: 見えている範囲の先頭の位置のテンポ（スクロールしても今のテンポが分かるように）。
+	# すぐ右に切り替えの ◆ があるときは、文字が重なるので出さない
+	var left_x := maxf(tick_to_x(0), p_g.position.x)
+	var near := p.tempo_changes.any(func(c: Dictionary) -> bool:
+		var cx := tick_to_x(c.tick)
+		return cx >= left_x - TEMPO_GRAB and cx < left_x + 56.0)
+	if not near:
+		var bpm := p.tempo_map().bpm_at(maxf(0.0, x_to_tick(left_x)))
+		draw_string(_font, Vector2(left_x + 4, RULER_H + 14), "♩=%s" % _bpm_text(bpm), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, AppTheme.TEXT_DIM)
+	for tc in p.tempo_changes:
+		var x := tick_to_x(tc.tick)
+		if x < p_g.position.x - 60 or x > p_g.end.x + 6:
+			continue
+		var cy := RULER_H + TEMPO_H * 0.5
+		var col := AppTheme.ACCENT if _drag == Drag.TEMPO and int(tc.tick) == _tempo_dragged_tick() else AppTheme.TEMPO
+		draw_colored_polygon(PackedVector2Array([Vector2(x, cy - 6), Vector2(x + 5, cy), Vector2(x, cy + 6), Vector2(x - 5, cy)]), col)
+		draw_string(_font, Vector2(x + 7, RULER_H + 14), "♩=%s" % _bpm_text(tc.bpm), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, AppTheme.TEXT)
+
+
+static func _bpm_text(p_bpm: float) -> String:
+	return str(snappedf(p_bpm, 0.01)).trim_suffix(".0")
+
+
 func _draw_ruler(p_g: Rect2) -> void:
 	var p := ProjectMgr.project
 	draw_rect(Rect2(0, 0, size.x, RULER_H), AppTheme.PANEL_HEADER)
@@ -399,7 +443,7 @@ func _draw_headers(p_g: Rect2) -> void:
 	draw_rect(Rect2(0, RULER_H, HEADER_W, p_g.size.y), AppTheme.PANEL_HEADER)
 	for tr in visible_track_count():
 		var y := track_to_y(tr)
-		if y > size.y or y + TRACK_H < RULER_H:
+		if y > size.y or y + TRACK_H < TOP_H:
 			continue
 		draw_line(Vector2(0, y + TRACK_H), Vector2(HEADER_W, y + TRACK_H), AppTheme.BORDER)
 		if tr >= p.track_count:
@@ -417,9 +461,11 @@ func _draw_headers(p_g: Rect2) -> void:
 		# 落とす位置の線（下へ動かすときはその行の下、上へはその行の上）
 		var to := _track_drop_target(_box_end.y)
 		if to != _drag_track:
-			var ly := maxf(RULER_H + 2.0, track_to_y(to) + (TRACK_H if to > _drag_track else 0.0))
+			var ly := maxf(TOP_H + 2.0, track_to_y(to) + (TRACK_H if to > _drag_track else 0.0))
 			draw_line(Vector2(0, ly), Vector2(size.x, ly), Color.WHITE, 3.0)
-	draw_rect(Rect2(0, 0, HEADER_W, RULER_H), AppTheme.PANEL_HEADER)
+	draw_rect(Rect2(0, 0, HEADER_W, TOP_H), AppTheme.PANEL_HEADER)
+	draw_string(_font, Vector2(10, RULER_H + 14), "テンポ", HORIZONTAL_ALIGNMENT_LEFT, HEADER_W - 14, 12, AppTheme.TEMPO)
+	draw_line(Vector2(0, TOP_H - 0.5), Vector2(HEADER_W, TOP_H - 0.5), AppTheme.BORDER)
 	draw_line(Vector2(HEADER_W, 0), Vector2(HEADER_W, size.y), AppTheme.BORDER, 2.0)
 
 
@@ -461,6 +507,9 @@ func _on_mouse_button(mb: InputEventMouseButton) -> void:
 				_drag = Drag.RULER
 			elif mb.button_index == MOUSE_BUTTON_RIGHT:
 				ProjectMgr.set_song_loop(0, 0)
+	elif mb.position.y < TOP_H:
+		if mb.position.x >= HEADER_W:
+			_on_tempo_press(mb)
 	elif mb.position.x < HEADER_W:
 		var tr := y_to_track(mb.position.y)
 		if tr >= ProjectMgr.project.track_count:
@@ -579,7 +628,7 @@ func _on_mouse_motion(mm: InputEventMouseMotion) -> void:
 		queue_redraw()
 	match _drag:
 		Drag.NONE:
-			var hit := clip_at(mm.position) if mm.position.x >= HEADER_W and mm.position.y > RULER_H else null
+			var hit := clip_at(mm.position) if mm.position.x >= HEADER_W and mm.position.y > TOP_H else null
 			if split_tool:
 				mouse_default_cursor_shape = Control.CURSOR_IBEAM if hit else Control.CURSOR_ARROW
 				return
@@ -604,6 +653,10 @@ func _on_mouse_motion(mm: InputEventMouseMotion) -> void:
 		Drag.RULER, Drag.TRACK:
 			_box_end = mm.position
 			queue_redraw()
+		Drag.TEMPO:
+			_box_end = mm.position
+			if absf(mm.position.x - _press_pos.x) > 4.0:
+				ProjectMgr.preview_tempo_changes(_moved_tempo_list(mm.position.x))
 
 
 func _drag_move(p_pos: Vector2) -> void:
@@ -691,7 +744,14 @@ func _end_drag(p_pos: Vector2) -> void:
 		Drag.TRACK:
 			if absf(p_pos.y - _press_pos.y) > 4.0:
 				ProjectMgr.move_playlist_track(_drag_track, _track_drop_target(p_pos.y))
+		Drag.TEMPO:
+			if absf(p_pos.x - _press_pos.x) > 4.0:
+				ProjectMgr.set_tempo_changes(_moved_tempo_list(p_pos.x), "テンポの切り替えの移動", _tempo_old)
+			else:
+				ProjectMgr.preview_tempo_changes(_tempo_old) # 動かしていなければ元のまま。BPM を入力する
+				edit_tempo_change(_tempo_tick)
 	_drag = Drag.NONE
+	_tempo_tick = -1
 	_drag_track = -1
 	_creating.clear()
 	_erased.clear()
@@ -701,7 +761,11 @@ func _end_drag(p_pos: Vector2) -> void:
 
 
 func _get_tooltip(p_pos: Vector2) -> String:
-	if p_pos.x >= HEADER_W or p_pos.y < RULER_H:
+	if p_pos.y >= RULER_H and p_pos.y < TOP_H:
+		if p_pos.x < HEADER_W or tempo_change_at(p_pos.x) < 0:
+			return "テンポ（BPM）の切り替え（ソフラン）\nクリック: その位置にテンポの切り替えを置く\n左端の ♩=: 見えている範囲の先頭のテンポ\n曲の頭（1 小節目）をクリック: 曲の最初のテンポ（ツールバーの BPM と同じ）"
+		return "クリック: BPM を変える / ドラッグ: 移動 / 右クリック: 消す"
+	if p_pos.x >= HEADER_W or p_pos.y < TOP_H:
 		return ""
 	var tr := y_to_track(p_pos.y)
 	if tr == add_track_row():
@@ -774,6 +838,98 @@ func _on_key(key: InputEventKey) -> void:
 			if not key.is_command_or_control_pressed():
 				split_tool = not split_tool
 				accept_event()
+
+
+# ------------------------------------------------------------
+# テンポの行
+# ------------------------------------------------------------
+
+## p_x の近くにあるテンポの切り替えの tick（無ければ -1）
+func tempo_change_at(p_x: float) -> int:
+	var best := -1
+	var best_d := TEMPO_GRAB
+	for tc in ProjectMgr.project.tempo_changes:
+		var d := absf(tick_to_x(tc.tick) - p_x)
+		if d <= best_d:
+			best_d = d
+			best = int(tc.tick)
+	return best
+
+
+func _on_tempo_press(mb: InputEventMouseButton) -> void:
+	var p := ProjectMgr.project
+	var at := tempo_change_at(mb.position.x)
+	if mb.button_index == MOUSE_BUTTON_RIGHT:
+		if at >= 0:
+			ProjectMgr.remove_tempo_change(at)
+		return
+	if mb.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if at >= 0:
+		_drag = Drag.TEMPO
+		_tempo_tick = at
+		_tempo_old = p.tempo_changes.duplicate(true)
+		return
+	var tick := maxi(0, snap_round(x_to_tick(mb.position.x)))
+	if tick <= 0:
+		edit_base_tempo()
+	else:
+		add_tempo_change(tick)
+
+
+## p_tick に切り替えを置く（BPM を入力してもらう。最初はその位置のテンポ）
+func add_tempo_change(p_tick: int) -> void:
+	var p := ProjectMgr.project
+	_text_dialog.ask("%s 小節目からのテンポ（BPM）" % p.format_position(p_tick), _bpm_text(p.tempo_map().bpm_at(p_tick)), func(t: String) -> void:
+		var bpm := _parse_bpm(t)
+		if bpm > 0.0:
+			ProjectMgr.put_tempo_change(p_tick, bpm))
+
+
+## 置いてある切り替えの BPM を変える
+func edit_tempo_change(p_tick: int) -> void:
+	var p := ProjectMgr.project
+	var cur: Array = p.tempo_changes.filter(func(c: Dictionary) -> bool: return int(c.tick) == p_tick)
+	if cur.is_empty():
+		return
+	_text_dialog.ask("%s 小節目からのテンポ（BPM。消すときは ◆ を右クリック）" % p.format_position(p_tick), _bpm_text(cur[0].bpm), func(t: String) -> void:
+		var bpm := _parse_bpm(t)
+		if bpm > 0.0:
+			ProjectMgr.put_tempo_change(p_tick, bpm))
+
+
+func edit_base_tempo() -> void:
+	_text_dialog.ask("曲の最初のテンポ（BPM）", _bpm_text(ProjectMgr.project.bpm), func(t: String) -> void:
+		var bpm := _parse_bpm(t)
+		if bpm > 0.0:
+			ProjectMgr.set_bpm(bpm))
+
+
+## 入力された BPM（20〜400）。数でなければ 0
+static func _parse_bpm(p_text: String) -> float:
+	var t := p_text.strip_edges()
+	if not t.is_valid_float():
+		return 0.0
+	return clampf(t.to_float(), 20.0, 400.0)
+
+
+func _tempo_dragged_tick() -> int:
+	return maxi(1, snap_round(x_to_tick(_box_end.x))) if absf(_box_end.x - _press_pos.x) > 4.0 else _tempo_tick
+
+
+## ドラッグ中の一覧（つかんだ切り替えを p_x へ。曲の頭より前には動かさない）
+func _moved_tempo_list(p_x: float) -> Array:
+	var to := maxi(1, snap_round(x_to_tick(p_x)))
+	var list := []
+	var moved := {}
+	for c in _tempo_old:
+		if int(c.tick) == _tempo_tick:
+			moved = {"tick": to, "bpm": c.bpm}
+		else:
+			list.append(c.duplicate())
+	if not moved.is_empty():
+		list.append(moved) # 同じ位置にほかの切り替えがあれば、動かしたほうが残る
+	return list
 
 
 func _list(p_clip: ClipData = null) -> Array[ClipData]:

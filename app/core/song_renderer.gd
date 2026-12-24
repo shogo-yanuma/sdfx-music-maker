@@ -25,7 +25,7 @@ var _done := false
 func _init(p_project: SongProject, p_end_tick := -1) -> void:
 	engine = create_engine(p_project)
 	var end_tick := p_end_tick if p_end_tick > 0 else p_project.song_length_ticks()
-	song_frames = ceili(end_tick * 60.0 / (p_project.bpm * p_project.ppq) * RATE)
+	song_frames = ceili(p_project.tempo_map().seconds_at(end_tick) * RATE)
 	engine.transport_seek(0)
 	engine.transport_play()
 
@@ -72,6 +72,7 @@ static func create_engine(p_project: SongProject) -> SfxEngineStream:
 	var e := SfxEngineStream.new()
 	e.set_ppq(p_project.ppq)
 	e.set_tempo(p_project.bpm)
+	e.set_tempo_map(p_project.tempo_map().to_engine())
 	for ch in p_project.channels:
 		ChannelLoader.load(e, ch)
 	for i in SongProject.MIXER_TRACKS:

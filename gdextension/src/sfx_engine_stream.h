@@ -87,6 +87,7 @@ public:
 
 	// テンポ・シーケンス
 	void set_tempo(double p_bpm);
+	void set_tempo_map(const PackedFloat64Array &p_points);
 	double get_tempo() const;
 	void set_ppq(int p_ppq);
 	void set_metronome(bool p_on);

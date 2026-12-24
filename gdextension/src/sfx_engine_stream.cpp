@@ -48,6 +48,7 @@ void SfxEngineStream::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_sequence", "events"), &SfxEngineStream::set_sequence);
 	ClassDB::bind_method(D_METHOD("set_loop", "start_tick", "end_tick", "enabled", "cut"), &SfxEngineStream::set_loop, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("set_automation", "lanes"), &SfxEngineStream::set_automation);
+	ClassDB::bind_method(D_METHOD("set_tempo_map", "points"), &SfxEngineStream::set_tempo_map);
 
 	ClassDB::bind_method(D_METHOD("transport_play"), &SfxEngineStream::transport_play);
 	ClassDB::bind_method(D_METHOD("transport_stop"), &SfxEngineStream::transport_stop);
@@ -482,6 +483,18 @@ void SfxEngineStream::set_sequence(const Array &p_events) {
 
 void SfxEngineStream::set_loop(int64_t p_start_tick, int64_t p_end_tick, bool p_enabled, bool p_cut) {
 	core->set_loop(p_start_tick, p_end_tick, p_enabled, p_cut);
+}
+
+// points: [tick, bpm, tick, bpm, ...]（曲の途中のテンポの切り替え。tick > 0）
+void SfxEngineStream::set_tempo_map(const PackedFloat64Array &p_points) {
+	std::vector<sfx::TempoPoint> pts;
+	for (int64_t k = 0; k + 1 < p_points.size(); k += 2) {
+		sfx::TempoPoint t;
+		t.tick = (int64_t)std::llround(p_points[k]);
+		t.bpm = p_points[k + 1];
+		pts.push_back(t);
+	}
+	core->set_tempo_map(std::move(pts));
 }
 
 void SfxEngineStream::set_automation(const Array &p_lanes) {

@@ -370,8 +370,8 @@ func set_backing(p_backing: int) -> void:
 func _count_in_seconds() -> float:
 	if _take_backing == Backing.NONE or not _count_in.button_pressed:
 		return 0.0
-	var p := ProjectMgr.project
-	return p.ticks_per_bar() * 60.0 / (p.bpm * p.ppq)
+	var start := _take_start_tick
+	return AudioEngine.tempo_map().seconds_between(start - ProjectMgr.project.ticks_per_bar(), start)
 
 
 func toggle_record() -> void:
@@ -527,7 +527,9 @@ func add_to_project() -> ChannelData:
 	var ch: ChannelData
 	if synced:
 		var p := ProjectMgr.project
-		var length := ceili((float(values.sample_end) - float(values.sample_start)) * recorder.seconds() * p.bpm * p.ppq / 60.0)
+		var secs := (float(values.sample_end) - float(values.sample_start)) * recorder.seconds()
+		var map := p.tempo_map() if _take_backing == Backing.SONG else TempoMap.new(p.bpm, p.ppq)
+		var length := ceili(map.tick_after(_take_start_tick, secs) - _take_start_tick)
 		if _take_backing == Backing.PATTERN:
 			# パターンをくり返したとき、前の周の声と重ならないように、ループの終わりで止める
 			length = mini(length, ProjectMgr.current_pattern().play_range(p).y - _take_start_tick)

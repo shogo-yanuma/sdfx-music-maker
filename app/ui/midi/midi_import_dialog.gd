@@ -124,8 +124,10 @@ func _refresh() -> void:
 	var ch := ProjectMgr.selected_channel()
 	_target.set_item_disabled(_target.get_item_index(TARGET_SELECTED), ch == null)
 	_target.set_item_text(_target.get_item_index(TARGET_SELECTED), "選択中のチャンネル（%s）にまとめる" % ch.name if ch else "選択中のチャンネルにまとめる")
-	_tempo.text = "曲のテンポを MIDI に合わせる（%s → %s）" % [str(p.bpm), str(midi.first_bpm())]
-	_tempo.disabled = is_equal_approx(p.bpm, midi.first_bpm())
+	var changes := midi.tempo_changes(p.ppq)
+	_tempo.text = "曲のテンポを MIDI に合わせる（%s → %s%s）" % [str(p.bpm), str(midi.first_bpm()),
+		"・途中の切り替え %d か所" % changes.size() if not changes.is_empty() else ""]
+	_tempo.disabled = is_equal_approx(p.bpm, midi.first_bpm()) and changes == p.tempo_changes
 	_tempo.button_pressed = not _tempo.disabled
 
 
@@ -143,5 +145,8 @@ func _do_import() -> void:
 	if midi == null:
 		return
 	var plan := MidiImporter.build(ProjectMgr.project, midi, options())
-	ProjectMgr.import_midi(plan, midi.first_bpm() if _tempo.button_pressed else 0.0)
+	if _tempo.button_pressed:
+		ProjectMgr.import_midi(plan, midi.first_bpm(), midi.tempo_changes(ProjectMgr.project.ppq))
+	else:
+		ProjectMgr.import_midi(plan)
 	imported.emit(plan)

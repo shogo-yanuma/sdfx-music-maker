@@ -173,6 +173,41 @@ func _apply_bpm(p_bpm: float) -> void:
 	project_changed.emit(KIND_TEMPO)
 
 
+## 曲の途中のテンポの切り替えをまとめて差し替える（Undo 1 回分）。p_list は [{tick, bpm}]（並べ直し・重なりの整理はここで行う）。
+## ドラッグのように preview_tempo_changes() で反映済みなら、変更前の一覧を p_old に渡す
+func set_tempo_changes(p_list: Array, p_name := "テンポの切り替え", p_old: Variant = null) -> void:
+	var new_list := SongProject.normalize_tempo_changes(p_list)
+	var old: Array = (p_old as Array).duplicate(true) if p_old != null else project.tempo_changes.duplicate(true)
+	if new_list == old:
+		if p_old != null:
+			_apply_tempo_changes(old)
+		return
+	UndoMgr.perform(p_name,
+		_apply_tempo_changes.bind(new_list), _apply_tempo_changes.bind(old),
+		UndoRedo.MERGE_DISABLE, p_old == null)
+
+
+## Undo を登録せずに反映する（ドラッグ中）。最後に set_tempo_changes(..., p_old) で確定する
+func preview_tempo_changes(p_list: Array) -> void:
+	_apply_tempo_changes(SongProject.normalize_tempo_changes(p_list))
+
+
+## p_tick にテンポの切り替えを置く（同じ位置にあれば BPM を変える）
+func put_tempo_change(p_tick: int, p_bpm: float) -> void:
+	var list := project.tempo_changes.filter(func(c: Dictionary) -> bool: return int(c.tick) != p_tick)
+	list.append({"tick": p_tick, "bpm": p_bpm})
+	set_tempo_changes(list, "テンポの切り替えを置く")
+
+
+func remove_tempo_change(p_tick: int) -> void:
+	set_tempo_changes(project.tempo_changes.filter(func(c: Dictionary) -> bool: return int(c.tick) != p_tick), "テンポの切り替えを消す")
+
+
+func _apply_tempo_changes(p_list: Array) -> void:
+	project.tempo_changes = p_list.duplicate(true)
+	project_changed.emit(KIND_TEMPO)
+
+
 # ------------------------------------------------------------
 # ノート
 # ------------------------------------------------------------
@@ -1177,7 +1212,8 @@ func add_recording(p_name: String, p_path: String, p_values: Dictionary, p_song:
 
 
 ## MidiImporter.build() で組み立てたものを 1 回の Undo で追加する。p_bpm > 0 なら曲のテンポも変える
-func import_midi(p_plan: Dictionary, p_bpm := 0.0) -> void:
+## p_bpm > 0 なら曲のテンポも変える。p_tempo_changes（[{tick, bpm}]）を渡すと、曲の途中のテンポの切り替えも MIDI のものに差し替える
+func import_midi(p_plan: Dictionary, p_bpm := 0.0, p_tempo_changes: Variant = null) -> void:
 	var channels: Array[ChannelData] = p_plan.channels
 	var patterns: Array[PatternData] = p_plan.patterns
 	if patterns.is_empty():
@@ -1206,6 +1242,8 @@ func import_midi(p_plan: Dictionary, p_bpm := 0.0) -> void:
 	var old_track_name: String = project.track_names.get(pl_track, "")
 	var old_bpm := project.bpm
 	var new_bpm := p_bpm if p_bpm > 0.0 else old_bpm
+	var old_changes := project.tempo_changes.duplicate(true)
+	var new_changes := SongProject.normalize_tempo_changes(p_tempo_changes) if p_tempo_changes != null else old_changes.duplicate(true)
 	var prev_pattern := current_pattern_id
 	var prev_channel := selected_channel_id
 	UndoMgr.perform("MIDI の読み込み (%s)" % p_plan.name,
@@ -1224,6 +1262,7 @@ func import_midi(p_plan: Dictionary, p_bpm := 0.0) -> void:
 				if old_track_name == "":
 					project.track_names[pl_track] = p_plan.name
 			project.bpm = new_bpm
+			project.tempo_changes = new_changes.duplicate(true)
 			for k in [KIND_CHANNELS, KIND_MIXER, KIND_PATTERNS, KIND_CLIPS, KIND_SONG, KIND_TEMPO]:
 				project_changed.emit(k)
 			select_pattern(patterns[0].id)
@@ -1243,6 +1282,7 @@ func import_midi(p_plan: Dictionary, p_bpm := 0.0) -> void:
 			if old_track_name == "":
 				project.track_names.erase(pl_track)
 			project.bpm = old_bpm
+			project.tempo_changes = old_changes.duplicate(true)
 			for k in [KIND_CHANNELS, KIND_MIXER, KIND_PATTERNS, KIND_CLIPS, KIND_SONG, KIND_TEMPO]:
 				project_changed.emit(k)
 			select_pattern(prev_pattern)

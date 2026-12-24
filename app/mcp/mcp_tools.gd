@@ -29,7 +29,9 @@ func definitions() -> Array:
 	return [
 		_def("get_project", "開いている曲の全体（テンポ・拍子・tick の単位・チャンネル・パターン・プレイリスト・ミキサー・オートメーション）を返す。最初に呼んで id を確かめる", {}),
 		_def("get_catalog", "使える部品の一覧: シンセのプリセットとパラメータ、エフェクトの種類とパラメータ、同梱サンプルのパス、オートメーションの対象の書き方", {}),
-		_def("set_tempo", "曲のテンポ（BPM）を変える", {"bpm": {"type": "number"}}, ["bpm"]),
+		_def("set_tempo", "曲の最初のテンポ（BPM）を変える（途中の切り替えは set_tempo_changes）", {"bpm": {"type": "number"}}, ["bpm"]),
+		_def("set_tempo_changes", "曲の途中のテンポの切り替え（ソフラン）を丸ごと差し替える。各要素は位置（bar = 1 始まりの小節。1.5 なら 1 小節目の真ん中。または tick）と bpm。その位置から一瞬で切り替わる。空の配列で全部消す。SONG の再生と書き出しだけに効く",
+			{"changes": {"type": "array", "items": {"type": "object", "properties": {"bar": {"type": "number"}, "tick": {"type": "integer"}, "bpm": {"type": "number"}}, "required": ["bpm"]}}}, ["changes"]),
 		_def("add_channel", "チャンネル（楽器）を追加する。kind=synth はシンセ（preset で音色）、kind=sample はサンプル（sample_path は get_catalog の samples・orchestra（生楽器）か WAV / SFZ の絶対パス）。シンセは空いているミキサートラックに自動で送られる",
 			{"kind": {"type": "string", "enum": ["synth", "sample"]}, "name": {"type": "string"}, "preset": {"type": "string"}, "sample_path": {"type": "string"}}, ["kind", "name"]),
 		_def("update_channel", "チャンネルの名前・音量（0..1.25）・パン（-1..1）・ミュート・ミキサートラック（0 = マスター, 1..32）・重ねるチャンネル（layers: このチャンネルのノートで一緒に鳴らすチャンネル id の配列）を変える。sample_path でサンプルを差し替える（ノートはそのまま。get_catalog の samples・orchestra か WAV / SFZ の絶対パス。シンセのチャンネルはサンプラーに変わる）",
@@ -169,7 +171,7 @@ func _t_get_project(_a: Dictionary) -> Dictionary:
 	for a in p.automations:
 		autos.append({"id": a.id, "name": a.name, "target": a.target, "length_ticks": a.length_ticks, "point_count": a.points.size()})
 	return {
-		"file": ProjectMgr.display_name(), "bpm": p.bpm, "time_signature": [p.beats_per_bar, p.beat_unit],
+		"file": ProjectMgr.display_name(), "bpm": p.bpm, "tempo_changes": _tempo_changes_info(p), "time_signature": [p.beats_per_bar, p.beat_unit],
 		"ppq": p.ppq, "ticks_per_step": p.ticks_per_step(), "ticks_per_beat": p.ticks_per_beat(), "ticks_per_bar": p.ticks_per_bar(),
 		"selected_channel_id": ProjectMgr.selected_channel_id, "selected_pattern_id": ProjectMgr.current_pattern_id,
 		"channels": chans, "patterns": pats, "playlist": {"track_count": p.track_count, "named_or_muted_tracks": tracks, "clips": clips},
@@ -248,6 +250,26 @@ func _t_get_notes(a: Dictionary) -> Dictionary:
 
 
 # ---- 曲・チャンネル ----
+
+func _tempo_changes_info(p: SongProject) -> Array:
+	var map := p.tempo_map()
+	return p.tempo_changes.map(func(c: Dictionary) -> Dictionary:
+		return {"tick": c.tick, "bar": 1.0 + float(c.tick) / p.ticks_per_bar(), "position": p.format_position(c.tick), "bpm": c.bpm, "seconds": snappedf(map.seconds_at(c.tick), 0.001)})
+
+
+func _t_set_tempo_changes(a: Dictionary) -> Dictionary:
+	var p := _project()
+	var list := []
+	for c in a.get("changes", []):
+		if typeof(c) != TYPE_DICTIONARY or not c.has("bpm"):
+			return {"error": "changes の要素は {bar または tick, bpm} です"}
+		var tick := int(c.tick) if c.has("tick") else roundi((float(c.get("bar", 1.0)) - 1.0) * p.ticks_per_bar())
+		if tick <= 0:
+			return {"error": "曲の頭（1 小節目の 1 拍目）のテンポは set_tempo で変えます: %s" % str(c)}
+		list.append({"tick": tick, "bpm": clampf(float(c.bpm), 20.0, 400.0)})
+	ProjectMgr.set_tempo_changes(list)
+	return {"bpm": p.bpm, "tempo_changes": _tempo_changes_info(p), "song_seconds": snappedf(p.tempo_map().seconds_at(p.song_length_ticks()), 0.01)}
+
 
 func _t_set_tempo(a: Dictionary) -> Dictionary:
 	var bpm := clampf(float(a.get("bpm", 0)), 20.0, 400.0)
@@ -733,6 +755,9 @@ func _t_import_midi(a: Dictionary) -> Dictionary:
 	if opts.target_channel_id >= 0 and _project().find_channel(opts.target_channel_id) == null:
 		return {"error": "チャンネルがありません"}
 	var plan := MidiImporter.build(_project(), m, opts)
-	ProjectMgr.import_midi(plan, m.first_bpm() if bool(a.get("match_tempo", true)) else 0.0)
+	if bool(a.get("match_tempo", true)):
+		ProjectMgr.import_midi(plan, m.first_bpm(), m.tempo_changes(_project().ppq))
+	else:
+		ProjectMgr.import_midi(plan)
 	return {"channels": plan.channels.map(func(c: ChannelData) -> int: return c.id), "patterns": plan.patterns.map(func(p: PatternData) -> int: return p.id),
 		"clips": plan.clips.size(), "notes": plan.notes, "bars": plan.bars}

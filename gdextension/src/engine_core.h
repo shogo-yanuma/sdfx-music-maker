@@ -113,8 +113,16 @@ struct AutoLane {
 	float to_real(float p_norm) const;
 };
 
+// 曲の途中のテンポの切り替え（その tick から bpm になる）
+struct TempoPoint {
+	int64_t tick = 0;
+	double bpm = 120.0;
+};
+
 struct Sequence {
 	std::vector<NoteEvent> events; // tick 昇順
+	// テンポの切り替え（tick 昇順・tick > 0）。最初の切り替えより前（カウントインを含む）は set_tempo のテンポ
+	std::vector<TempoPoint> tempos;
 	int64_t loop_start = 0;
 	int64_t loop_end = 0;
 	bool loop_enabled = false;
@@ -181,6 +189,8 @@ public:
 	void set_arp(int32_t p_id, const ArpSettings &p_arp); // 楽器を差し替えても残る
 	void set_sequence(std::vector<NoteEvent> p_events);
 	void set_loop(int64_t p_start, int64_t p_end, bool p_enabled, bool p_cut = false);
+	// 曲の途中のテンポの切り替えを差し替える（再生中のみ効く。空なら set_tempo のテンポのまま）
+	void set_tempo_map(std::vector<TempoPoint> p_points);
 	// オートメーションを差し替える（再生中のみ効く）。p_slots はチャンネル id -> スロット
 	void set_automation(std::vector<AutoLane> p_lanes, std::unordered_map<int32_t, int> p_slots);
 
@@ -292,6 +302,14 @@ private:
 	void arp_fire(ArpState &r_state, const ArpSettings &p_arp, int p_offset);
 	void arp_clear();
 	double free_tpf() const { return bpm.load() * ppq.load() / (60.0 * mix_rate.load()); }
+	double tpf_of(double p_bpm) const { return p_bpm * ppq.load() / (60.0 * mix_rate.load()); }
+	// p_tick の時点のテンポ（その tick ちょうどの切り替えを含む）
+	double bpm_at(const Sequence &p_seq, double p_tick) const;
+	// p_tick より後の最初の切り替え（無ければ nullptr）
+	static const TempoPoint *next_tempo(const Sequence &p_seq, double p_tick);
+	// [p_from, p_to) の tick がかかるフレーム数（テンポの切り替えを反映。ノートの長さ用）
+	double frames_between(const Sequence &p_seq, double p_from, double p_to) const;
+	double cur_bpm = 120.0; // オーディオスレッド: 今のブロックのテンポ（再生中は切り替えを反映）
 	std::unordered_map<int32_t, ArpSettings> main_arps; // メインスレッド: 楽器を差し替えても設定を残すため
 	void publish_samples(std::shared_ptr<SampleTable> p_table);
 

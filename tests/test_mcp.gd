@@ -76,6 +76,15 @@ func _test_build_song() -> void:
 
 	var t := await _tool("set_tempo", {"bpm": 174})
 	_check(is_equal_approx(pm.project.bpm, 174.0) and t.bpm == 174.0, "set_tempo")
+	var bar_t: int = pm.project.ticks_per_bar()
+	var tc := await _tool("set_tempo_changes", {"changes": [{"bar": 3, "bpm": 87}, {"tick": bar_t * 5, "bpm": 200}]})
+	_check(pm.project.tempo_changes == [{"tick": bar_t * 2, "bpm": 87.0}, {"tick": bar_t * 5, "bpm": 200.0}] and tc.tempo_changes.size() == 2, "set_tempo_changes: 小節と tick で置く")
+	var tc_proj := await _tool("get_project")
+	_check(tc_proj.tempo_changes.size() == 2 and is_equal_approx(float(tc_proj.tempo_changes[0].bar), 3.0), "get_project: テンポの切り替え")
+	var tc_bad := await _tool("set_tempo_changes", {"changes": [{"bar": 1, "bpm": 100}]})
+	_check(tc_bad.has("__error") and pm.project.tempo_changes.size() == 2, "曲の頭は set_tempo で（エラー）")
+	await _tool("set_tempo_changes", {"changes": []})
+	_check(pm.project.tempo_changes.is_empty(), "空の配列で全部消す")
 
 	var ch := await _tool("add_channel", {"kind": "synth", "name": "Wob", "preset": "Wobble Bass"})
 	var wob: ChannelData = pm.project.find_channel(int(ch.channel_id))
