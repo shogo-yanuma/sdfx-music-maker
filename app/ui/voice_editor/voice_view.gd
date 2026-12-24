@@ -103,7 +103,7 @@ func _ready() -> void:
 
 func channel() -> ChannelData:
 	var ch := ProjectMgr.selected_channel()
-	return ch if ch and not ch.is_synth() and not ch.sample_path.is_empty() and not SfzInstrument.is_sfz(ch.sample_path) else null
+	return ch if ch and ch.has_sample_file() else null
 
 
 func notes() -> Array:

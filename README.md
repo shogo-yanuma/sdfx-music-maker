@@ -33,7 +33,7 @@ tools/build_engine.sh               # 音声エンジンをビルド → bin/ �
 
 ライブラリが無い状態で Godot エディタを開くと `SfxEngineStream` が見つからないエラーになる。
 
-オーケストラ・ギター・ベースの音源（任意）: アプリの「ツール → 音源の追加」（Godot から起動したときも exe も同じ音源を使う）。テスト: `tools/run_tests.sh`（Godot は環境変数 `GODOT` で指定。
+オーケストラ・ギター・ベース・GM 音源（任意）: アプリの「ツール → 音源の追加」（Godot から起動したときも exe も同じ音源を使う）。テスト: `tools/run_tests.sh`（Godot は環境変数 `GODOT` で指定。
 無ければ PATH の `godot`、macOS は `/Applications/Godot*.app`、Windows は `~/tools/Godot_v4.8-stable_win64/` を探す）。
 
 Windows の実行ファイルの書き出し: Godot に 4.8 のエクスポートテンプレートを入れ、`tools/build_engine.sh release` で
@@ -67,7 +67,8 @@ app/
 │   ├── audio_exporter.gd     描画した曲を OGG / WAV にする（ファイル名・品質）
 │   ├── midi_file.gd          標準 MIDI ファイルの解析
 │   ├── sfz_instrument.gd     SFZ（マルチサンプル楽器）の解析と、同梱オーケストラの一覧・日本語名
-│   ├── channel_loader.gd     チャンネルの音（シンセ・SFZ・サンプル・編集したサンプル）をエンジンに読み込む（再生と書き出しで共通）
+│   ├── gm_catalog.gd         GM 音源（SoundFont）の楽器・ドラムセット・ドラムの鍵盤の日本語名
+│   ├── channel_loader.gd     チャンネルの音（シンセ・SFZ・GM 音源・サンプル・編集したサンプル）をエンジンに読み込む（再生と書き出しで共通）
 │   ├── mic_input.gd          PC のマイク（AudioServer の入力）
 │   ├── voice_notes.gd        歌の 1 音ずつの直しの計算（長さ・タイミング・音程・分ける／つなぐ）
 │   ├── voice_recorder.gd     録音を溜めて WAV にする（曲との位置合わせ・無音の切り取り・音量）
@@ -250,9 +251,26 @@ PC のマイクで声などを録って、サンプルのチャンネルにす�
 ブラウザの「ギター・ベース（FreePats）」には、エレキギター（クリーン。強さ 2 段階・同じ音でも 4 種類の録音からランダム）と、
 エレキベース（指弾き・ピック）が並ぶ。使い方はオーケストラと同じ。「ツール → 音源の追加」でダウンロードする。
 
+### GM 音源（ピアノ・ギター・弦・管・シンセ・ドラムセットなど）
+
+「＋ チャンネルを追加 ▼」→「GM 音源」→ 種類（ピアノ・ギター・ベース・弦楽器・金管楽器・シンセ・パッドなど 16）→ 楽器（8 つずつ）で、
+General MIDI の標準の 128 種類の楽器と、ドラムセット（スタンダード・ルーム・パワー・エレクトロニック・TR-808・ジャズ・ブラシなど）が使える。
+音は [MuseScore General](https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/)（SoundFont、MIT）で、「ツール → 音源の追加」で入れる（約 40MB）。
+
+- メニューで楽器にマウスを乗せると試聴できる（録音を裏で読み込んでから鳴らすので、初めての楽器は最大 1 秒ほど遅れる。最近聴いたものはすぐ鳴る）。
+- 楽器はあとから変えられる（チャンネルの右クリック →「GM の楽器に変える」か「チャンネル設定...」。ノートはそのまま）。
+  チャンネル名が楽器の名前のままなら、名前も新しい楽器になる。
+- ドラムセットのチャンネルは、ピアノロールの鍵盤とノートにドラムの名前（バスドラム・スネア・ハイハット閉 など）が出る。
+  ドラムはノートの長さに関係なく最後まで鳴り、オープンハイハットはクローズドで止まる。
+- 今のシンセ・サンプル・生楽器と並ぶチャンネルの 1 つ。「⧉ 重ねる」でシンセと重ねて厚みを出す使い方もできる。
+- MIDI ファイルの読み込みで「MIDI の楽器で鳴らす（GM 音源）」を選ぶと、パートごとに MIDI のプログラム番号の楽器（10 ch はドラムセット）になる。
+- エンジンは SoundFont（`.sf2`、録音を Ogg Vorbis で圧縮した `.sf3`）を C++ で読む。対応しているのは鍵盤・強さの範囲、元の高さ・微調整、
+  音量、パン、ループ、音量のエンベロープ、exclusiveClass。フィルター・ビブラート（LFO）・モジュレーター・リバーブ／コーラスの量は省いている
+  （リバーブなどはミキサーで足す）。
+
 ### 音源の追加（ツール → 音源の追加）
 
-オーケストラ・ギター・ベースの音源を、アプリの中でダウンロードして入れる（Python や 7-Zip は不要。Godot の HTTPRequest と ZIPReader だけ）。
+オーケストラ・ギター・ベース・GM 音源を、アプリの中でダウンロードして入れる（Python や 7-Zip は不要。Godot の HTTPRequest と ZIPReader だけ）。
 エクスポートした exe ではこれで入れる。ブラウザに「＋ 音源を追加...」が出ているときは、それを押しても開く。
 
 - 置き場所はユーザーのデータフォルダ（`user://sound_packs/<id>`、Windows では `%APPDATA%\Godot\app_userdata\SDFX Music Maker\sound_packs`）。
@@ -262,6 +280,7 @@ PC のマイクで声などを録って、サンプルのチャンネルにす�
   Godot から起動したときはそちらが優先され（exe からは見えず、画面から消せない）、二重になるので普段は使わない。
 - ギター・ベースは FreePats の GitHub リポジトリから FLAC のまま落とす（約 130MB。音質は WAV と同じ）。
   サンプルは WAV のほか FLAC も読める（ブラウザ・ファイルの選択・ドラッグ）。
+- GM 音源（MuseScore General）は zip ではなく SoundFont のファイル 1 つ（`MuseScore_General.sf3`）をそのまま置く。
 - 入れていない音源を使う曲を開くと、ステータスに入れ方を出す。
 
 ### 鍵盤での演奏と録音（上のバーの ● と「入力 ▼」）
@@ -280,8 +299,8 @@ PC のマイクで声などを録って、サンプルのチャンネルにす�
 
 ### MIDI ファイルの読み込み（Ctrl+I、または .mid をウィンドウにドロップ）
 
-- パート（MIDI のトラック × チャンネル）ごとに新しいシンセのチャンネルを作る（音の高さと和音の多さからプリセットを選ぶ）か、
-  選択中のチャンネルにまとめる。
+- パート（MIDI のトラック × チャンネル）ごとに、MIDI の楽器で鳴らす GM 音源のチャンネルを作る（GM 音源を入れているときの既定）か、
+  新しいシンセのチャンネルを作る（音の高さと和音の多さからプリセットを選ぶ）か、選択中のチャンネルにまとめる。
 - 曲を 4〜64 小節ごとのパターンに分け、**中身が同じ区間は同じパターンを使い回す**。プレイリストの空いているトラックに並べる。
 - テンポを MIDI に合わせるかを選べる（途中のテンポの切り替えも取り込む）。読み込み全体が 1 回の「元に戻す」。
 
@@ -401,6 +420,7 @@ engine.get_synth_catalog()                                                  # �
 | `samples/vcsl/*` | [VCSL](https://github.com/sgossner/VCSL)（一覧は `samples/vcsl/README.md`） | CC0 |
 | オーケストラ音源（「音源の追加」でダウンロード。リポジトリには含まない） | [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) | CC0 |
 | ギター・ベース音源（「音源の追加」でダウンロード。リポジトリには含まない） | [FreePats](https://freepats.zenvoid.org/ElectricGuitar/)（Electric Guitar FSBS Clean #1、Bass Guitar YR） | CC0 |
+| GM 音源（「音源の追加」でダウンロード。リポジトリには含まない） | [MuseScore General](https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/) 0.2（FluidR3Mono・FluidR3 をもとにしたもの。著作権表示は `app/ui/about/licenses/musescore_general.txt`） | MIT |
 | `gdextension/godot-cpp` | [godot-cpp](https://github.com/godotengine/godot-cpp)（submodule） | MIT |
 | `gdextension/thirdparty/dr_libs/dr_flac.h` | [dr_libs](https://github.com/mackron/dr_libs)（dr_flac、FLAC の読み込み） | パブリックドメイン / MIT-0 |
 | `gdextension/thirdparty/ogg` | [libogg](https://github.com/xiph/ogg) v1.3.5（submodule） | BSD 3-Clause（配布時は `COPYING` を同梱） |

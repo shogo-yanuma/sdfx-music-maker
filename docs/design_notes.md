@@ -55,7 +55,13 @@ Claude などから DAW を操作できるようにする。
   （ピアノは特に）。マルチサンプル（鍵盤の範囲・ベロシティごとにサンプルを切り替える）にするなら、
   SFZ の読み込みに対応するのが素直。VCSL は SFZ 用に整理されたライブラリなので相性がよい。
 
-## GM 音源（2026-12-24 にユーザーから要望。feature/v0.5.0 で作る）
+## GM 音源（2026-12-24 にユーザーから要望。feature/v0.5.0 で作った）
+
+- 2026-12-24 に作った。下の 1〜5・チャンネルと画面・音源のダウンロード・MIDI の読み込み・MCP（add_channel の kind=gm、update_channel の gm、get_catalog の gm）まで。
+  残り（必要になったら）: フィルター（initialFilterFc とベロシティでの明るさ）、ビブラート、モジュレーター、強さの曲線（SF2 の既定は凹型）、
+  bank 0 / 128 以外のバリエーション（MuseScore General は bank 8・17 などに 140 ほどある）。
+  メニューの試聴は、ユーザーの希望で別のスレッドの先読み（`prepare_soundfont`、最近の 8 個を持つ）にして入れた（遅れても鳴らしてほしい）。
+- 計画のときのメモ:
 
 - 使うサウンドフォント: **MuseScore General（MIT）の SF3**（約 36 MB。中の録音は Ogg Vorbis で圧縮。同梱の libvorbis で読む）。
   SF2 版は約 208 MB。FluidR3 GM（MIT、約 120 MB）は代わりの候補。GeneralUser GS は録音の出どころが不確か（Debian が同梱を見送り）なので使わない。

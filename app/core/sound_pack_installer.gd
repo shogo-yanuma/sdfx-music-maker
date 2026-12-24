@@ -89,7 +89,7 @@ func _process(_delta: float) -> void:
 
 func _start_part() -> void:
 	var part: Dictionary = _parts[_part_index]
-	_zip_path = _download_dir().path_join("%s_%d.zip" % [pack_id, _part_index])
+	_zip_path = _download_dir().path_join("%s_%d.%s" % [pack_id, _part_index, part.file.get_extension() if part.has("file") else "zip"])
 	_http.download_file = _zip_path
 	var err := _http.request(part.url)
 	if err != OK:
@@ -114,7 +114,8 @@ func _extract_chain(p_zips: Array, p_from_download := false) -> void:
 func _extract_worker(p_zips: Array, p_from_download: bool) -> void:
 	for z in p_zips:
 		var part: Dictionary = _parts[_part_index]
-		var err := _extract_zip(z, _staging().path_join(part.dir) if part.dir != "" else _staging(), part.skip)
+		var dest := _staging().path_join(part.dir) if part.dir != "" else _staging()
+		var err := _place_file(z, dest.path_join(part.file), p_from_download) if part.has("file") else _extract_zip(z, dest, part.skip)
 		if p_from_download:
 			DirAccess.remove_absolute(z)
 		if err != "":
@@ -150,6 +151,15 @@ func _extract_zip(p_zip: String, p_dest: String, p_skip: Array) -> String:
 		if done % 20 == 0:
 			_report_extract.call_deferred(float(done) / files.size())
 	zip.close()
+	return ""
+
+
+## zip でない部品: ダウンロードしたものをそのまま置く（ダウンロードしたものは移し、手元のものは写す）
+func _place_file(p_src: String, p_dest: String, p_move: bool) -> String:
+	DirAccess.make_dir_recursive_absolute(p_dest.get_base_dir())
+	var err := DirAccess.rename_absolute(p_src, p_dest) if p_move else DirAccess.copy_absolute(p_src, p_dest)
+	if err != OK:
+		return "置けません: %s（%s）" % [p_dest, error_string(err)]
 	return ""
 
 

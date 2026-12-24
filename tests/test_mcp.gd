@@ -16,6 +16,9 @@ var _id := 0
 
 func _run() -> void:
 	TestUtil.isolate_settings()
+	# 音源の置き場所は tests/out に（本物の user://sound_packs に GM 音源があっても使わない）
+	SoundPacks.remove_tree("res://tests/out/mcp_packs/")
+	SoundPacks.user_root = "res://tests/out/mcp_packs/"
 	main = load("res://app/scenes/main/main.tscn").instantiate()
 	root.add_child(main)
 	pm = root.get_node("ProjectMgr")
@@ -30,6 +33,31 @@ func _run() -> void:
 	await _test_http()
 
 	mcp.stop()
+
+
+## GM 音源: 入れていないときはエラー、入れると追加・楽器の切り替え・一覧
+func _test_gm() -> void:
+	var cat := await _tool("get_catalog")
+	_check(cat.gm.available == false and str(cat.gm.hint).contains("音源の追加"), "get_catalog: GM 音源を入れていなければ案内")
+	var no := await _tool("add_channel", {"kind": "gm", "program": 0})
+	_check(no.has("__error"), "入れていなければ add_channel はエラー")
+	var dir := SoundPacks.user_dir(GmCatalog.PACK_ID)
+	var Sf2 = load("res://tests/helpers/sf2_builder.gd")
+	Sf2.save(dir.path_join(GmCatalog.FILE_NAME), Sf2.build([{"name": "s", "data": Sf2.sine(441.0, 0.3), "root": 69}],
+		[{"name": "Piano", "bank": 0, "program": 0, "zones": [{"sample": 0}]}, {"name": "Kit", "bank": 128, "program": 0, "zones": [{"sample": 0}]}]))
+	FileAccess.open(dir.path_join(SoundPacks.INSTALLED_MARK), FileAccess.WRITE).store_string("{}")
+	cat = await _tool("get_catalog")
+	_check(cat.gm.available == true and cat.gm.instruments.size() == 1 and cat.gm.drum_kits[0].name == "スタンダード" and cat.gm.drum_notes["38"] == "スネア", "get_catalog: GM の楽器・ドラムセット・ドラムの鍵盤")
+	var gm := await _tool("add_channel", {"kind": "gm", "program": 0})
+	var ch: ChannelData = pm.project.find_channel(int(gm.channel_id)) if not gm.has("__error") else null
+	_check(ch != null and ch.is_soundfont() and ch.name == GmCatalog.program_name(0), "add_channel: GM 音源（名前は楽器の名前）")
+	_check((await _tool("add_channel", {"kind": "gm", "program": 5})).has("__error"), "SoundFont に無い楽器はエラー")
+	await _tool("update_channel", {"channel_id": ch.id, "gm": {"bank": 128, "program": 0}})
+	_check(ch.is_gm_drums(), "update_channel: GM の楽器を変える")
+	var proj := await _tool("get_project")
+	var found: Array = proj.channels.filter(func(c: Dictionary) -> bool: return int(c.id) == ch.id)
+	_check(found.size() == 1 and found[0].kind == "gm" and int(found[0].gm.bank) == 128 and found[0].gm.name == "ドラム: スタンダード", "get_project: GM のチャンネル")
+	await _tool("remove_channel", {"channel_id": ch.id})
 
 
 func _rpc(method: String, params := {}) -> Dictionary:
@@ -93,6 +121,7 @@ func _test_build_song() -> void:
 	_check(bad_preset.has("__error"), "知らないプリセットはエラー")
 	var smp := await _tool("add_channel", {"kind": "sample", "name": "Kick2", "sample_path": "res://samples/kit_basic/kick.wav"})
 	_check(pm.project.find_channel(int(smp.channel_id)) != null, "add_channel: サンプル")
+	await _test_gm()
 	var lay := await _tool("update_channel", {"channel_id": wob.id, "layers": [int(smp.channel_id)]})
 	_check(wob.layers == [int(smp.channel_id)] and lay.layers.map(func(v) -> int: return int(v)) == [int(smp.channel_id)], "update_channel: 重ねるチャンネル")
 	var bad_layer := await _tool("update_channel", {"channel_id": wob.id, "layers": [wob.id]})

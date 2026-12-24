@@ -5,7 +5,7 @@ project(sfx_engine LANGUAGES C CXX)
 set(GODOTCPP_API_VERSION "4.7" CACHE STRING "Godot API version" FORCE)
 add_subdirectory(godot-cpp)
 
-# OGG Vorbis のエンコーダ（曲の書き出し用）。libogg は CMake のまま、libvorbis はソースを直接ビルドする
+# OGG Vorbis のエンコーダ（曲の書き出し用）とデコーダ（SF3 の録音）。libogg は CMake のまま、libvorbis はソースを直接ビルドする
 # （libvorbis の CMake は find_package(Ogg) を必須にしていて、サブディレクトリから使いにくいため）
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(INSTALL_DOCS OFF CACHE BOOL "" FORCE)
@@ -24,6 +24,7 @@ add_library(vorbis_enc STATIC
     ${VORBIS_DIR}/lib/mdct.c ${VORBIS_DIR}/lib/psy.c ${VORBIS_DIR}/lib/registry.c
     ${VORBIS_DIR}/lib/res0.c ${VORBIS_DIR}/lib/sharedbook.c ${VORBIS_DIR}/lib/smallft.c
     ${VORBIS_DIR}/lib/synthesis.c ${VORBIS_DIR}/lib/vorbisenc.c ${VORBIS_DIR}/lib/window.c
+    ${VORBIS_DIR}/lib/vorbisfile.c
 )
 target_include_directories(vorbis_enc PUBLIC ${VORBIS_DIR}/include PRIVATE ${VORBIS_DIR}/lib)
 target_link_libraries(vorbis_enc PUBLIC ogg)
@@ -42,6 +43,7 @@ add_library(sfx_engine SHARED
     src/flac_loader.cpp
     src/sample_edit.cpp
     src/pitch_tune.cpp
+    src/sf2.cpp
     src/sfx_engine_stream.cpp
 )
 

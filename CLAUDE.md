@@ -62,6 +62,7 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_layer` | チャンネルを重ねる: 曲の展開（ミュート・ソロ・1 段だけ・音量のオートメーション）・保存・鍵盤の演奏・ピアノロールの「⧉ 重ねる」と Undo・書き出しの音 |
 | `test_tempo` | 曲の途中のテンポの切り替え: エンジンの発音位置・またぐノートの長さ・ループ・途中から再生、`TempoMap` の計算、置く／変える／消す・ドラッグと Undo・保存、書き出しの長さ、MIDI のテンポ、プレイリストのテンポの行、書き出しのテンポの切り替え表 |
 | `test_recording` | マイクの録音: 曲との位置合わせ・無音の切り取り・音量・レートの補正、録音の画面・追加・配置・Undo（偽のマイク `tests/helpers/fake_mic.gd` を使い、本物のマイクは開かない） |
+| `test_gm` | GM 音源（SoundFont）: エンジンの SF2 / SF3 の読み込みと鳴り方（音程・ループ・エンベロープ・パン・scaleTuning・プリセットの値の足し算・exclusiveClass・ドラムのワンショット）、1 つのファイルの音源の追加、チャンネルの追加・楽器の切り替え・Undo・保存、メニュー・チャンネル設定・MIDI の楽器で読み込む・書き出し（SoundFont はテストの中で `tests/helpers/sf2_builder.gd` で作る） |
 | `test_sound_packs` | FLAC の読み込み・音源の置き場所の読み替え・zip からの展開（軽量版を除く）・失敗と取り消し・削除・「音源の追加」画面・ブラウザの案内・使っている音源が無い曲の案内（ダウンロードはしない） |
 | `test_ui_main` | メイン画面を組み立て、ステップのドラッグ・ノブ・ドロップ・ソロ・ベロシティ → Undo、起動時に前回のプロジェクトを開く |
 
@@ -142,6 +143,13 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
   （2026-12-13 に統一。`samples/` にも置くとそちらが優先されて二重になるので、`tools/fetch_*.sh` は普段使わない）。
   **曲に保存するパスは常に `res://samples/<id>/...`**。読むときは `SoundPacks.resolve()` を通す（`SfzInstrument.parse_file`・`ChannelLoader` は済み）。
   テストでは `SoundPacks.user_root` / `dev_root` を tests/out に向ける（本物の user://sound_packs を触らない）。本当のダウンロードの確認は `tests/helpers/download_pack.gd`。
+- GM 音源（`GmCatalog`、MuseScore General の SF3）は、チャンネルの `sample_path` が SoundFont（`res://samples/musescore_general/MuseScore_General.sf3`）で、
+  `sf_bank` / `sf_program` がプリセット（bank 128 はドラムセット）。エンジンの `load_soundfont()` が C++ の `SoundFont`（`sf2.cpp`）でプリセットの区画を作る。
+  ファイルは再生と書き出しのエンジンで共有し、録音は使う区画の分だけ展開する（SF3 は同梱の libvorbis の vorbisfile で）。
+  区画（`SampleZone`）のループ・エンベロープ・パン・scaleTuning・exclusiveClass は SFZ でも使える（今は SF2 だけが設定する）。
+  音量は FluidSynth と同じく initialAttenuation を 0.4 倍して使う。ドラムセットはループしない区画をワンショットにする（ステップの短いノートで切れないように）。
+  ステレオの録音は左右 2 つの区画（パン -1 と 1）として鳴らすので、声を 2 つ使う。
+  サンプルの編集・ボコーダーの対象かどうかは `ChannelData.has_sample_file()` で見る（SFZ・GM 音源・シンセは対象外）。
 - サンプルの読み込みは `decode_audio()`（先頭の `fLaC` で FLAC、それ以外は WAV）。FLAC は `thirdparty/dr_libs/dr_flac.h`（1 ファイルをそのまま置いている）。
   テスト用の FLAC は `tools/make_test_flac.py` で作る（`tests/fixtures/`）。
 - チャンネルの音の読み込みは `ChannelLoader.load()` に一本化している（AudioEngine と SongRenderer の両方から）。

@@ -3,7 +3,8 @@ extends RefCounted
 ## MIDI ファイルを、このプロジェクトのチャンネル・パターン・プレイリストのクリップに組み立てる（モデルはまだ変えない）。
 ## できたもの（plan）は ProjectMgr.import_midi() に渡して 1 回の Undo で追加する。
 ##
-## - パートごとに新しいシンセのチャンネルを作る（音の高さと重なり方からプリセットを選ぶ）か、選択中のチャンネルにまとめる
+## - パートごとに新しいシンセのチャンネルを作る（音の高さと重なり方からプリセットを選ぶ）か、
+##   MIDI の楽器（プログラム番号。10 ch はドラムセット）の GM 音源のチャンネルを作るか、選択中のチャンネルにまとめる
 ## - 曲を section_bars 小節ずつのパターンに分ける。中身が同じ区間は同じパターンを使い回す（何も無い区間は作らない）
 ## - プレイリストには、空いているトラックに区間の順に並べる
 
@@ -11,11 +12,13 @@ const SECTION_CHOICES := [4, 8, 16, 32, 64]
 const GM_DRUM_CHANNEL := 9
 
 
-## p_options: {name: String, target_channel_id: int (-1 = パートごとに新しいシンセ), section_bars: int, place: bool}
+## p_options: {name: String, target_channel_id: int (-1 = パートごとに新しいチャンネル), gm: bool (新しいチャンネルを GM 音源にする),
+##   section_bars: int, place: bool}
 static func build(p_project: SongProject, p_midi: MidiFile, p_options: Dictionary) -> Dictionary:
 	var name: String = p_options.get("name", "MIDI")
 	var target_id: int = p_options.get("target_channel_id", -1)
 	var section_bars: int = clampi(int(p_options.get("section_bars", 8)), 1, 64)
+	var gm: bool = p_options.get("gm", false)
 	var scale := float(p_project.ppq) / float(p_midi.division)
 	var bar := p_project.ticks_per_bar()
 
@@ -30,9 +33,15 @@ static func build(p_project: SongProject, p_midi: MidiFile, p_options: Dictionar
 		var ch := ChannelData.new()
 		ch.id = p_project.new_id()
 		ch.name = part.name + (" (ドラム)" if part.channel == GM_DRUM_CHANNEL else "")
-		ch.type = ChannelData.TYPE_SYNTH
-		ch.one_shot = false
-		ch.synth = SynthCatalog.preset_params(guess_preset(part))
+		if gm:
+			var bp := gm_preset(part)
+			var v := GmCatalog.channel_values(bp[0], bp[1])
+			for k in v:
+				ch.set(k, v[k])
+		else:
+			ch.type = ChannelData.TYPE_SYNTH
+			ch.one_shot = false
+			ch.synth = SynthCatalog.preset_params(guess_preset(part))
 		ch.color = AppTheme.CHANNEL_COLORS[(p_project.channels.size() + i) % AppTheme.CHANNEL_COLORS.size()]
 		channels.append(ch)
 		part_channel.append(ch.id)
@@ -85,6 +94,17 @@ static func build(p_project: SongProject, p_midi: MidiFile, p_options: Dictionar
 		"bars": total_bars,
 		"notes": all.size(),
 	}
+
+
+## パートの GM 音源の [bank, program]（10 ch はドラムセット。SoundFont に無いドラムセットはスタンダード）
+static func gm_preset(p_part: Dictionary) -> Array:
+	var program := clampi(int(p_part.get("program", 0)), 0, 127)
+	if p_part.channel == GM_DRUM_CHANNEL:
+		for k in GmCatalog.drum_kits():
+			if k[0] == program:
+				return [GmCatalog.DRUM_BANK, program]
+		return [GmCatalog.DRUM_BANK, 0]
+	return [0, program]
 
 
 ## 音の高さと重なり方から、合いそうなシンセのプリセットを選ぶ

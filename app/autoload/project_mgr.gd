@@ -277,6 +277,20 @@ func replace_sample(p_channel: ChannelData, p_path: String, p_new_name := "") ->
 	update_channel(p_channel, values, "サンプルの差し替え")
 
 
+## GM 音源のチャンネルを追加する（bank 128 はドラムセット）
+func add_gm_channel(p_bank: int, p_program: int, p_index := -1) -> ChannelData:
+	var v := GmCatalog.channel_values(p_bank, p_program)
+	return add_channel(GmCatalog.preset_name(p_bank, p_program), v.sample_path, p_index, v)
+
+
+## GM 音源の楽器を変える（ノートはそのまま）。チャンネル名が楽器の名前のままなら、名前も合わせる
+func set_gm_preset(p_channel: ChannelData, p_bank: int, p_program: int) -> void:
+	var v := GmCatalog.channel_values(p_bank, p_program)
+	if not p_channel.is_soundfont() or p_channel.name == GmCatalog.preset_name(p_channel.sf_bank, p_channel.sf_program):
+		v["name"] = GmCatalog.preset_name(p_bank, p_program)
+	update_channel(p_channel, v, "GM の楽器の変更")
+
+
 ## Undo を登録せずに反映する（ドラッグ中のプレビュー用）。最後に update_channel(..., p_old) で確定すること
 func preview_channel_values(p_channel: ChannelData, p_values: Dictionary) -> void:
 	_apply_channel_values(p_channel, p_values)

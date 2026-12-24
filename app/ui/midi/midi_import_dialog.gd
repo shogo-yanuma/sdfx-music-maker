@@ -17,6 +17,7 @@ var _file_dialog: FileDialog
 
 const TARGET_NEW := 0
 const TARGET_SELECTED := 1
+const TARGET_GM := 2
 
 
 func _init() -> void:
@@ -48,6 +49,7 @@ func _ready() -> void:
 
 	grid.add_child(_label("読み込み先"))
 	_target = OptionButton.new()
+	_target.add_item("パートごとに、MIDI の楽器で鳴らす（GM 音源）", TARGET_GM)
 	_target.add_item("パートごとに新しいシンセのチャンネルを作る", TARGET_NEW)
 	_target.add_item("選択中のチャンネルにまとめる", TARGET_SELECTED)
 	_target.item_selected.connect(func(_i: int) -> void: _refresh())
@@ -104,6 +106,12 @@ func open_path(p_path: String) -> String:
 		return m.error
 	midi = m
 	midi_name = p_path.get_file().get_basename()
+	# GM 音源を入れていれば MIDI の楽器で鳴らすのを先に選ぶ
+	var gm_ok := GmCatalog.is_available()
+	_target.set_item_disabled(_target.get_item_index(TARGET_GM), not gm_ok)
+	_target.set_item_text(_target.get_item_index(TARGET_GM), "パートごとに、MIDI の楽器で鳴らす（GM 音源）" if gm_ok
+		else "パートごとに、MIDI の楽器で鳴らす（GM 音源。ツール → 音源の追加 で入れると選べます）")
+	_target.select(_target.get_item_index(TARGET_GM if gm_ok else TARGET_NEW))
 	_refresh()
 	size = Vector2i.ZERO
 	popup_centered()
@@ -118,8 +126,14 @@ func _refresh() -> void:
 	_summary.text = "%s: パート %d・ノート %d・約 %d 小節（BPM %s）" % [midi_name, midi.parts.size(), midi.note_count(), bars, str(midi.first_bpm())]
 	var lines := PackedStringArray()
 	for part in midi.parts:
-		var preset := MidiImporter.guess_preset(part) if _target.get_selected_id() == TARGET_NEW else ""
-		lines.append("・%s（%d 音）%s" % [part.name, part.notes.size(), " → シンセ「%s」" % preset if preset != "" else ""])
+		var to := ""
+		match _target.get_selected_id():
+			TARGET_NEW:
+				to = " → シンセ「%s」" % MidiImporter.guess_preset(part)
+			TARGET_GM:
+				var bp := MidiImporter.gm_preset(part)
+				to = " → GM「%s」" % GmCatalog.preset_name(bp[0], bp[1])
+		lines.append("・%s（%d 音）%s" % [part.name, part.notes.size(), to])
 	_parts.text = "\n".join(lines)
 	var ch := ProjectMgr.selected_channel()
 	_target.set_item_disabled(_target.get_item_index(TARGET_SELECTED), ch == null)
@@ -136,6 +150,7 @@ func options() -> Dictionary:
 	return {
 		"name": midi_name,
 		"target_channel_id": ch.id if _target.get_selected_id() == TARGET_SELECTED and ch else -1,
+		"gm": _target.get_selected_id() == TARGET_GM,
 		"section_bars": _section.get_selected_id(),
 		"place": _place.button_pressed,
 	}

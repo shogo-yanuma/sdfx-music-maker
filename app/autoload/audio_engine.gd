@@ -11,6 +11,7 @@ signal metronome_changed(on: bool)
 
 const PREVIEW_SAMPLE_ID := 1_000_000 ## ブラウザでの試聴用
 const PREVIEW_SYNTH_ID := 1_000_001 ## シンセのプリセットの試聴用（メニューで選んでいる間）
+const PREVIEW_GM_ID := 1_000_002 ## GM 音源の楽器の試聴用（メニューで選んでいる間）
 const SYNTH_PREVIEW_DELAY := 0.12 ## メニューの上をなぞっただけで次々鳴らないよう、止まってから鳴らすまでの秒数
 
 var stream := SfxEngineStream.new()
@@ -259,6 +260,64 @@ func preview_synth_preset_soon(p_name: String) -> void:
 ## メニューを閉じた・プリセット以外の項目に移ったとき
 func cancel_synth_preview() -> void:
 	_synth_preview_timer.stop()
+
+
+# ---- GM 音源の楽器の試聴（メニューの項目にマウスが乗ったとき）----
+# 録音の展開は重い（ピアノで約 1 秒）ので、別のスレッドで先読みし、済んだら鳴らす。最近の数個はすぐ鳴る
+var _gm_want := [] ## 鳴らしたい [bank, program]（空なら鳴らさない）
+var _gm_thread: Thread
+var _gm_timer: Timer
+
+
+func preview_gm_soon(p_bank: int, p_program: int) -> void:
+	if not GmCatalog.is_available():
+		return
+	if _gm_timer == null:
+		_gm_timer = Timer.new()
+		_gm_timer.one_shot = true
+		_gm_timer.timeout.connect(_gm_start_prepare)
+		add_child(_gm_timer)
+	_gm_want = [p_bank, p_program]
+	_gm_timer.start(SYNTH_PREVIEW_DELAY)
+
+
+func cancel_gm_preview() -> void:
+	_gm_want = []
+	if _gm_timer:
+		_gm_timer.stop()
+
+
+## 先読み中なら、終わってから今の _gm_want を読む
+func _gm_start_prepare() -> void:
+	if _gm_want.is_empty() or (_gm_thread != null and _gm_thread.is_alive()):
+		return
+	if _gm_thread != null:
+		_gm_thread.wait_to_finish()
+	var want := _gm_want.duplicate()
+	var path := SoundPacks.resolve(GmCatalog.PATH)
+	_gm_thread = Thread.new()
+	_gm_thread.start(func() -> void:
+		SfxEngineStream.prepare_soundfont(path, want[0], want[1])
+		_gm_prepared.call_deferred(want))
+
+
+func _gm_prepared(p_bp: Array) -> void:
+	if _gm_thread != null:
+		_gm_thread.wait_to_finish()
+		_gm_thread = null
+	if _gm_want.is_empty():
+		return
+	if _gm_want != p_bp:
+		_gm_start_prepare() # 待っている間に別の楽器に移った
+		return
+	_gm_want = []
+	if stream.load_soundfont(PREVIEW_GM_ID, SoundPacks.resolve(GmCatalog.PATH), p_bp[0], p_bp[1]) > 0:
+		stream.preview_note(PREVIEW_GM_ID, GmCatalog.preview_key(p_bp[0], p_bp[1]), 0.8, ProjectMgr.project.ppq)
+
+
+func _exit_tree() -> void:
+	if _gm_thread != null:
+		_gm_thread.wait_to_finish()
 
 
 static func synth_preview_key(p_name: String) -> int:

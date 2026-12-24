@@ -134,6 +134,7 @@ func _build_layout() -> void:
 	_add_tab(sample_editor, "サンプル")
 	_add_tab(VoiceEditor.new(), "歌")
 	rack.record_requested.connect(func() -> void: _on_menu(MenuId.RECORD))
+	rack.sound_packs_requested.connect(func() -> void: sound_pack_dialog.popup_centered())
 	rack.sample_editor_requested.connect(func(ch: ChannelData) -> void:
 		ProjectMgr.select_channel(ch.id)
 		_show_tab(TAB_SAMPLE))
