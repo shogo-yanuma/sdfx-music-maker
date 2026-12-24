@@ -1,5 +1,5 @@
 extends TestBase
-## 音声ファイルの書き出し: 曲の描画・OGG と WAV・ファイル名・ソロ・書き出し画面。
+## 音声ファイルの書き出し: 曲の描画・OGG と WAV・KSH（譜面の土台。既にあれば上書きしない）・ファイル名・ソロ・書き出し画面。
 ## 実行: Godot --headless --path . -s res://tests/test_export.gd
 ## 書き出し先は tests/out/export。
 
@@ -23,6 +23,8 @@ func _run() -> void:
 	_test_write(frames)
 	_test_solo_in_render()
 	await _test_dialog()
+	_test_ksh_text()
+	await _test_ksh_export()
 
 
 func _clean(p_dir: String) -> void:
@@ -112,3 +114,73 @@ func _test_dialog() -> void:
 	_check(dlg._progress_label.text.begins_with("書き出しました"), "結果を表示 (%s)" % dlg._progress_label.text.get_slice("\n", 0))
 	_check(DirAccess.get_files_at(dir).size() == 1, "余計なファイル（譜面など）は作らない")
 	dlg._progress_dialog.hide()
+
+
+func _test_ksh_text() -> void:
+	print("[ksh] 譜面の土台の中身")
+	var p := SongProject.new()
+	p.title = "ソフラン"
+	p.bpm = 120.0
+	p.clips.append(ClipData.create(0, 0, 0))
+	p.clips[0].length_ticks = p.ticks_per_bar() * 4
+	var plain := KshWriter.build(p, "a.ogg")
+	var lines := plain.split("\r\n")
+	_check(lines[0] == "title=ソフラン" and plain.contains("\r\nt=120\r\n") and plain.contains("\r\nm=a.ogg\r\n"), "ヘッダ（曲名・テンポ・音声）")
+	_check(plain.count("0000|00|--") == 4 and plain.contains("--\r\nbeat=4/4\r\n0000|00|--"), "4 小節の空の譜面・拍子")
+	_check(not plain.contains("\r\nt=120\r\n0000"), "テンポが一定なら譜面の中に t= は入れない")
+
+	var bar := p.ticks_per_bar()
+	p.tempo_changes = [{"tick": bar * 2, "bpm": 240.0}, {"tick": bar * 3 + 96, "bpm": 87.5}]
+	var txt := KshWriter.build(p, "a.ogg")
+	_check(txt.contains("\r\nt=87.5-240\r\n"), "ヘッダの t= は最小-最大")
+	var measures := txt.split("\r\n--\r\n")
+	# measures[0] はヘッダ、[1] から小節
+	_check(measures[1] == "beat=4/4\r\nt=120\r\n0000|00|--", "1 小節目の頭に最初のテンポ (%s)" % measures[1].c_escape())
+	_check(measures[3] == "t=240\r\n0000|00|--", "3 小節目の頭で 240 (%s)" % measures[3].c_escape())
+	_check(measures[4] == "0000|00|--\r\nt=87.5\r\n0000|00|--\r\n0000|00|--\r\n0000|00|--", "4 小節目の 2 拍目で 87.5（4 行に分ける）(%s)" % measures[4].c_escape())
+	p.tempo_changes = [{"tick": bar * 6 + 2, "bpm": 150.0}]
+	var fine := KshWriter.build(p, "a.ogg").split("\r\n--\r\n")
+	_check(fine.size() >= 8 and fine[7].split("\r\n").size() == 193 and fine[7].split("\r\n")[1] == "t=150", "曲の後ろの切り替えも小節を足して入れる・192 分割の細かさ")
+
+
+func _test_ksh_export() -> void:
+	print("[ksh] 書き出し: OGG と譜面。譜面が既にあれば OGG だけ")
+	var dir := ProjectSettings.globalize_path(OUT.path_join("ksh"))
+	DirAccess.make_dir_recursive_absolute(dir)
+	var p: SongProject = pm.project
+	p.title = "ksh_test"
+	pm.set_tempo_changes([{"tick": p.ticks_per_bar(), "bpm": 200.0}])
+	var dlg = main.export_dialog
+	main._on_menu(main.MenuId.EXPORT_AUDIO)
+	dlg._path.text = dir.path_join("song.ogg")
+	dlg._format.select(2)
+	dlg._apply_format_to_path()
+	_check(dlg._path.text.ends_with("song.ksh") and not dlg._quality.disabled, "KSH を選ぶと拡張子 .ksh・OGG の音質を選べる")
+	_check(dlg._note.text.contains("song.ogg") and dlg._note.text.contains("譜面の土台"), "保存先の案内に OGG と譜面 (%s)" % dlg._note.text)
+	dlg.hide()
+	var r: Dictionary = await dlg.run_audio_export(dir.path_join("song.ksh"))
+	var ksh := dir.path_join("song.ksh")
+	_check(r.ok and r.path == dir.path_join("song.ogg") and FileAccess.file_exists(r.path) and FileAccess.file_exists(ksh) and not r.ksh_kept, "OGG と譜面を書く")
+	var bytes := FileAccess.get_file_as_bytes(ksh)
+	_check(bytes.size() > 3 and bytes[0] == 0xEF and bytes[1] == 0xBB and bytes[2] == 0xBF, "BOM 付き UTF-8")
+	var text := FileAccess.get_file_as_string(ksh)
+	_check(text.contains("m=song.ogg") and text.contains("t=200") and text.contains("title=ksh_test"), "譜面が OGG を参照し、テンポの切り替えが入る")
+	dlg._progress_dialog.hide()
+
+	# 譜面を作り込んだことにして、曲を直して書き出し直す
+	var f := FileAccess.open(ksh, FileAccess.WRITE)
+	f.store_string("my chart")
+	f.close()
+	var ogg_time := FileAccess.get_modified_time(r.path)
+	main._on_menu(main.MenuId.EXPORT_AUDIO)
+	dlg._path.text = ksh
+	dlg._sync_format_from_path()
+	_check(dlg._note.text.contains("上書きしません"), "書き出す前に、譜面は上書きしないと知らせる")
+	dlg.hide()
+	OS.delay_msec(1100) # 更新時刻（秒単位）が変わるように
+	var r2: Dictionary = await dlg.run_audio_export(ksh)
+	_check(r2.ok and r2.ksh_kept and FileAccess.get_file_as_string(ksh) == "my chart", "既にある譜面は上書きしない")
+	_check(FileAccess.get_modified_time(r2.path) > ogg_time, "OGG は書き直す")
+	_check(dlg._progress_label.text.contains("⚠") and dlg._progress_label.text.contains("上書きしませんでした"), "結果に警告 (%s)" % dlg._progress_label.text)
+	dlg._progress_dialog.hide()
+	pm.set_tempo_changes([])

@@ -35,6 +35,7 @@ func _run() -> void:
 	_test_render_length()
 	await _test_playlist_lane()
 	_test_pattern_mode_ignores()
+	await _test_tempo_list()
 
 
 func _new_engine() -> SfxEngineStream:
@@ -264,6 +265,50 @@ func _test_playlist_lane() -> void:
 	main.get_viewport().get_texture() # 描画が通ること（エラーにならない）
 	view.queue_redraw()
 	await process_frame
+
+
+func _test_tempo_list() -> void:
+	print("[export] テンポの切り替え表")
+	pm.new_project()
+	var p: SongProject = pm.project
+	p.title = "表のテスト"
+	pm.set_bpm(120.0)
+	pm.set_tempo_changes([{"tick": p.ticks_per_bar() * 4, "bpm": 240.0}, {"tick": p.ticks_per_bar() * 6 + 96 * 2, "bpm": 87.5}])
+	var rows := TempoReport.rows(p)
+	_check(rows.size() == 3 and rows[0].position == "1:1:00" and is_equal_approx(rows[0].seconds, 0.0), "先頭は曲の頭の最初のテンポ")
+	_check(rows[1].position == "5:1:00" and is_equal_approx(rows[1].seconds, 8.0) and is_equal_approx(rows[1].beat, 16.0), "5 小節目 = 8 秒・16 拍")
+	_check(rows[2].position == "7:3:00" and is_equal_approx(rows[2].seconds, 10.5) and is_equal_approx(rows[2].bpm, 87.5), "7 小節目 3 拍目 = 10.5 秒（8 秒 + 240BPM で 10 拍）")
+	var txt := TempoReport.text(p, "a.ogg")
+	_check(txt.contains("5:1:00\t16\t8.000\t8000\t240") and txt.contains("7:3:00\t26\t10.500\t10500\t87.5") and txt.contains("# 音声: a.ogg"), "テキストの行")
+
+	var dlg = main.export_dialog
+	var dir := ProjectSettings.globalize_path("res://tests/out/tempo_export")
+	DirAccess.make_dir_recursive_absolute(dir)
+	for f in DirAccess.get_files_at(dir):
+		DirAccess.remove_absolute(dir.path_join(f))
+	main._on_menu(main.MenuId.EXPORT_AUDIO)
+	_check(not dlg._tempo_list.disabled and dlg._tempo_list.button_pressed, "切り替えがある曲では、表のチェックが最初からオン")
+	dlg._path.text = dir.path_join("song.wav")
+	dlg._sync_format_from_path()
+	_check(dlg._note.text.contains("song_tempo.txt"), "保存先の案内に表のファイル名")
+	dlg.hide()
+	var r: Dictionary = await dlg.run_audio_export(dir.path_join("song.wav"))
+	var list_path := dir.path_join("song_tempo.txt")
+	_check(r.ok and r.get("tempo_list", "") == list_path and FileAccess.file_exists(list_path), "音声の隣に表を書く")
+	_check(FileAccess.get_file_as_string(list_path) == TempoReport.text(p, "song.wav"), "中身")
+	_check(dlg._progress_label.text.contains("song_tempo.txt"), "結果に表のファイル名")
+	dlg._progress_dialog.hide()
+	# チェックを外すと書かない
+	DirAccess.remove_absolute(list_path)
+	dlg._tempo_list.button_pressed = false
+	r = await dlg.run_audio_export(dir.path_join("song.wav"))
+	_check(r.ok and not FileAccess.file_exists(list_path), "チェックを外すと書かない")
+	dlg._progress_dialog.hide()
+	# テンポが一定の曲では選べない
+	pm.set_tempo_changes([])
+	main._on_menu(main.MenuId.EXPORT_AUDIO)
+	_check(dlg._tempo_list.disabled and not dlg.wants_tempo_list(), "テンポが一定なら選べない")
+	dlg.hide()
 
 
 func _test_pattern_mode_ignores() -> void:

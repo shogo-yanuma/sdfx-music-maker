@@ -203,6 +203,16 @@ func _test_files() -> void:
 	_check(FileAccess.file_exists(ex.path) and ex.seconds > 0.5, "export_audio: WAV (%s 秒)" % ex.get("seconds", 0))
 	var eo := await _tool("export_audio", {"path": dir.path_join("mcp_noext"), "quality": 0.5})
 	_check(str(eo.path).ends_with("mcp_noext.ogg") and FileAccess.file_exists(eo.path), "export_audio: 拡張子が無ければ OGG")
+	_check(not ex.has("tempo_list") and not FileAccess.file_exists(dir.path_join("mcp_tempo.txt")), "テンポが一定なら表は書かない")
+	await _tool("set_tempo_changes", {"changes": [{"bar": 1.5, "bpm": 90}]})
+	var et := await _tool("export_audio", {"path": dir.path_join("mcp_soflan.ogg")})
+	_check(str(et.get("tempo_list", "")).ends_with("mcp_soflan_tempo.txt") and FileAccess.get_file_as_string(et.tempo_list).contains("1:3:00"), "切り替えがあれば隣に表も書く")
+	DirAccess.remove_absolute(dir.path_join("mcp_chart.ksh")) # 前回の実行の分（既にあると上書きしないため）
+	var ek := await _tool("export_audio", {"path": dir.path_join("mcp_chart.ksh")})
+	_check(str(ek.path).ends_with("mcp_chart.ogg") and str(ek.get("ksh", "")).ends_with("mcp_chart.ksh") and not ek.ksh_kept_existing and FileAccess.get_file_as_string(ek.ksh).contains("m=mcp_chart.ogg"), "export_audio: .ksh なら OGG と譜面の土台")
+	var ek2 := await _tool("export_audio", {"path": dir.path_join("mcp_chart.ksh")})
+	_check(ek2.ksh_kept_existing and str(ek2.get("warning", "")).contains("上書きしません"), "譜面が既にあれば上書きせず warning")
+	await _tool("set_tempo_changes", {"changes": []})
 	var mid := await _tool("import_midi", {"path": dir.path_join("missing.mid")})
 	_check(mid.has("__error"), "import_midi: 無いファイルはエラー")
 

@@ -73,7 +73,9 @@ func definitions() -> Array:
 		_def("undo", "直前の操作を取り消す（画面の Ctrl+Z と同じ）", {"steps": {"type": "integer"}}),
 		_def("redo", "取り消した操作をやり直す", {"steps": {"type": "integer"}}),
 		_def("save_project", "プロジェクトを保存する（path を省くと今のファイルに上書き。未保存なら path が必要）", {"path": {"type": "string"}}),
-		_def("export_audio", "曲全体を OGG か WAV に書き出す（拡張子で決まる。無ければ .ogg）", {"path": {"type": "string"}, "quality": {"type": "number", "description": "OGG の品質 0..1（既定 0.6 ≒ 192kbps）"}}, ["path"]),
+		_def("export_audio", "曲全体を OGG か WAV に書き出す（拡張子で決まる。無ければ .ogg）。.ksh なら OGG と、それを参照する K-Shoot MANIA 形式の譜面の土台（空の小節・テンポの切り替え）を書く（譜面が既にあれば上書きせず OGG だけ）。曲の途中でテンポが変わるなら、隣にテンポの切り替え表（<名前>_tempo.txt）も書く",
+			{"path": {"type": "string"}, "quality": {"type": "number", "description": "OGG の品質 0..1（既定 0.6 ≒ 192kbps）"},
+				"tempo_list": {"type": "boolean", "description": "テンポの切り替え表も書く（既定 true。テンポが一定の曲では書かない）"}}, ["path"]),
 		_def("import_midi", "MIDI ファイルを読み込む（パートごとに新しいシンセ、section_bars 小節ごとのパターン、プレイリストへ並べる）",
 			{"path": {"type": "string"}, "section_bars": {"type": "integer"}, "match_tempo": {"type": "boolean"}, "into_channel_id": {"type": "integer", "description": "付けるとそのチャンネルにまとめる"}}, ["path"]),
 	]
@@ -739,10 +741,21 @@ func _t_export_audio(a: Dictionary) -> Dictionary:
 	path = AudioExporter.normalize_path(path)
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	var renderer: SongRenderer = await _render()
-	var r := AudioExporter.write(path, renderer.frames, clampf(float(a.get("quality", AudioExporter.DEFAULT_QUALITY)), 0.0, 1.0))
+	var r := AudioExporter.write(path, renderer.frames, clampf(float(a.get("quality", AudioExporter.DEFAULT_QUALITY)), 0.0, 1.0), _project())
 	if not r.ok:
 		return {"error": r.error}
-	return {"path": r.path, "seconds": snappedf(renderer.frames.size() / float(SongRenderer.RATE), 0.01)}
+	var res := {"path": r.path, "seconds": snappedf(renderer.frames.size() / float(SongRenderer.RATE), 0.01)}
+	if r.has("ksh"):
+		res["ksh"] = r.ksh
+		res["ksh_kept_existing"] = r.ksh_kept
+		if r.ksh_kept:
+			res["warning"] = r.warning
+	if bool(a.get("tempo_list", true)) and not _project().tempo_changes.is_empty():
+		var t := TempoReport.write(_project(), r.path)
+		if not t.ok:
+			return {"error": t.error}
+		res["tempo_list"] = t.path
+	return res
 
 
 func _t_import_midi(a: Dictionary) -> Dictionary:
