@@ -119,7 +119,8 @@ func _add_root(p_parent: TreeItem, p_label: String, p_dir: String, p_user: bool)
 	if not DirAccess.dir_exists_absolute(p_dir):
 		item.set_text(0, p_label + "（見つかりません）")
 		return
-	_scan(p_dir, item, 0)
+	# 同梱サンプルは analog_kit・kit_basic・vcsl などを閉じておく（追加したフォルダは 1 階層目を開く）
+	_scan(p_dir, item, 0, 0 if not p_user else 1)
 
 
 ## 同梱オーケストラ（VSCO 2 CE）: 楽器の系統ごとに、SFZ の楽器だけを日本語名で並べる（元の WAV は見せない）
@@ -130,7 +131,7 @@ func _add_orchestra(p_parent: TreeItem) -> void:
 	var root := _tree.create_item(p_parent)
 	root.set_text(0, "オーケストラ（VSCO 2）")
 	root.set_tooltip_text(0, "生楽器のマルチサンプル音源（CC0）。音域・強さごとに録音を切り替えて鳴らします")
-	root.collapsed = true
+	root.collapsed = false # 入れてあれば楽器の系統（弦・金管…）まで見せる
 	for fam in cat:
 		var f := _tree.create_item(root)
 		f.set_text(0, fam[0])
@@ -170,7 +171,7 @@ func _add_guitars(p_parent: TreeItem) -> void:
 	var root := _tree.create_item(p_parent)
 	root.set_text(0, "ギター・ベース（FreePats）")
 	root.set_tooltip_text(0, "ギター・ベースのマルチサンプル音源（CC0）。音域・強さごとに録音を切り替えて鳴らします")
-	root.collapsed = true
+	root.collapsed = false # 入れてあれば楽器まで見せる
 	for e in cat:
 		var item := _tree.create_item(root)
 		item.set_text(0, e[0])
@@ -178,7 +179,8 @@ func _add_guitars(p_parent: TreeItem) -> void:
 		item.set_metadata(0, e[1])
 
 
-func _scan(p_dir: String, p_parent: TreeItem, p_depth: int) -> void:
+## p_collapse_from: この深さ以上のフォルダを閉じておく
+func _scan(p_dir: String, p_parent: TreeItem, p_depth: int, p_collapse_from := 1) -> void:
 	var dir := DirAccess.open(p_dir)
 	if dir == null or p_depth > 6:
 		return
@@ -189,8 +191,8 @@ func _scan(p_dir: String, p_parent: TreeItem, p_depth: int) -> void:
 			continue # オーケストラ・ギター・ベースは別の見出しで楽器ごとに出す
 		var item := _tree.create_item(p_parent)
 		item.set_text(0, d)
-		item.collapsed = p_depth >= 1
-		_scan(p_dir.path_join(d), item, p_depth + 1)
+		item.collapsed = p_depth >= p_collapse_from
+		_scan(p_dir.path_join(d), item, p_depth + 1, p_collapse_from)
 	for f in dir.get_files():
 		if is_sample_file(f):
 			var item := _tree.create_item(p_parent)

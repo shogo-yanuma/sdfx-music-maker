@@ -108,6 +108,8 @@ func _test_channel_and_playback() -> void:
 	while it:
 		if it.get_text(0) == "オーケストラ（VSCO 2）" or it.get_text(0) == "トランペット":
 			found.append(it.get_text(0))
+		if it.get_text(0) == "オーケストラ（VSCO 2）" and not it.collapsed and it.get_first_child() and it.get_first_child().collapsed:
+			found.append("OPEN")
 		if it.get_metadata(0) is String and (it.get_metadata(0) as String).ends_with("TrumpetSus.sfz") and it.get_text(0) == "ロングトーン":
 			found.append("ロングトーン")
 		if it.get_metadata(0) is String and (it.get_metadata(0) as String).begins_with(SfzInstrument.VSCO_DIR + "/Brass"):
@@ -118,6 +120,7 @@ func _test_channel_and_playback() -> void:
 			found.append("ティンパニ=" + it.get_text(0))
 		it = it.get_next_in_tree()
 	_check(found.has("オーケストラ（VSCO 2）") and found.has("トランペット") and found.has("ロングトーン") and not found.has("RAW") and not found.any(func(x: String) -> bool: return x.begins_with("EMPTY")) and found.has("ティンパニ=通常"), "ブラウザ: 見出し → 楽器 → 奏法（元の WAV は出さない） %s" % [found])
+	_check(found.has("OPEN"), "入れてあればオーケストラの 1 階層目（系統）まで開いている")
 
 	var path := SfzInstrument.VSCO_DIR.path_join("TrumpetSus.sfz")
 	var rack = main.find_children("*", "ChannelRack", true, false)[0]

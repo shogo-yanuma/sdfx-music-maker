@@ -156,6 +156,13 @@ func _run() -> void:
 	_check(hs.visible == (hs.max_value > hs.page + 0.5) and hat_steps.position.x >= -maxf(0.0, hs.max_value - hs.page) - 0.5,
 		"短くすると、はみ出す分だけのスクロールになる（全部見えればバーを隠す）(%s %.0f/%.0f %.0f)" % [hs.visible, hs.max_value, hs.page, hat_steps.position.x])
 
+	print("[browser] 同梱サンプルのフォルダは閉じておく")
+	var browser = main.find_children("*", "SampleBrowser", true, false)[0]
+	var builtin: TreeItem = browser._tree.get_root().get_first_child()
+	var dirs := builtin.get_children().filter(func(c: TreeItem) -> bool: return c.get_child_count() > 0)
+	_check(builtin.get_text(0) == "同梱サンプル" and not builtin.collapsed, "「同梱サンプル」は開いている")
+	_check(not dirs.is_empty() and dirs.all(func(c: TreeItem) -> bool: return c.collapsed), "中のフォルダ（analog_kit など）は閉じている (%d)" % dirs.size())
+
 	print("[recent] 最近使ったプロジェクトのメニュー")
 	var missing := ProjectSettings.globalize_path("res://tests/out/does_not_exist.sfxproj")
 	AppSettings.add_recent_project(missing)
