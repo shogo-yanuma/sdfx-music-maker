@@ -8,7 +8,9 @@ const FORMAT_VERSION := 1
 const MIXER_TRACKS := 33 ## 0 = マスター、1..32 = インサート（エンジンの MAX_TRACKS と同じ）
 
 var title := "Untitled"
-var bpm := 120.0
+var bpm := 120.0 ## 曲の最初のテンポ（tempo_changes の最初の切り替えまで）
+## 曲の途中のテンポの切り替え: [{tick: int, bpm: float}]（tick 昇順・tick > 0。同じ tick は 1 つだけ）。SONG で再生・書き出すときだけ効く
+var tempo_changes: Array = []
 var beats_per_bar := 4
 var beat_unit := 4
 var ppq := 96
@@ -47,6 +49,11 @@ func ticks_per_bar() -> int:
 
 func ticks_per_step() -> int:
 	return ppq / 4 # 16 分音符
+
+
+## SONG の tick と秒の行き来（テンポの切り替えを反映）
+func tempo_map() -> TempoMap:
+	return TempoMap.new(bpm, ppq, tempo_changes)
 
 
 ## "小節:拍:tick"（1 始まり）。FL Studio の表示に合わせる
@@ -169,6 +176,7 @@ func to_dict(p_project_dir := "") -> Dictionary:
 		"version": FORMAT_VERSION,
 		"title": title,
 		"bpm": bpm,
+		"tempo_changes": tempo_changes.map(func(c: Dictionary) -> Array: return [int(c.tick), float(c.bpm)]),
 		"time_signature": [beats_per_bar, beat_unit],
 		"ppq": ppq,
 		"next_id": next_id,
@@ -196,6 +204,7 @@ static func from_dict(d: Dictionary, p_project_dir := "") -> SongProject:
 	var p := SongProject.new()
 	p.title = str(d.get("title", "Untitled"))
 	p.bpm = float(d.get("bpm", 120.0))
+	p.tempo_changes = normalize_tempo_changes(d.get("tempo_changes", []))
 	var ts: Array = d.get("time_signature", [4, 4])
 	p.beats_per_bar = int(ts[0]) if ts.size() > 0 else 4
 	p.beat_unit = int(ts[1]) if ts.size() > 1 else 4
@@ -232,6 +241,26 @@ static func from_dict(d: Dictionary, p_project_dir := "") -> SongProject:
 	for c in p.channels:
 		c.mixer_track = clampi(c.mixer_track, 0, MIXER_TRACKS - 1)
 	return p
+
+
+## 保存形式（[[tick, bpm], ...]）や辞書の配列を、tick 昇順・tick > 0・同じ tick は後のものだけの [{tick, bpm}] にする
+static func normalize_tempo_changes(p_list: Variant) -> Array:
+	var by_tick := {}
+	if typeof(p_list) == TYPE_ARRAY:
+		for c in p_list:
+			var t := -1
+			var b := 0.0
+			if typeof(c) == TYPE_ARRAY and c.size() >= 2:
+				t = int(c[0])
+				b = float(c[1])
+			elif typeof(c) == TYPE_DICTIONARY:
+				t = int(c.get("tick", -1))
+				b = float(c.get("bpm", 0.0))
+			if t > 0 and b >= 1.0:
+				by_tick[t] = b
+	var ticks := by_tick.keys()
+	ticks.sort()
+	return ticks.map(func(t: int) -> Dictionary: return {"tick": t, "bpm": by_tick[t]})
 
 
 ## 音割れ防止のリミッター（新規プロジェクトのマスターに最初から入れておく。FL Studio と同じ）

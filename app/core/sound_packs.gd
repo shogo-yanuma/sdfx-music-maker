@@ -1,6 +1,6 @@
 class_name SoundPacks
 extends RefCounted
-## 追加音源（オーケストラ・ギター・ベース）の一覧と置き場所。
+## 追加音源（オーケストラ・ギター・ベース・GM 音源）の一覧と置き場所。
 ## 開発中は tools/fetch_*.sh で res://samples/<id> に置く。エクスポートした exe では res:// に足せないので、
 ## アプリの「音源の追加」でユーザーのデータフォルダ（user://sound_packs/<id>）にダウンロードする。
 ## 曲ファイルには常に res://samples/... のパスを保存し、読むときに resolve() で実際の場所へ読み替える
@@ -10,7 +10,8 @@ const RES_ROOT := "res://samples/"
 const INSTALLED_MARK := ".installed" ## ダウンロードして展開し終えた印（途中で止まったものは使わない）
 
 ## parts: ダウンロードする zip（GitHub のタグのアーカイブ）と展開先（<id> の下のフォルダ）。
-## zip の中の先頭のフォルダ（リポジトリ名-タグ）は外して展開する。skip を含むパスは展開しない
+## zip の中の先頭のフォルダ（リポジトリ名-タグ）は外して展開する。skip を含むパスは展開しない。
+## file があれば zip ではなく、ダウンロードしたものをそのまま dir/file に置く（SoundFont など 1 つのファイル）
 const PACKS := [
 	{
 		"id": "vsco2",
@@ -34,6 +35,17 @@ const PACKS := [
 			# 軽量版（small）は使わないので展開しない
 			{"dir": "guitar_clean", "url": "https://github.com/freepats/electric-guitar-FSBS-clean/archive/refs/tags/2026-08-07.zip", "skip": ["small", "picture.jpg"]},
 			{"dir": "bass", "url": "https://github.com/freepats/electric-bass-YR/archive/refs/tags/2019-09-30.zip", "skip": []},
+		],
+	},
+	{
+		"id": "musescore_general",
+		"name": "GM 音源（MuseScore General）",
+		"description": "ピアノ・ギター・弦・管・シンセなど GM の標準の 128 種類とドラムセット",
+		"size": "ダウンロード 約 40MB",
+		"license": "MIT（自由に使えます。著作権表示は「ヘルプ → このアプリについて」）",
+		"home": "https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/",
+		"parts": [
+			{"dir": "", "url": "https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General.sf3", "file": "MuseScore_General.sf3", "skip": []},
 		],
 	},
 ]

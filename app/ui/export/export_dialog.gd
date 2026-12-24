@@ -1,6 +1,7 @@
 class_name ExportDialog
 extends ConfirmationDialog
-## 「ファイル → 音声ファイルに書き出し」。保存先・形式（OGG / WAV）・音質を選び、曲全体を描画して保存する。
+## 「ファイル → 音声ファイルに書き出し」。保存先・形式（OGG / WAV / KSH）・音質を選び、曲全体を描画して保存する。
+## KSH は OGG と、それを参照する譜面の土台（.ksh）。譜面が既にあれば上書きせず、OGG だけ書き直して知らせる。
 ## 描画中は進み具合を出し、終わったら結果（フォルダを開くボタンつき）を出す。
 ## 保存先のフォルダと音質は PC ごとの設定（AppSettings の "export"）に残す。
 
@@ -9,6 +10,7 @@ signal export_finished(result: Dictionary)
 var _path: LineEdit
 var _format: OptionButton
 var _quality: OptionButton
+var _tempo_list: CheckBox ## テンポの切り替え表（.txt）も書き出す
 var _note: Label
 var _file_dialog: FileDialog
 
@@ -64,6 +66,7 @@ func _ready() -> void:
 	_format = OptionButton.new()
 	_format.add_item("OGG Vorbis（小さい・ゲームやネット向け）")
 	_format.add_item("WAV 16bit（無圧縮・編集向け）")
+	_format.add_item("KSH（OGG ＋ 譜面の土台。K-Shoot MANIA 形式・テンポの切り替え入り）")
 	_format.item_selected.connect(func(_i: int) -> void: _apply_format_to_path())
 	grid.add_child(_format)
 
@@ -72,6 +75,13 @@ func _ready() -> void:
 	for q in AudioExporter.QUALITIES:
 		_quality.add_item(q[0])
 	grid.add_child(_quality)
+
+	grid.add_child(_label("テンポ"))
+	_tempo_list = CheckBox.new()
+	_tempo_list.text = "テンポの切り替え表も書き出す（%s）" % TempoReport.SUFFIX
+	_tempo_list.tooltip_text = "BPM が変わる位置（小節:拍）と時刻（秒）の一覧を、音声ファイルの隣にテキストで保存します。譜面づくりなどに"
+	_tempo_list.toggled.connect(func(_on: bool) -> void: _update_note())
+	grid.add_child(_tempo_list)
 
 	_note = Label.new()
 	_note.add_theme_font_size_override("font_size", 12)
@@ -84,7 +94,7 @@ func _ready() -> void:
 	_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	_file_dialog.use_native_dialog = true
 	_file_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
-	_file_dialog.filters = PackedStringArray(["*.ogg ; OGG Vorbis", "*.wav ; WAV（16bit）"])
+	_file_dialog.filters = PackedStringArray(["*.ogg ; OGG Vorbis", "*.wav ; WAV（16bit）", "*.ksh ; KSH（OGG ＋ 譜面の土台）"])
 	_file_dialog.file_selected.connect(func(p: String) -> void:
 		_path.text = p
 		_sync_format_from_path())
@@ -113,6 +123,8 @@ func _ready() -> void:
 		var path := AudioExporter.normalize_path(_path.text.strip_edges())
 		AppSettings.set_value("export", "audio_dir", path.get_base_dir())
 		AppSettings.set_value("export", "quality", quality())
+		if not _tempo_list.disabled:
+			AppSettings.set_value("export", "tempo_list", _tempo_list.button_pressed)
 		run_audio_export(path))
 
 
@@ -128,14 +140,18 @@ func open_audio_export() -> void:
 	if dir.is_empty() or not DirAccess.dir_exists_absolute(dir):
 		dir = OS.get_system_dir(OS.SYSTEM_DIR_MUSIC)
 	var name := AudioExporter.safe_name(ProjectMgr.project.title)
-	var ext := "wav" if _format.selected == 1 else "ogg"
-	_path.text = dir.path_join(name + "." + ext)
+	_path.text = dir.path_join(name + "." + _format_ext())
 	var q := float(AppSettings.get_value("export", "quality", AudioExporter.DEFAULT_QUALITY))
 	var qi := 1
 	for i in AudioExporter.QUALITIES.size():
 		if is_equal_approx(AudioExporter.QUALITIES[i][1], q):
 			qi = i
 	_quality.select(qi)
+	# テンポが一定の曲では出さない（切り替えがある曲だけ、前回の選び方。初めてならオン）
+	var has_changes := not ProjectMgr.project.tempo_changes.is_empty()
+	_tempo_list.disabled = not has_changes
+	_tempo_list.button_pressed = has_changes and bool(AppSettings.get_value("export", "tempo_list", true))
+	_tempo_list.text = "テンポの切り替え表も書き出す（%s）" % TempoReport.SUFFIX if has_changes else "テンポの切り替え表（この曲はテンポが一定です）"
 	_sync_format_from_path()
 	size = Vector2i(min_size.x, 0) # 中身に合わせた高さにする
 	popup_centered()
@@ -147,17 +163,19 @@ func quality() -> float:
 
 func _sync_format_from_path() -> void:
 	var ext := _path.text.get_extension().to_lower()
-	if ext == "wav":
-		_format.select(1)
-	elif ext == "ogg":
-		_format.select(0)
-	_quality.disabled = _format.selected == 1
+	if ext in AudioExporter.FORMATS:
+		_format.select(AudioExporter.FORMATS.find(ext))
+	_quality.disabled = _format_ext() == "wav"
 	_update_note()
+
+
+func _format_ext() -> String:
+	return AudioExporter.FORMATS[maxi(0, _format.selected)]
 
 
 ## 形式を選び直したら拡張子も合わせる
 func _apply_format_to_path() -> void:
-	var ext := "wav" if _format.selected == 1 else "ogg"
+	var ext := _format_ext()
 	var p := _path.text.strip_edges()
 	if p.get_extension().to_lower() in AudioExporter.FORMATS:
 		p = p.get_basename()
@@ -176,8 +194,22 @@ func _update_note() -> void:
 	if not problem.is_empty():
 		_note.text = problem
 		return
-	var full := AudioExporter.normalize_path(path)
+	var full := AudioExporter.audio_path_for(path)
 	_note.text = "保存先: %s%s" % [full, "\n（同じ名前のファイルがあるので上書きします）" if FileAccess.file_exists(full) else ""]
+	_note.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
+	if AudioExporter.normalize_path(path).get_extension().to_lower() == "ksh":
+		var ksh := full.get_basename() + ".ksh"
+		if FileAccess.file_exists(ksh):
+			_note.text += "\n⚠ 譜面 %s は既にあるので上書きしません（OGG だけ書き直します）" % ksh.get_file()
+			_note.add_theme_color_override("font_color", AppTheme.ACCENT)
+		else:
+			_note.text += "\n譜面の土台: %s" % ksh
+	if wants_tempo_list():
+		_note.text += "\nテンポの切り替え表: %s" % TempoReport.path_for(full)
+
+
+func wants_tempo_list() -> bool:
+	return _tempo_list.button_pressed and not _tempo_list.disabled
 
 
 ## 曲全体を描画して 1 つの音声ファイルに保存する。拡張子が無ければ .ogg。テストからも呼ぶ
@@ -195,18 +227,26 @@ func run_audio_export(p_path: String, p_quality := -1.0) -> Dictionary:
 		_progress.value = renderer.progress() * 0.9
 		await get_tree().process_frame
 	var path := AudioExporter.normalize_path(p_path)
-	_progress_label.text = "%s にエンコードしています..." % path.get_extension().to_upper()
+	_progress_label.text = "%s にエンコードしています..." % AudioExporter.audio_path_for(path).get_extension().to_upper()
 	_progress.value = 0.92
 	await get_tree().process_frame
-	var r := AudioExporter.write(path, renderer.frames, p_quality if p_quality >= 0.0 else quality())
+	var r := AudioExporter.write(path, renderer.frames, p_quality if p_quality >= 0.0 else quality(), ProjectMgr.project)
+	var tempo_msg := ""
+	if r.ok and wants_tempo_list():
+		var t := TempoReport.write(ProjectMgr.project, r.path)
+		r["tempo_list"] = t.path if t.ok else ""
+		tempo_msg = "\nテンポの切り替え表: %s" % t.path if t.ok else "\n" + t.error
 	_progress.visible = false
 	_progress_dialog.get_ok_button().disabled = false
 	if r.ok:
 		_last_folder = r.folder
 		_open_folder.visible = true
 		var sec := renderer.frames.size() / float(SongRenderer.RATE)
+		var ksh_msg := ""
+		if r.has("ksh"):
+			ksh_msg = "\n⚠ " + r.warning if r.ksh_kept else "\n譜面の土台: %s" % r.ksh
 		_progress_label.text = "書き出しました（曲の長さ %d:%02d、%.1f 秒かかりました）。\n%s" % [
-			int(sec) / 60, int(sec) % 60, (Time.get_ticks_msec() - started) / 1000.0, r.path]
+			int(sec) / 60, int(sec) % 60, (Time.get_ticks_msec() - started) / 1000.0, r.path] + ksh_msg + tempo_msg
 	else:
 		_progress_label.text = "書き出せませんでした。\n" + r.error
 	busy = false

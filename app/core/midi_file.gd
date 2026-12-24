@@ -15,6 +15,20 @@ func first_bpm() -> float:
 	return tempos[0][1] if not tempos.is_empty() else 120.0
 
 
+## 途中のテンポの切り替え（プロジェクトの tick に直した [{tick, bpm}]。tick 0 の分と、前と同じテンポは除く）
+func tempo_changes(p_ppq: int) -> Array:
+	var r := []
+	var prev := first_bpm()
+	for t in tempos:
+		var tick := roundi(float(t[0]) * p_ppq / division)
+		if tick <= 0 or is_equal_approx(float(t[1]), prev):
+			continue
+		r = r.filter(func(c: Dictionary) -> bool: return c.tick != tick)
+		r.append({"tick": tick, "bpm": float(t[1])})
+		prev = float(t[1])
+	return r
+
+
 func note_count() -> int:
 	var n := 0
 	for p in parts:

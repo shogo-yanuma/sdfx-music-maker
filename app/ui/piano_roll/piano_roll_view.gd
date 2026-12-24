@@ -355,7 +355,7 @@ func _draw() -> void:
 				xx += 6.0
 		draw_rect(r.grow(-0.5), Color.WHITE if sel else (Color(0.75, 0.55, 1.0) if n.reverse else col.darkened(0.5)), false, 1.5 if sel or n.reverse else 1.0)
 		if r.size.x > 26 and row_h >= 11:
-			draw_string(_font, Vector2(r.position.x + 3, r.position.y + row_h - 3), ("↺ " if n.reverse else "") + NoteUtil.key_name(n.key),
+			draw_string(_font, Vector2(r.position.x + 3, r.position.y + row_h - 3), ("↺ " if n.reverse else "") + _note_label(n.key),
 				HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 4, 10, Color(0, 0, 0, 0.75))
 		elif n.reverse and r.size.x > 10:
 			draw_string(_font, Vector2(r.position.x + 1, r.position.y + row_h - 3), "↺", HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 2, 10, Color(0, 0, 0, 0.8))
@@ -428,11 +428,21 @@ func _draw_ruler(p_g: Rect2) -> void:
 		draw_rect(Rect2(end_x - 2, 0, 4, RULER_H), AppTheme.ACCENT)
 
 
+## ノートに出す名前（GM のドラムセットなら楽器の名前）
+func _note_label(p_key: int) -> String:
+	if channel() and channel().is_gm_drums():
+		var d := GmCatalog.drum_note_name(p_key)
+		if d != "":
+			return d
+	return NoteUtil.key_name(p_key)
+
+
 func _draw_keyboard(p_g: Rect2) -> void:
 	draw_rect(Rect2(0, RULER_H, KEY_W, p_g.size.y), AppTheme.PANEL_DARK)
 	var top_key := y_to_key(p_g.position.y)
 	var bottom_key := y_to_key(p_g.end.y)
-	var root := channel().root_key if channel() else -1
+	var root := channel().root_key if channel() and not channel().is_soundfont() else -1
+	var gm_drums := channel() != null and channel().is_gm_drums()
 	for k in range(bottom_key, top_key + 1):
 		var y := key_to_y(k)
 		var black := NoteUtil.is_black(k)
@@ -451,7 +461,12 @@ func _draw_keyboard(p_g: Rect2) -> void:
 				draw_line(Vector2(0, y), Vector2(KEY_W, y), Color(0.55, 0.56, 0.6))
 		var slice_i := k - ChannelData.SLICE_KEY
 		var chopped := channel() != null and channel().is_chopped() and slice_i >= 0 and slice_i < channel().slices.size()
-		if chopped:
+		var drum := GmCatalog.drum_note_name(k) if gm_drums else ""
+		if drum != "" and row_h >= 9:
+			# GM のドラムセット: 鍵盤に楽器の名前を出す
+			draw_string(_font, Vector2(2, y + row_h - 2), drum, HORIZONTAL_ALIGNMENT_LEFT, KEY_W - 4, 9,
+				Color(0.15, 0.15, 0.2) if not black else AppTheme.TEXT)
+		elif chopped:
 			draw_string(_font, Vector2(KEY_W - 46, y + row_h - 3), "断片%d" % (slice_i + 1), HORIZONTAL_ALIGNMENT_LEFT, 44, 10,
 				Color(0.15, 0.15, 0.2) if not black else AppTheme.TEXT)
 		elif posmod(k, 12) == 0 or k == root:

@@ -58,6 +58,13 @@ public:
 	void unload_sample(int p_id);
 	// マルチサンプル（SFZ を GDScript で読んだ区画の並び）。読み込めた区画の数を返す
 	int load_multisample(int p_id, const Array &p_zones);
+	// SoundFont（.sf2 / .sf3。GM 音源）のプリセット [{bank, program, name}]（bank・program の順。読めなければ空）
+	static Array soundfont_presets(const String &p_path);
+	// SoundFont のプリセットを楽器として読み込む。読み込めた区画の数を返す（bank 128 はドラムセット: ループしない音はワンショット）
+	int load_soundfont(int p_id, const String &p_path, int p_bank, int p_program);
+	// 試聴の先読み: プリセットの録音を展開して、最近の数個を持っておく（あとの load_soundfont がすぐ済む）。
+	// 別のスレッドから呼んでよい（メニューを止めないため）。区画の数を返す
+	static int prepare_soundfont(const String &p_path, int p_bank, int p_program);
 	// サンプルの編集（非破壊）。opts: {start, end (0..1), reverse, fade_in, fade_out (ms), gain (dB), tune (半音),
 	//   autotune: {scale_mask (bit 0 = C), speed (ms), mix (0..1)}（空なら音程補正なし。切り取りの前の元の音に掛ける）,
 	//   warp: {semitones, stretch}（長さを保つピッチ・高さを保つ長さ）,
@@ -87,6 +94,7 @@ public:
 
 	// テンポ・シーケンス
 	void set_tempo(double p_bpm);
+	void set_tempo_map(const PackedFloat64Array &p_points);
 	double get_tempo() const;
 	void set_ppq(int p_ppq);
 	void set_metronome(bool p_on);

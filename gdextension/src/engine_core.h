@@ -43,6 +43,16 @@ struct SampleZone {
 	float lorand = 0.0f, hirand = 1.0f; // ランダムに切り替え
 	double release_sec = 0.3;
 	bool one_shot = false; // true: ノートの長さに関係なく最後まで鳴らす（チョップの断片など）
+	// ---- SF2 / SF3（GM 音源）で使う。既定値なら今までどおり ----
+	float scale = 1.0f; // 鍵盤 1 つで変わる半音（SF2 の scaleTuning / 100。ドラムは 0 で全部同じ高さのことがある）
+	float pan = 0.0f; // -1..1。ノートのパンに足す（左右 2 つの録音を組にしたステレオは -1 と 1 の 2 区画）
+	enum LoopMode : int { LOOP_NONE = 0, LOOP_ON = 1, LOOP_UNTIL_RELEASE = 3 }; // SF2 の sampleModes と同じ番号
+	int loop_mode = LOOP_NONE;
+	int64_t loop_start = 0, loop_end = 0; // フレーム（loop_end の手前で loop_start に戻る）
+	bool env = false; // 音量のエンベロープを使う（リリースは release_sec。100 dB 下がるまでの時間）
+	float env_delay = 0.0f, env_attack = 0.0f, env_hold = 0.0f, env_decay = 0.0f; // 秒（decay も 100 dB 下がるまでの時間）
+	float env_sustain = 1.0f; // 倍率
+	int exclusive = 0; // 0 以外: 同じチャンネル・楽器で同じ番号の音を止める（オープンハイハットをクローズドで止める）
 };
 
 struct MultiSampleData {
@@ -113,8 +123,16 @@ struct AutoLane {
 	float to_real(float p_norm) const;
 };
 
+// 曲の途中のテンポの切り替え（その tick から bpm になる）
+struct TempoPoint {
+	int64_t tick = 0;
+	double bpm = 120.0;
+};
+
 struct Sequence {
 	std::vector<NoteEvent> events; // tick 昇順
+	// テンポの切り替え（tick 昇順・tick > 0）。最初の切り替えより前（カウントインを含む）は set_tempo のテンポ
+	std::vector<TempoPoint> tempos;
 	int64_t loop_start = 0;
 	int64_t loop_end = 0;
 	bool loop_enabled = false;
@@ -181,6 +199,8 @@ public:
 	void set_arp(int32_t p_id, const ArpSettings &p_arp); // 楽器を差し替えても残る
 	void set_sequence(std::vector<NoteEvent> p_events);
 	void set_loop(int64_t p_start, int64_t p_end, bool p_enabled, bool p_cut = false);
+	// 曲の途中のテンポの切り替えを差し替える（再生中のみ効く。空なら set_tempo のテンポのまま）
+	void set_tempo_map(std::vector<TempoPoint> p_points);
 	// オートメーションを差し替える（再生中のみ効く）。p_slots はチャンネル id -> スロット
 	void set_automation(std::vector<AutoLane> p_lanes, std::unordered_map<int32_t, int> p_slots);
 
@@ -231,7 +251,25 @@ private:
 		bool pending_legato = false;
 		int gate_from = 0; // gate_remaining を数え始めるブロック内の位置
 		uint32_t seed = 1;
+		// SF2 / SF3 の区画
+		int32_t inst_id = 0; // 鳴らした楽器（exclusive で止める相手を探す）
+		int exclusive = 0;
+		int loop_mode = 0;
+		double loop_start = 0.0, loop_end = 0.0;
+		bool released = false; // ゲートが終わった（エンベロープのリリース・押さえている間のループの終わり）
+		bool env_on = false;
+		int env_stage = 0; // ENV_*
+		int64_t env_count = 0; // DELAY / HOLD の残りフレーム
+		float env_amp = 1.0f;
+		float env_attack_step = 1.0f; // 1 フレームの増え
+		float env_decay_mul = 1.0f; // 1 フレームの倍率
+		float env_release_mul = 1.0f;
+		float env_sustain = 1.0f;
+		int64_t env_hold_frames = 0;
 	};
+	enum EnvStage : int { ENV_DELAY, ENV_ATTACK, ENV_HOLD, ENV_DECAY, ENV_SUSTAIN, ENV_RELEASE };
+	static float env_next(Voice &v); // エンベロープを 1 フレーム進めて倍率を返す（消え切ったら active を下ろす）
+	uint64_t excl_serial_limit = 0; // この番号までに鳴らした音だけを exclusive で止める（同じノートで重ねた区画を止めない）
 
 	struct Track {
 		// メインスレッドから書く値
@@ -256,8 +294,7 @@ private:
 	}
 	void trigger_synth(const NoteEvent &p_note, const SynthPtr &p_synth, int p_offset, double p_ticks_per_frame);
 	void trigger(const NoteEvent &p_note, int p_offset, double p_ticks_per_frame);
-	void trigger_sample(const NoteEvent &p_note, const SamplePtr &p_sample, int p_root_key, float p_gain, float p_tune,
-			bool p_one_shot, double p_release_sec, int p_offset, double p_ticks_per_frame);
+	void trigger_sample(const NoteEvent &p_note, const SampleZone &p_zone, int p_offset, double p_ticks_per_frame);
 	void trigger_multi(const NoteEvent &p_note, const MultiSampleData &p_multi, int p_offset, double p_ticks_per_frame);
 	void render_voices(int p_frames);
 	// RELEASE_SEC で 1 から 0 まで下げるときの 1 フレームの減り（停止・ループの切れ目・パターンの終わりで音を切る）
@@ -292,6 +329,14 @@ private:
 	void arp_fire(ArpState &r_state, const ArpSettings &p_arp, int p_offset);
 	void arp_clear();
 	double free_tpf() const { return bpm.load() * ppq.load() / (60.0 * mix_rate.load()); }
+	double tpf_of(double p_bpm) const { return p_bpm * ppq.load() / (60.0 * mix_rate.load()); }
+	// p_tick の時点のテンポ（その tick ちょうどの切り替えを含む）
+	double bpm_at(const Sequence &p_seq, double p_tick) const;
+	// p_tick より後の最初の切り替え（無ければ nullptr）
+	static const TempoPoint *next_tempo(const Sequence &p_seq, double p_tick);
+	// [p_from, p_to) の tick がかかるフレーム数（テンポの切り替えを反映。ノートの長さ用）
+	double frames_between(const Sequence &p_seq, double p_from, double p_to) const;
+	double cur_bpm = 120.0; // オーディオスレッド: 今のブロックのテンポ（再生中は切り替えを反映）
 	std::unordered_map<int32_t, ArpSettings> main_arps; // メインスレッド: 楽器を差し替えても設定を残すため
 	void publish_samples(std::shared_ptr<SampleTable> p_table);
 

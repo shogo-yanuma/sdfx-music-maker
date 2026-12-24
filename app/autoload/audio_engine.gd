@@ -11,6 +11,7 @@ signal metronome_changed(on: bool)
 
 const PREVIEW_SAMPLE_ID := 1_000_000 ## ブラウザでの試聴用
 const PREVIEW_SYNTH_ID := 1_000_001 ## シンセのプリセットの試聴用（メニューで選んでいる間）
+const PREVIEW_GM_ID := 1_000_002 ## GM 音源の楽器の試聴用（メニューで選んでいる間）
 const SYNTH_PREVIEW_DELAY := 0.12 ## メニューの上をなぞっただけで次々鳴らないよう、止まってから鳴らすまでの秒数
 
 var stream := SfxEngineStream.new()
@@ -169,20 +170,24 @@ func count_in_beats_left() -> int:
 
 
 func _raw_display_tick() -> float:
+	return tempo_map().tick_after(stream.get_position_tick(), -AudioServer.get_output_latency())
+
+
+## 今の再生のしかたでの tick と秒の行き来。SONG は曲の途中のテンポの切り替えを反映し、PAT は曲の最初のテンポだけ
+func tempo_map() -> TempoMap:
 	var p := ProjectMgr.project
-	return stream.get_position_tick() - AudioServer.get_output_latency() * p.bpm * p.ppq / 60.0
+	return p.tempo_map() if play_mode == PlayMode.SONG else TempoMap.new(p.bpm, p.ppq)
 
 
 ## いま聞こえている位置を、再生を始める位置から数えた秒（カウントイン中は負）。マイクの録音と曲の位置を合わせる用
 func heard_seconds() -> float:
-	var p := ProjectMgr.project
-	var sec := (stream.get_position_tick() - _start_tick()) * 60.0 / (p.bpm * p.ppq)
+	var sec := tempo_map().seconds_between(_start_tick(), stream.get_position_tick())
 	return sec + AudioServer.get_time_since_last_mix() - AudioServer.get_output_latency()
 
 
 ## 再生を始める位置からループの終わりまでの秒数
 func seconds_to_loop_end() -> float:
-	return (_loop_end - _start_tick()) * 60.0 / (ProjectMgr.project.bpm * ProjectMgr.project.ppq)
+	return tempo_map().seconds_between(_start_tick(), _loop_end)
 
 
 func toggle_play() -> void:
@@ -206,22 +211,22 @@ func set_play_mode(p_mode: PlayMode) -> void:
 func get_display_tick() -> float:
 	if not _playing:
 		return 0.0
-	var p := ProjectMgr.project
-	var ticks_per_sec := p.bpm * p.ppq / 60.0
-	var t := stream.get_position_tick() - AudioServer.get_output_latency() * ticks_per_sec
+	var map := tempo_map()
+	var t := map.tick_after(stream.get_position_tick(), -AudioServer.get_output_latency())
 	# ループの先頭に戻った直後は、レイテンシ分だけループの終わり側を指す
 	# （再生を始めた直後はまだ一周していないので、戻さずに 0 側へ丸める）
 	var since_start := (Time.get_ticks_msec() - _play_started_msec) / 1000.0
 	if _count_in_ticks > 0:
 		# カウントイン中（とその直後）は開始位置に留め、ループの終わり側へ回さない
-		var count_in_sec := _count_in_ticks / ticks_per_sec
+		var count_in_sec := map.seconds_between(_start_tick() - _count_in_ticks, _start_tick())
 		if since_start < count_in_sec + AudioServer.get_output_latency() + 0.05:
 			return maxf(float(_start_tick()), t)
 	if since_start <= AudioServer.get_output_latency() + 0.05:
 		return maxf(float(_start_tick()), t)
 	# （ループの手前から再生しているとき = エンジンの位置もまだ手前のときは、そのまま）
 	if t < _loop_start and _loop_end > _loop_start and stream.get_position_tick() >= _loop_start:
-		t += _loop_end - _loop_start
+		# 先頭を過ぎた分の秒だけ、ループの終わりから戻す（テンポの切り替えがあっても合うように秒で数える）
+		t = map.tick_after(_loop_end, map.seconds_between(_loop_start, stream.get_position_tick()) - AudioServer.get_output_latency())
 	return maxf(0.0, t)
 
 
@@ -255,6 +260,64 @@ func preview_synth_preset_soon(p_name: String) -> void:
 ## メニューを閉じた・プリセット以外の項目に移ったとき
 func cancel_synth_preview() -> void:
 	_synth_preview_timer.stop()
+
+
+# ---- GM 音源の楽器の試聴（メニューの項目にマウスが乗ったとき）----
+# 録音の展開は重い（ピアノで約 1 秒）ので、別のスレッドで先読みし、済んだら鳴らす。最近の数個はすぐ鳴る
+var _gm_want := [] ## 鳴らしたい [bank, program]（空なら鳴らさない）
+var _gm_thread: Thread
+var _gm_timer: Timer
+
+
+func preview_gm_soon(p_bank: int, p_program: int) -> void:
+	if not GmCatalog.is_available():
+		return
+	if _gm_timer == null:
+		_gm_timer = Timer.new()
+		_gm_timer.one_shot = true
+		_gm_timer.timeout.connect(_gm_start_prepare)
+		add_child(_gm_timer)
+	_gm_want = [p_bank, p_program]
+	_gm_timer.start(SYNTH_PREVIEW_DELAY)
+
+
+func cancel_gm_preview() -> void:
+	_gm_want = []
+	if _gm_timer:
+		_gm_timer.stop()
+
+
+## 先読み中なら、終わってから今の _gm_want を読む
+func _gm_start_prepare() -> void:
+	if _gm_want.is_empty() or (_gm_thread != null and _gm_thread.is_alive()):
+		return
+	if _gm_thread != null:
+		_gm_thread.wait_to_finish()
+	var want := _gm_want.duplicate()
+	var path := SoundPacks.resolve(GmCatalog.PATH)
+	_gm_thread = Thread.new()
+	_gm_thread.start(func() -> void:
+		SfxEngineStream.prepare_soundfont(path, want[0], want[1])
+		_gm_prepared.call_deferred(want))
+
+
+func _gm_prepared(p_bp: Array) -> void:
+	if _gm_thread != null:
+		_gm_thread.wait_to_finish()
+		_gm_thread = null
+	if _gm_want.is_empty():
+		return
+	if _gm_want != p_bp:
+		_gm_start_prepare() # 待っている間に別の楽器に移った
+		return
+	_gm_want = []
+	if stream.load_soundfont(PREVIEW_GM_ID, SoundPacks.resolve(GmCatalog.PATH), p_bp[0], p_bp[1]) > 0:
+		stream.preview_note(PREVIEW_GM_ID, GmCatalog.preview_key(p_bp[0], p_bp[1]), 0.8, ProjectMgr.project.ppq)
+
+
+func _exit_tree() -> void:
+	if _gm_thread != null:
+		_gm_thread.wait_to_finish()
 
 
 static func synth_preview_key(p_name: String) -> int:
@@ -335,6 +398,7 @@ func _on_project_changed(p_kind: StringName) -> void:
 	match p_kind:
 		ProjectMgr.KIND_TEMPO:
 			stream.set_tempo(ProjectMgr.project.bpm)
+			_sync_tempo_map()
 			_sync_meter()
 		ProjectMgr.KIND_CHANNELS:
 			_sync_samples()
@@ -425,6 +489,7 @@ func _rebuild_sequence() -> void:
 		_loop_start = r.x
 		_loop_end = r.y
 	stream.set_sequence(events)
+	_sync_tempo_map()
 	# PAT のループの切れ目で鳴っている音も止める（設定。SONG のループ範囲では止めない）
 	stream.set_loop(_loop_start, _loop_end, true, play_mode == PlayMode.PATTERN and SequenceCompiler.cut_at_pattern_end())
 	if _playing and play_mode == PlayMode.PATTERN:
@@ -436,6 +501,11 @@ func _rebuild_sequence() -> void:
 			_play_started_msec = Time.get_ticks_msec()
 			stream.transport_seek(_loop_start)
 	_rebuild_automation()
+
+
+## 曲の途中のテンポの切り替えは SONG だけ（PAT は曲の最初のテンポで回す）
+func _sync_tempo_map() -> void:
+	stream.set_tempo_map(tempo_map().to_engine())
 
 
 ## オートメーションは SONG モードの再生中だけかける（PAT モードではかけない）

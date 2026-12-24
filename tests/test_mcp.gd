@@ -16,6 +16,9 @@ var _id := 0
 
 func _run() -> void:
 	TestUtil.isolate_settings()
+	# 音源の置き場所は tests/out に（本物の user://sound_packs に GM 音源があっても使わない）
+	SoundPacks.remove_tree("res://tests/out/mcp_packs/")
+	SoundPacks.user_root = "res://tests/out/mcp_packs/"
 	main = load("res://app/scenes/main/main.tscn").instantiate()
 	root.add_child(main)
 	pm = root.get_node("ProjectMgr")
@@ -30,6 +33,31 @@ func _run() -> void:
 	await _test_http()
 
 	mcp.stop()
+
+
+## GM 音源: 入れていないときはエラー、入れると追加・楽器の切り替え・一覧
+func _test_gm() -> void:
+	var cat := await _tool("get_catalog")
+	_check(cat.gm.available == false and str(cat.gm.hint).contains("音源の追加"), "get_catalog: GM 音源を入れていなければ案内")
+	var no := await _tool("add_channel", {"kind": "gm", "program": 0})
+	_check(no.has("__error"), "入れていなければ add_channel はエラー")
+	var dir := SoundPacks.user_dir(GmCatalog.PACK_ID)
+	var Sf2 = load("res://tests/helpers/sf2_builder.gd")
+	Sf2.save(dir.path_join(GmCatalog.FILE_NAME), Sf2.build([{"name": "s", "data": Sf2.sine(441.0, 0.3), "root": 69}],
+		[{"name": "Piano", "bank": 0, "program": 0, "zones": [{"sample": 0}]}, {"name": "Kit", "bank": 128, "program": 0, "zones": [{"sample": 0}]}]))
+	FileAccess.open(dir.path_join(SoundPacks.INSTALLED_MARK), FileAccess.WRITE).store_string("{}")
+	cat = await _tool("get_catalog")
+	_check(cat.gm.available == true and cat.gm.instruments.size() == 1 and cat.gm.drum_kits[0].name == "スタンダード" and cat.gm.drum_notes["38"] == "スネア", "get_catalog: GM の楽器・ドラムセット・ドラムの鍵盤")
+	var gm := await _tool("add_channel", {"kind": "gm", "program": 0})
+	var ch: ChannelData = pm.project.find_channel(int(gm.channel_id)) if not gm.has("__error") else null
+	_check(ch != null and ch.is_soundfont() and ch.name == GmCatalog.program_name(0), "add_channel: GM 音源（名前は楽器の名前）")
+	_check((await _tool("add_channel", {"kind": "gm", "program": 5})).has("__error"), "SoundFont に無い楽器はエラー")
+	await _tool("update_channel", {"channel_id": ch.id, "gm": {"bank": 128, "program": 0}})
+	_check(ch.is_gm_drums(), "update_channel: GM の楽器を変える")
+	var proj := await _tool("get_project")
+	var found: Array = proj.channels.filter(func(c: Dictionary) -> bool: return int(c.id) == ch.id)
+	_check(found.size() == 1 and found[0].kind == "gm" and int(found[0].gm.bank) == 128 and found[0].gm.name == "ドラム: スタンダード", "get_project: GM のチャンネル")
+	await _tool("remove_channel", {"channel_id": ch.id})
 
 
 func _rpc(method: String, params := {}) -> Dictionary:
@@ -76,6 +104,15 @@ func _test_build_song() -> void:
 
 	var t := await _tool("set_tempo", {"bpm": 174})
 	_check(is_equal_approx(pm.project.bpm, 174.0) and t.bpm == 174.0, "set_tempo")
+	var bar_t: int = pm.project.ticks_per_bar()
+	var tc := await _tool("set_tempo_changes", {"changes": [{"bar": 3, "bpm": 87}, {"tick": bar_t * 5, "bpm": 200}]})
+	_check(pm.project.tempo_changes == [{"tick": bar_t * 2, "bpm": 87.0}, {"tick": bar_t * 5, "bpm": 200.0}] and tc.tempo_changes.size() == 2, "set_tempo_changes: 小節と tick で置く")
+	var tc_proj := await _tool("get_project")
+	_check(tc_proj.tempo_changes.size() == 2 and is_equal_approx(float(tc_proj.tempo_changes[0].bar), 3.0), "get_project: テンポの切り替え")
+	var tc_bad := await _tool("set_tempo_changes", {"changes": [{"bar": 1, "bpm": 100}]})
+	_check(tc_bad.has("__error") and pm.project.tempo_changes.size() == 2, "曲の頭は set_tempo で（エラー）")
+	await _tool("set_tempo_changes", {"changes": []})
+	_check(pm.project.tempo_changes.is_empty(), "空の配列で全部消す")
 
 	var ch := await _tool("add_channel", {"kind": "synth", "name": "Wob", "preset": "Wobble Bass"})
 	var wob: ChannelData = pm.project.find_channel(int(ch.channel_id))
@@ -84,6 +121,7 @@ func _test_build_song() -> void:
 	_check(bad_preset.has("__error"), "知らないプリセットはエラー")
 	var smp := await _tool("add_channel", {"kind": "sample", "name": "Kick2", "sample_path": "res://samples/kit_basic/kick.wav"})
 	_check(pm.project.find_channel(int(smp.channel_id)) != null, "add_channel: サンプル")
+	await _test_gm()
 	var lay := await _tool("update_channel", {"channel_id": wob.id, "layers": [int(smp.channel_id)]})
 	_check(wob.layers == [int(smp.channel_id)] and lay.layers.map(func(v) -> int: return int(v)) == [int(smp.channel_id)], "update_channel: 重ねるチャンネル")
 	var bad_layer := await _tool("update_channel", {"channel_id": wob.id, "layers": [wob.id]})
@@ -194,6 +232,16 @@ func _test_files() -> void:
 	_check(FileAccess.file_exists(ex.path) and ex.seconds > 0.5, "export_audio: WAV (%s 秒)" % ex.get("seconds", 0))
 	var eo := await _tool("export_audio", {"path": dir.path_join("mcp_noext"), "quality": 0.5})
 	_check(str(eo.path).ends_with("mcp_noext.ogg") and FileAccess.file_exists(eo.path), "export_audio: 拡張子が無ければ OGG")
+	_check(not ex.has("tempo_list") and not FileAccess.file_exists(dir.path_join("mcp_tempo.txt")), "テンポが一定なら表は書かない")
+	await _tool("set_tempo_changes", {"changes": [{"bar": 1.5, "bpm": 90}]})
+	var et := await _tool("export_audio", {"path": dir.path_join("mcp_soflan.ogg")})
+	_check(str(et.get("tempo_list", "")).ends_with("mcp_soflan_tempo.txt") and FileAccess.get_file_as_string(et.tempo_list).contains("1:3:00"), "切り替えがあれば隣に表も書く")
+	DirAccess.remove_absolute(dir.path_join("mcp_chart.ksh")) # 前回の実行の分（既にあると上書きしないため）
+	var ek := await _tool("export_audio", {"path": dir.path_join("mcp_chart.ksh")})
+	_check(str(ek.path).ends_with("mcp_chart.ogg") and str(ek.get("ksh", "")).ends_with("mcp_chart.ksh") and not ek.ksh_kept_existing and FileAccess.get_file_as_string(ek.ksh).contains("m=mcp_chart.ogg"), "export_audio: .ksh なら OGG と譜面の土台")
+	var ek2 := await _tool("export_audio", {"path": dir.path_join("mcp_chart.ksh")})
+	_check(ek2.ksh_kept_existing and str(ek2.get("warning", "")).contains("上書きしません"), "譜面が既にあれば上書きせず warning")
+	await _tool("set_tempo_changes", {"changes": []})
 	var mid := await _tool("import_midi", {"path": dir.path_join("missing.mid")})
 	_check(mid.has("__error"), "import_midi: 無いファイルはエラー")
 

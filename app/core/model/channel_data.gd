@@ -39,6 +39,8 @@ var pan := 0.0 # -1..1
 var muted := false
 var solo := false
 var mixer_track := 0
+var sf_bank := 0 ## SoundFont（GM 音源。sample_path が .sf2 / .sf3）のプリセットの bank（128 はドラムセット）
+var sf_program := 0 ## 同じく program（GM の楽器の番号 0..127）
 var synth := {} ## シンセのとき: パラメータ名 -> 値（SynthCatalog）。書き換えるときは丸ごと差し替える（Undo のため）
 # ---- サンプルの編集（サンプラーのとき） ----
 var sample_start := 0.0 ## 切り取りの始まり（0..1。元の長さに対する位置）
@@ -74,6 +76,20 @@ var voice_notes: Array = [] ## 歌の 1 音ずつの直し（VoiceNotes の形�
 
 func is_synth() -> bool:
 	return type == TYPE_SYNTH
+
+
+## GM 音源（SoundFont のプリセット）のチャンネル
+func is_soundfont() -> bool:
+	return not is_synth() and GmCatalog.is_soundfont(sample_path)
+
+
+func is_gm_drums() -> bool:
+	return is_soundfont() and sf_bank == GmCatalog.DRUM_BANK
+
+
+## 1 つの録音（WAV / FLAC）を鳴らすチャンネル（サンプルの編集・ボコーダーの声に使える）
+func has_sample_file() -> bool:
+	return not is_synth() and not sample_path.is_empty() and not SfzInstrument.is_sfz(sample_path) and not is_soundfont()
 
 
 ## サンプルの編集の値（EDIT_DEFAULTS と同じ形）
@@ -150,6 +166,7 @@ func to_dict(p_project_dir: String) -> Dictionary:
 		"edit": _edit_dict() if has_edits() else {},
 		"arp": _arp_dict(),
 		"layers": layers.duplicate(),
+		"soundfont": {"bank": sf_bank, "program": sf_program} if is_soundfont() else {},
 	}
 
 
@@ -206,6 +223,10 @@ static func from_dict(d: Dictionary, p_project_dir: String) -> ChannelData:
 		c.arp_rate = clampi(int(arp.get("arp_rate", 2)), 0, ARP_RATES.size() - 1)
 		c.arp_gate = clampf(float(arp.get("arp_gate", 0.5)), 0.05, 1.0)
 		c.arp_octaves = clampi(int(arp.get("arp_octaves", 1)), 1, 4)
+	var sf = d.get("soundfont", {})
+	if typeof(sf) == TYPE_DICTIONARY:
+		c.sf_bank = clampi(int(sf.get("bank", 0)), 0, 128)
+		c.sf_program = clampi(int(sf.get("program", 0)), 0, 127)
 	var ly = d.get("layers", [])
 	if typeof(ly) == TYPE_ARRAY:
 		for v in ly:

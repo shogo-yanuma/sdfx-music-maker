@@ -110,6 +110,53 @@ void EngineCore::set_loop(int64_t p_start, int64_t p_end, bool p_enabled, bool p
 	publish_sequence(seq);
 }
 
+void EngineCore::set_tempo_map(std::vector<TempoPoint> p_points) {
+	p_points.erase(std::remove_if(p_points.begin(), p_points.end(),
+						   [](const TempoPoint &t) { return t.tick <= 0 || t.bpm <= 1.0; }),
+			p_points.end());
+	std::stable_sort(p_points.begin(), p_points.end(),
+			[](const TempoPoint &a, const TempoPoint &b) { return a.tick < b.tick; });
+	auto seq = std::make_shared<Sequence>(*main_sequence);
+	seq->tempos = std::move(p_points);
+	publish_sequence(seq);
+}
+
+double EngineCore::bpm_at(const Sequence &p_seq, double p_tick) const {
+	double b = bpm.load();
+	for (const TempoPoint &t : p_seq.tempos) {
+		if ((double)t.tick > p_tick) {
+			break;
+		}
+		b = t.bpm;
+	}
+	return b;
+}
+
+const TempoPoint *EngineCore::next_tempo(const Sequence &p_seq, double p_tick) {
+	for (const TempoPoint &t : p_seq.tempos) {
+		if ((double)t.tick > p_tick) {
+			return &t;
+		}
+	}
+	return nullptr;
+}
+
+double EngineCore::frames_between(const Sequence &p_seq, double p_from, double p_to) const {
+	double frames = 0.0;
+	double t = p_from;
+	double b = bpm_at(p_seq, t);
+	while (t < p_to) {
+		const TempoPoint *n = next_tempo(p_seq, t);
+		const double seg_end = n ? std::min(p_to, (double)n->tick) : p_to;
+		frames += (seg_end - t) / tpf_of(b);
+		t = seg_end;
+		if (n) {
+			b = n->bpm;
+		}
+	}
+	return frames;
+}
+
 void EngineCore::set_track_params(int p_track, float p_gain, float p_pan, bool p_muted) {
 	if (p_track < 0 || p_track >= MAX_TRACKS) {
 		return;
@@ -243,7 +290,7 @@ void EngineCore::apply_commands() {
 				break;
 			case CommandType::SEEK:
 				// 負の位置はカウントイン（その間はシーケンスに何も無く、メトロノームだけ鳴る）
-				reanchor(frame_pos, cmd.tick, tpf);
+				reanchor(frame_pos, cmd.tick, sequence ? tpf_of(bpm_at(*sequence, cmd.tick)) : tpf);
 				position_tick.store(anchor_tick);
 				arp_clear();
 				break;
@@ -301,7 +348,13 @@ void EngineCore::trigger(const NoteEvent &p_note, int p_offset, double p_ticks_p
 	if (!inst.sample) {
 		return;
 	}
-	trigger_sample(p_note, inst.sample, inst.sample->root_key, 1.0f, inst.sample->tune, inst.sample->one_shot, inst.sample->release_sec, p_offset, p_ticks_per_frame);
+	SampleZone z;
+	z.sample = inst.sample;
+	z.keycenter = inst.sample->root_key;
+	z.tune = inst.sample->tune;
+	z.one_shot = inst.sample->one_shot;
+	z.release_sec = inst.sample->release_sec;
+	trigger_sample(p_note, z, p_offset, p_ticks_per_frame);
 }
 
 void EngineCore::trigger_multi(const NoteEvent &p_note, const MultiSampleData &p_multi, int p_offset, double p_ticks_per_frame) {
@@ -311,6 +364,7 @@ void EngineCore::trigger_multi(const NoteEvent &p_note, const MultiSampleData &p
 	rand_state = rand_state * 1664525u + 1013904223u;
 	const float rnd = (float)(rand_state >> 8) / 16777216.0f;
 	int played = 0;
+	excl_serial_limit = voice_serial;
 	for (const SampleZone &z : p_multi.zones) {
 		if (p_note.key < z.lokey || p_note.key > z.hikey || vel < z.lovel || vel > z.hivel) {
 			continue;
@@ -321,18 +375,30 @@ void EngineCore::trigger_multi(const NoteEvent &p_note, const MultiSampleData &p
 		if (rnd < z.lorand || rnd >= z.hirand) {
 			continue;
 		}
-		trigger_sample(p_note, z.sample, z.keycenter, z.gain, z.tune, z.one_shot, z.release_sec, p_offset, p_ticks_per_frame);
-		if (++played >= 4) {
-			break; // 重なった区画は 4 つまで（SFZ の重ね鳴らし）
+		trigger_sample(p_note, z, p_offset, p_ticks_per_frame);
+		if (++played >= 6) {
+			break; // 重なった区画は 6 つまで（SFZ の重ね鳴らし・SF2 のステレオの組）
 		}
 	}
 	++counter;
 }
 
-void EngineCore::trigger_sample(const NoteEvent &p_note, const SamplePtr &smp, int p_root_key, float p_gain, float p_tune,
-		bool p_one_shot, double p_release_sec, int p_offset, double p_ticks_per_frame) {
+void EngineCore::trigger_sample(const NoteEvent &p_note, const SampleZone &p_zone, int p_offset, double p_ticks_per_frame) {
+	const SamplePtr &smp = p_zone.sample;
 	if (!smp || smp->frames() == 0) {
 		return;
+	}
+	const bool p_one_shot = p_zone.one_shot;
+	const double rate = mix_rate.load();
+	if (p_zone.exclusive != 0) {
+		// 同じ楽器の同じ組の音（オープンハイハットなど）を素早く止める
+		const float cut = quick_release_step();
+		for (Voice &o : voices) {
+			if (o.active && o.exclusive == p_zone.exclusive && o.inst_id == p_note.sample_id && o.channel == p_note.channel
+					&& o.serial <= excl_serial_limit && o.release_step <= 0.0f) {
+				o.release_step = cut;
+			}
+		}
 	}
 
 	// 空きボイスを探す。無ければ一番古いものを奪う
@@ -358,25 +424,92 @@ void EngineCore::trigger_sample(const NoteEvent &p_note, const SamplePtr &smp, i
 	v.slot = find_slot(p_note.channel);
 	v.pos = 0.0;
 	v.reverse = p_note.reverse;
-	v.step = smp->rate / mix_rate.load() * std::pow(2.0, (p_note.key - p_root_key + p_tune) / 12.0);
+	v.step = smp->rate / rate * std::pow(2.0, ((p_note.key - p_zone.keycenter) * (double)p_zone.scale + p_zone.tune) / 12.0);
 	// velocity にはチャンネル音量も掛けて渡されるので、1 を超えてもよい
-	const float vel = std::clamp(p_note.velocity, 0.0f, 4.0f) * p_gain;
-	const float pan = std::clamp(p_note.pan, -1.0f, 1.0f);
+	const float vel = std::clamp(p_note.velocity, 0.0f, 4.0f) * p_zone.gain;
+	const float pan = std::clamp(p_note.pan + p_zone.pan, -1.0f, 1.0f);
 	v.gain_l = vel * std::min(1.0f, 1.0f - pan);
 	v.gain_r = vel * std::min(1.0f, 1.0f + pan);
 	v.start_offset = p_offset;
-	if (p_one_shot || p_note.length <= 0 || p_note.held) {
+	if (p_one_shot || p_note.held) {
 		v.gate_remaining = -1;
+	} else if (p_note.length <= 0) {
+		// 長さ 0（試聴など）。ループやサステインのある音は 0.3 秒で離す（そうでなければ最後まで）
+		v.gate_remaining = (p_zone.env || p_zone.loop_mode != SampleZone::LOOP_NONE) ? (int64_t)(0.3 * rate) : -1;
 	} else {
 		v.gate_remaining = std::max<int64_t>(1, (int64_t)std::llround(p_note.length / p_ticks_per_frame));
 	}
 	v.release_gain = 1.0f;
 	v.release_step = 0.0f;
-	v.release_rate = (float)(1.0 / (std::max(RELEASE_SEC, p_release_sec) * mix_rate.load()));
+	v.release_rate = (float)(1.0 / (std::max(RELEASE_SEC, p_zone.release_sec) * rate));
 	v.serial = ++voice_serial;
 	v.channel = p_note.channel;
 	v.track = std::clamp(p_note.track, 0, MAX_TRACKS - 1);
 	v.held_key = (p_note.held && !p_one_shot) ? p_note.key : -1;
+	v.inst_id = p_note.sample_id;
+	v.exclusive = p_zone.exclusive;
+	v.released = false;
+	const int64_t n = smp->frames();
+	const bool loop_ok = !p_note.reverse && p_zone.loop_end > p_zone.loop_start + 1 && p_zone.loop_end <= n && p_zone.loop_start >= 0;
+	v.loop_mode = loop_ok ? p_zone.loop_mode : SampleZone::LOOP_NONE;
+	v.loop_start = (double)p_zone.loop_start;
+	v.loop_end = (double)p_zone.loop_end;
+	v.env_on = p_zone.env;
+	if (v.env_on) {
+		// SF2 の音量のエンベロープ。アタックは倍率で直線、ディケイ・リリースは dB で直線（100 dB 下がるまでの時間）
+		v.env_count = (int64_t)(p_zone.env_delay * rate);
+		v.env_stage = v.env_count > 0 ? ENV_DELAY : ENV_ATTACK;
+		v.env_amp = 0.0f;
+		const double att = p_zone.env_attack * rate;
+		v.env_attack_step = att >= 1.0 ? (float)(1.0 / att) : 1.0f;
+		v.env_hold_frames = (int64_t)(p_zone.env_hold * rate);
+		const double dec = std::max(1.0, p_zone.env_decay * rate);
+		v.env_decay_mul = (float)std::pow(10.0, -5.0 / dec);
+		const double rel = std::max(RELEASE_SEC, p_zone.release_sec) * rate;
+		v.env_release_mul = (float)std::pow(10.0, -5.0 / rel);
+		v.env_sustain = std::clamp(p_zone.env_sustain, 0.0f, 1.0f);
+	}
+}
+
+float EngineCore::env_next(Voice &v) {
+	switch (v.env_stage) {
+		case ENV_DELAY:
+			if (--v.env_count <= 0) {
+				v.env_stage = ENV_ATTACK;
+			}
+			return 0.0f;
+		case ENV_ATTACK:
+			v.env_amp += v.env_attack_step;
+			if (v.env_amp >= 1.0f) {
+				v.env_amp = 1.0f;
+				v.env_count = v.env_hold_frames;
+				v.env_stage = v.env_count > 0 ? ENV_HOLD : ENV_DECAY;
+			}
+			return v.env_amp;
+		case ENV_HOLD:
+			if (--v.env_count <= 0) {
+				v.env_stage = ENV_DECAY;
+			}
+			return 1.0f;
+		case ENV_DECAY:
+			v.env_amp *= v.env_decay_mul;
+			if (v.env_amp <= v.env_sustain) {
+				v.env_amp = v.env_sustain;
+				v.env_stage = ENV_SUSTAIN;
+				if (v.env_amp < 1e-4f) {
+					v.active = false; // 鳴り終わった（サステインが無音）
+				}
+			}
+			return v.env_amp;
+		case ENV_SUSTAIN:
+			return v.env_amp;
+		default: // ENV_RELEASE
+			v.env_amp *= v.env_release_mul;
+			if (v.env_amp < 1e-4f) {
+				v.active = false;
+			}
+			return v.env_amp;
+	}
 }
 
 EngineCore::Voice *EngineCore::alloc_voice() {
@@ -526,7 +659,18 @@ void EngineCore::trigger_events(const Sequence &p_seq, int64_t p_seg_begin, int6
 			[](const NoteEvent &e, double t) { return (double)e.tick < t; });
 	for (; it != p_seq.events.end() && (double)it->tick < hi; ++it) {
 		const int64_t f = std::clamp(frame_of((double)it->tick), p_seg_begin, p_seg_end - 1);
-		trigger(*it, (int)(f - p_block_begin), anchor_tpf);
+		double tpf = anchor_tpf;
+		if (!p_seq.tempos.empty() && it->length > 0) {
+			// 途中でテンポが変わるノートは、変わった後のテンポで長さを数える
+			const TempoPoint *n = next_tempo(p_seq, (double)it->tick);
+			if (n && (double)n->tick < (double)(it->tick + it->length)) {
+				const double fr = frames_between(p_seq, (double)it->tick, (double)(it->tick + it->length));
+				if (fr > 0.0) {
+					tpf = (double)it->length / fr;
+				}
+			}
+		}
+		trigger(*it, (int)(f - p_block_begin), tpf);
 	}
 }
 
@@ -565,8 +709,13 @@ void EngineCore::render_voices(int p_frames) {
 			if (v.cut_at >= 0 && f >= v.cut_at && v.release_step <= 0.0f) {
 				v.release_step = cut_rate;
 			}
-			if (v.gate_remaining == 0 && v.release_step <= 0.0f) {
-				v.release_step = v.release_rate;
+			if (v.gate_remaining == 0 && !v.released) {
+				v.released = true;
+				if (v.env_on) {
+					v.env_stage = ENV_RELEASE;
+				} else if (v.release_step <= 0.0f) {
+					v.release_step = v.release_rate;
+				}
 			}
 			if (v.gate_remaining > 0) {
 				--v.gate_remaining;
@@ -576,13 +725,23 @@ void EngineCore::render_voices(int p_frames) {
 				v.active = false;
 				break;
 			}
+			const bool looping = v.loop_mode == SampleZone::LOOP_ON || (v.loop_mode == SampleZone::LOOP_UNTIL_RELEASE && !v.released);
 			const float frac = (float)(v.pos - (double)ip);
 			// 逆再生は後ろから読む（pos は進む方向のまま、読む位置だけ反転）
 			const int64_t a = v.reverse ? n - 1 - ip : ip;
-			const int64_t b = v.reverse ? (a > 0 ? a - 1 : a) : (ip + 1 < n ? ip + 1 : ip);
+			int64_t b = v.reverse ? (a > 0 ? a - 1 : a) : (ip + 1 < n ? ip + 1 : ip);
+			if (looping && ip + 1 >= (int64_t)v.loop_end) {
+				b = (int64_t)v.loop_start; // ループの継ぎ目は先頭とつないで補間する
+			}
 			const float l = L[a] + (L[b] - L[a]) * frac;
 			const float r = R[a] + (R[b] - R[a]) * frac;
 			float g = v.release_gain;
+			if (v.env_on) {
+				g *= env_next(v);
+				if (!v.active) {
+					break;
+				}
+			}
 			if (v.release_step > 0.0f) {
 				v.release_gain -= v.release_step;
 				if (v.release_gain <= 0.0f) {
@@ -593,6 +752,9 @@ void EngineCore::render_voices(int p_frames) {
 			out_l[f] += l * gl * g;
 			out_r[f] += r * gr * g;
 			v.pos += step;
+			if (looping && v.pos >= v.loop_end) {
+				v.pos -= v.loop_end - v.loop_start;
+			}
 		}
 		v.start_offset = 0;
 		v.cut_at = -1;
@@ -648,8 +810,18 @@ void EngineCore::render_chunk(float *p_out, int p_frames) {
 	}
 	apply_commands();
 
+	cur_bpm = bpm.load();
+	if (playing.load() && sequence) {
+		cur_bpm = bpm_at(*sequence, tick_at(frame_pos));
+		const double tpf = tpf_of(cur_bpm);
+		if (tpf != anchor_tpf) {
+			// テンポ変更（ツールバーの BPM）: 現在位置を基準点にして新しい tpf で数え直す
+			reanchor(frame_pos, tick_at(frame_pos), tpf);
+		}
+	}
+
 	synth_ctx.rate = mix_rate.load();
-	synth_ctx.bpm = bpm.load();
+	synth_ctx.bpm = cur_bpm;
 	synth_ctx.ppq = ppq.load();
 	synth_ctx.playing = playing.load();
 	synth_ctx.free_beats = free_beats;
@@ -667,11 +839,6 @@ void EngineCore::render_chunk(float *p_out, int p_frames) {
 
 	if (playing.load() && sequence) {
 		const Sequence &seq = *sequence;
-		const double tpf = bpm.load() * ppq.load() / (60.0 * mix_rate.load());
-		if (tpf != anchor_tpf) {
-			// テンポ変更: 現在位置を基準点にして新しい tpf で数え直す
-			reanchor(frame_pos, tick_at(frame_pos), tpf);
-		}
 		const int64_t block_begin = frame_pos;
 		const int64_t block_end = frame_pos + p_frames;
 		click_count = 0;
@@ -679,6 +846,23 @@ void EngineCore::render_chunk(float *p_out, int p_frames) {
 			const double now_tick = tick_at(frame_pos);
 			const bool looping = seq.loop_enabled && seq.loop_end > seq.loop_start && now_tick < (double)seq.loop_end;
 			const int64_t loop_end_frame = looping ? std::max(frame_pos + 1, frame_of((double)seq.loop_end)) : INT64_MAX;
+			// 曲の途中のテンポの切り替え: その位置で区切り、新しいテンポで数え直す
+			const TempoPoint *next = next_tempo(seq, now_tick);
+			if (next && (!looping || next->tick < seq.loop_end)) {
+				const int64_t tf = frame_of((double)next->tick);
+				if (tf <= frame_pos) {
+					reanchor(frame_pos, (double)next->tick, tpf_of(next->bpm));
+					continue;
+				}
+				if (tf < block_end && tf < loop_end_frame) {
+					schedule_clicks(frame_pos, tf, block_begin);
+					trigger_events(seq, frame_pos, tf, block_begin);
+					arp_advance(frame_pos, tf, block_begin);
+					frame_pos = tf;
+					reanchor(frame_pos, (double)next->tick, tpf_of(next->bpm));
+					continue;
+				}
+			}
 			if (loop_end_frame <= block_end) {
 				schedule_clicks(frame_pos, loop_end_frame, block_begin);
 				trigger_events(seq, frame_pos, loop_end_frame, block_begin);
@@ -693,7 +877,7 @@ void EngineCore::render_chunk(float *p_out, int p_frames) {
 					}
 				}
 				frame_pos = loop_end_frame;
-				reanchor(frame_pos, (double)seq.loop_start, tpf);
+				reanchor(frame_pos, (double)seq.loop_start, tpf_of(bpm_at(seq, (double)seq.loop_start)));
 			} else {
 				schedule_clicks(frame_pos, block_end, block_begin);
 				trigger_events(seq, frame_pos, block_end, block_begin);
@@ -765,7 +949,7 @@ void EngineCore::mix_tracks(float *p_out, int p_frames) {
 	std::copy(track_buf.begin(), track_buf.end(), key_buf.begin());
 	ProcessContext ctx;
 	ctx.rate = mix_rate.load();
-	ctx.bpm = bpm.load();
+	ctx.bpm = cur_bpm;
 	ctx.playing = playing.load();
 	ctx.tick = synth_ctx.block_tick; // ブロックの先頭の位置
 	ctx.ticks_per_frame = anchor_tpf;

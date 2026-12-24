@@ -1,5 +1,6 @@
 #include "sfx_engine_stream.h"
 #include "sample_edit.h"
+#include "sf2.h"
 #include "ogg_writer.h"
 #include "wav_loader.h"
 
@@ -13,6 +14,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <list>
+#include <mutex>
 #include <vector>
 
 namespace godot {
@@ -25,6 +28,9 @@ void SfxEngineStream::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("load_sample", "id", "path", "root_key", "one_shot", "release_sec"), &SfxEngineStream::load_sample, DEFVAL(60), DEFVAL(true), DEFVAL(0.005));
 	ClassDB::bind_method(D_METHOD("unload_sample", "id"), &SfxEngineStream::unload_sample);
 	ClassDB::bind_method(D_METHOD("load_multisample", "id", "zones"), &SfxEngineStream::load_multisample);
+	ClassDB::bind_static_method("SfxEngineStream", D_METHOD("soundfont_presets", "path"), &SfxEngineStream::soundfont_presets);
+	ClassDB::bind_method(D_METHOD("load_soundfont", "id", "path", "bank", "program"), &SfxEngineStream::load_soundfont);
+	ClassDB::bind_static_method("SfxEngineStream", D_METHOD("prepare_soundfont", "path", "bank", "program"), &SfxEngineStream::prepare_soundfont);
 	ClassDB::bind_method(D_METHOD("load_sample_edit", "id", "path", "opts"), &SfxEngineStream::load_sample_edit);
 	ClassDB::bind_method(D_METHOD("get_sample_info", "path"), &SfxEngineStream::get_sample_info);
 	ClassDB::bind_method(D_METHOD("get_waveform", "path", "from", "to", "buckets"), &SfxEngineStream::get_waveform);
@@ -48,6 +54,7 @@ void SfxEngineStream::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_sequence", "events"), &SfxEngineStream::set_sequence);
 	ClassDB::bind_method(D_METHOD("set_loop", "start_tick", "end_tick", "enabled", "cut"), &SfxEngineStream::set_loop, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("set_automation", "lanes"), &SfxEngineStream::set_automation);
+	ClassDB::bind_method(D_METHOD("set_tempo_map", "points"), &SfxEngineStream::set_tempo_map);
 
 	ClassDB::bind_method(D_METHOD("transport_play"), &SfxEngineStream::transport_play);
 	ClassDB::bind_method(D_METHOD("transport_stop"), &SfxEngineStream::transport_stop);
@@ -170,6 +177,96 @@ int SfxEngineStream::load_multisample(int p_id, const Array &p_zones) {
 		UtilityFunctions::push_warning("SfxEngineStream: ", failed, " sample(s) could not be loaded. first: ", first_error);
 	}
 	synths.erase(p_id);
+	if (multi->zones.empty()) {
+		core->set_multi(p_id, nullptr);
+		return 0;
+	}
+	const int n = (int)multi->zones.size();
+	core->set_multi(p_id, multi);
+	return n;
+}
+
+// 読んだ SoundFont（再生と書き出しのエンジンで共有する。ファイルが更新されたら読み直す）
+namespace {
+struct SoundFontEntry {
+	uint64_t modified = 0;
+	std::shared_ptr<sfx::SoundFont> font;
+};
+std::unordered_map<std::string, SoundFontEntry> soundfont_cache;
+std::mutex soundfont_mutex; // soundfont_cache と prepared（試聴の先読みは別のスレッドから）
+// 先読みしたプリセット（最近のものだけ。録音を放さないために持つ）
+constexpr size_t MAX_PREPARED = 8;
+std::list<std::vector<sfx::SampleZone>> prepared;
+
+std::shared_ptr<sfx::SoundFont> soundfont_cached(const String &p_path, String &r_error) {
+	std::lock_guard<std::mutex> lock(soundfont_mutex);
+	const std::string key = p_path.utf8().get_data();
+	const uint64_t modified = FileAccess::get_modified_time(p_path);
+	auto it = soundfont_cache.find(key);
+	if (it != soundfont_cache.end() && it->second.modified == modified) {
+		return it->second.font;
+	}
+	PackedByteArray bytes = FileAccess::get_file_as_bytes(p_path);
+	if (bytes.is_empty()) {
+		r_error = String("cannot read ") + p_path;
+		return nullptr;
+	}
+	auto font = std::make_shared<sfx::SoundFont>();
+	std::string err;
+	if (!font->parse(bytes.ptr(), (size_t)bytes.size(), err)) {
+		r_error = p_path + String(": ") + String(err.c_str());
+		return nullptr;
+	}
+	soundfont_cache[key] = SoundFontEntry{ modified, font };
+	return font;
+}
+} // namespace
+
+Array SfxEngineStream::soundfont_presets(const String &p_path) {
+	Array out;
+	String err;
+	std::shared_ptr<sfx::SoundFont> font = soundfont_cached(p_path, err);
+	if (!font) {
+		UtilityFunctions::push_warning("SfxEngineStream: ", err);
+		return out;
+	}
+	for (const sfx::Sf2PresetInfo &p : font->presets()) {
+		Dictionary d;
+		d["bank"] = p.bank;
+		d["program"] = p.program;
+		d["name"] = String::utf8(p.name.c_str());
+		out.push_back(d);
+	}
+	return out;
+}
+
+int SfxEngineStream::prepare_soundfont(const String &p_path, int p_bank, int p_program) {
+	String err;
+	std::shared_ptr<sfx::SoundFont> font = soundfont_cached(p_path, err);
+	if (!font) {
+		return 0;
+	}
+	std::vector<sfx::SampleZone> zones = font->preset_zones(p_bank, p_program, p_bank == 128);
+	const int n = (int)zones.size();
+	std::lock_guard<std::mutex> lock(soundfont_mutex);
+	prepared.push_front(std::move(zones));
+	while (prepared.size() > MAX_PREPARED) {
+		prepared.pop_back();
+	}
+	return n;
+}
+
+int SfxEngineStream::load_soundfont(int p_id, const String &p_path, int p_bank, int p_program) {
+	String err;
+	std::shared_ptr<sfx::SoundFont> font = soundfont_cached(p_path, err);
+	synths.erase(p_id);
+	if (!font) {
+		UtilityFunctions::push_warning("SfxEngineStream: ", err);
+		core->set_multi(p_id, nullptr);
+		return 0;
+	}
+	auto multi = std::make_shared<sfx::MultiSampleData>();
+	multi->zones = font->preset_zones(p_bank, p_program, p_bank == 128);
 	if (multi->zones.empty()) {
 		core->set_multi(p_id, nullptr);
 		return 0;
@@ -482,6 +579,18 @@ void SfxEngineStream::set_sequence(const Array &p_events) {
 
 void SfxEngineStream::set_loop(int64_t p_start_tick, int64_t p_end_tick, bool p_enabled, bool p_cut) {
 	core->set_loop(p_start_tick, p_end_tick, p_enabled, p_cut);
+}
+
+// points: [tick, bpm, tick, bpm, ...]（曲の途中のテンポの切り替え。tick > 0）
+void SfxEngineStream::set_tempo_map(const PackedFloat64Array &p_points) {
+	std::vector<sfx::TempoPoint> pts;
+	for (int64_t k = 0; k + 1 < p_points.size(); k += 2) {
+		sfx::TempoPoint t;
+		t.tick = (int64_t)std::llround(p_points[k]);
+		t.bpm = p_points[k + 1];
+		pts.push_back(t);
+	}
+	core->set_tempo_map(std::move(pts));
 }
 
 void SfxEngineStream::set_automation(const Array &p_lanes) {

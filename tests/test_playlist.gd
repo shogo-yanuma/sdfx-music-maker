@@ -413,7 +413,7 @@ func _test_split_join() -> void:
 	var patterns := p.patterns.size()
 
 	# 分割ツール: クリップをクリックした位置で分ける
-	view.set_scroll(view.tick_to_x(bar * 40) + view.scroll_x - view.HEADER_W - 20, view.track_to_y(12) + view.scroll_y - view.RULER_H - 10)
+	view.set_scroll(view.tick_to_x(bar * 40) + view.scroll_x - view.HEADER_W - 20, view.track_to_y(12) + view.scroll_y - view.TOP_H - 10)
 	var bar_label := main.find_children("*", "Playlist", true, false)[0]
 	bar_label._split.button_pressed = true
 	_check(view.split_tool, "✂ で分割ツールになる")

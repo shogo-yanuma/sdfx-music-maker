@@ -2,7 +2,7 @@
 
 SDFX Music Maker — デスクトップの汎用 DAW（Godot 4.8 ＋ C++ GDExtension）。SoundFreaX（SDFX2、`../sdfx2/sdfx-2-client`）の
 楽曲づくりがきっかけだが、特定のゲームに特化させない方針（2026-11-30 にユーザー判断で SDFX 曲フォルダ・KSH の書き出しを外した）。
-書き出しは一般的な OGG / WAV。
+書き出しは一般的な OGG / WAV。2026-12-24 にユーザーの希望で、譜面づくり用の KSH（OGG ＋ 空の小節とテンポの切り替えだけの .ksh）を形式の 1 つとして戻した。
 
 | ファイル | 内容 |
 |---|---|
@@ -48,7 +48,7 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_mixer` | ミキサー画面の操作・エフェクトのコピーと貼り付け・Undo・再生中のメーター・保存と読み込み |
 | `test_synth_engine` | エンジン単体のシンセ（音程・リリース・フィルター・ユニゾン・オシレーター 3・パン・位相・AM・LFO 同期・モノとグライド・全プリセットが鳴って発散しないこと） |
 | `test_synth` | シンセのプリセットをメニューで選んでいる間の試聴・チャンネルの追加・つまみと Undo・プリセット・再生・保存 |
-| `test_export` | 曲の描画・OGG/WAV・ファイル名・ソロ・書き出し画面（書き出し先は tests/out） |
+| `test_export` | 曲の描画・OGG/WAV・KSH（譜面の土台の中身・既にある譜面は上書きしない）・ファイル名・ソロ・書き出し画面（書き出し先は tests/out） |
 | `test_automation_engine` | エンジン単体のオートメーション（音量・パン・エフェクト・シンセ・チャンネルの音量とピッチ） |
 | `test_automation` | オートメーションの作成・曲線の編集と Undo・プレイリスト・再生・つまみの色と再生中の表示・保存・書き出し |
 | `test_live_input` | 鍵盤の演奏（PC キーボード・MIDI）・録音と Undo・カウントイン・メトロノーム・トランスポートの ● と入力メニュー |
@@ -60,7 +60,9 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_vocoder` | ボコーダーの一式（`VocoderSetup` / `ProjectMgr.add_vocoder`）: トラック分け・仮の和音・Undo・保存・書き出しの音、ミキサーの案内 |
 | `test_arp` | アルペジエーター: エンジンの刻み（並び方・速さ・長さ・オクターブ・曲の拍・止まっているときの鍵盤）、チャンネルの設定・保存・書き出し、ピアノロールの設定の行と Undo |
 | `test_layer` | チャンネルを重ねる: 曲の展開（ミュート・ソロ・1 段だけ・音量のオートメーション）・保存・鍵盤の演奏・ピアノロールの「⧉ 重ねる」と Undo・書き出しの音 |
+| `test_tempo` | 曲の途中のテンポの切り替え: エンジンの発音位置・またぐノートの長さ・ループ・途中から再生、`TempoMap` の計算、置く／変える／消す・ドラッグと Undo・保存、書き出しの長さ、MIDI のテンポ、プレイリストのテンポの行、書き出しのテンポの切り替え表 |
 | `test_recording` | マイクの録音: 曲との位置合わせ・無音の切り取り・音量・レートの補正、録音の画面・追加・配置・Undo（偽のマイク `tests/helpers/fake_mic.gd` を使い、本物のマイクは開かない） |
+| `test_gm` | GM 音源（SoundFont）: エンジンの SF2 / SF3 の読み込みと鳴り方（音程・ループ・エンベロープ・パン・scaleTuning・プリセットの値の足し算・exclusiveClass・ドラムのワンショット）、1 つのファイルの音源の追加、チャンネルの追加・楽器の切り替え・Undo・保存、メニュー・チャンネル設定・MIDI の楽器で読み込む・書き出し（SoundFont はテストの中で `tests/helpers/sf2_builder.gd` で作る） |
 | `test_sound_packs` | FLAC の読み込み・音源の置き場所の読み替え・zip からの展開（軽量版を除く）・失敗と取り消し・削除・「音源の追加」画面・ブラウザの案内・使っている音源が無い曲の案内（ダウンロードはしない） |
 | `test_ui_main` | メイン画面を組み立て、ステップのドラッグ・ノブ・ドロップ・ソロ・ベロシティ → Undo、起動時に前回のプロジェクトを開く |
 
@@ -141,6 +143,13 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
   （2026-12-13 に統一。`samples/` にも置くとそちらが優先されて二重になるので、`tools/fetch_*.sh` は普段使わない）。
   **曲に保存するパスは常に `res://samples/<id>/...`**。読むときは `SoundPacks.resolve()` を通す（`SfzInstrument.parse_file`・`ChannelLoader` は済み）。
   テストでは `SoundPacks.user_root` / `dev_root` を tests/out に向ける（本物の user://sound_packs を触らない）。本当のダウンロードの確認は `tests/helpers/download_pack.gd`。
+- GM 音源（`GmCatalog`、MuseScore General の SF3）は、チャンネルの `sample_path` が SoundFont（`res://samples/musescore_general/MuseScore_General.sf3`）で、
+  `sf_bank` / `sf_program` がプリセット（bank 128 はドラムセット）。エンジンの `load_soundfont()` が C++ の `SoundFont`（`sf2.cpp`）でプリセットの区画を作る。
+  ファイルは再生と書き出しのエンジンで共有し、録音は使う区画の分だけ展開する（SF3 は同梱の libvorbis の vorbisfile で）。
+  区画（`SampleZone`）のループ・エンベロープ・パン・scaleTuning・exclusiveClass は SFZ でも使える（今は SF2 だけが設定する）。
+  音量は FluidSynth と同じく initialAttenuation を 0.4 倍して使う。ドラムセットはループしない区画をワンショットにする（ステップの短いノートで切れないように）。
+  ステレオの録音は左右 2 つの区画（パン -1 と 1）として鳴らすので、声を 2 つ使う。
+  サンプルの編集・ボコーダーの対象かどうかは `ChannelData.has_sample_file()` で見る（SFZ・GM 音源・シンセは対象外）。
 - サンプルの読み込みは `decode_audio()`（先頭の `fLaC` で FLAC、それ以外は WAV）。FLAC は `thirdparty/dr_libs/dr_flac.h`（1 ファイルをそのまま置いている）。
   テスト用の FLAC は `tools/make_test_flac.py` で作る（`tests/fixtures/`）。
 - チャンネルの音の読み込みは `ChannelLoader.load()` に一本化している（AudioEngine と SongRenderer の両方から）。
@@ -159,6 +168,14 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
   曲との位置合わせは `VoiceRecorder` がマイクの届いた量と `AudioEngine.heard_seconds()` を見比べて決める。ドライバが申告しない遅れは「声のずれ補正」で直す。
   片側（左右どちらか）にしか音を入れてこないマイクがある。`VoiceRecorder.finish()` で両側にそろえる（2026-12-15 より前の録音は右だけのことがある）。
   録音した WAV は丸ごと残し、頭出しは `sample_start` で行う（「編集をリセット」するとカウントインの分まで戻る）。
+- 曲の途中のテンポの切り替え（ソフラン）は `SongProject.tempo_changes`（[{tick, bpm}]、tick > 0）。`bpm` は曲の最初のテンポ。
+  **SONG の再生と書き出しだけに効く**（PAT は `bpm` だけで回す。`AudioEngine.tempo_map()` がモードで切り替える）。
+  エンジンは `set_tempo_map` で受け取り、`render_chunk` の中で切り替えの位置ちょうどで区切って数え直す（ループの先頭に戻るときは先頭の位置のテンポ）。
+  tick と秒の行き来は**必ず `TempoMap`**（`project.tempo_map()`）で行う。`bpm * ppq / 60` を直接書かない（再生位置・録音の位置合わせ・書き出しの長さで使っている）。
+  サンプル・録音の伸び縮み（`TempoFit`・サンプル編集の拍）は曲の最初のテンポだけを見る（切り替えをまたぐ音声は伸び縮みしない）。
+  書き出しの KSH（`KshWriter`、`AudioExporter.write` が OGG と一緒に書く）は空の小節とテンポの切り替え（1 小節 192 分割にそろえる）だけ。
+  **既にある .ksh は上書きしない**（作り込んだ譜面を消さないため。OGG だけ書き直して警告を出す。ユーザーの指定）。
+  書き出しの「テンポの切り替え表」は `TempoReport`（音声の隣の `<名前>_tempo.txt`。画面と MCP の export_audio の両方から）。
 - `Object` の仮想メソッドと同じ名前（`_set` / `_get` など）を UI に付けない（シグネチャ違いでコンパイルエラーになる。実際に踏んだ）。
 - 同梱サンプルを足すときは `tools/import_samples.py`（16bit 化・無音カット・正規化）を通し、
   音程楽器は `--detect-pitch` で原音を実測して samples.cfg に書く。**VCSL はファイル名の音名と

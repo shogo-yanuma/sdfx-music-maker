@@ -12,6 +12,7 @@ signal synth_editor_requested(channel: ChannelData)
 signal record_requested ## 「＋ チャンネルを追加」→「マイクで録音...」
 signal sample_editor_requested(channel: ChannelData)
 signal vocoder_requested(channel: ChannelData)
+signal sound_packs_requested ## GM 音源を入れていないときに「GM 音源 ▶」から
 
 enum ChannelMenu { PIANO_ROLL, SYNTH, SAMPLE_EDIT, VOCODER, MIXER, AUTO_VOLUME, AUTO_PITCH, ROUTE_FREE, PREVIEW, RENAME, SETTINGS, REPLACE_SAMPLE, DUPLICATE, MOVE_UP, MOVE_DOWN, DELETE, COLOR_BASE = 100 }
 enum PatternMenu { RENAME, DUPLICATE, DELETE }
@@ -56,13 +57,14 @@ func _ready() -> void:
 	var ap := add.get_popup()
 	ap.add_item("サンプル（WAV ファイル）を選ぶ...", 0)
 	ap.add_item("マイクで録音...", 1)
+	GmMenu.attach(ap, "GM 音源（ピアノ・ギター・ドラムセットなど）", add_gm, sound_packs_requested.emit, Callable(), _preview_gm)
 	ap.add_separator("シンセ")
 	var presets := SynthCatalog.preset_names()
 	for i in presets.size():
 		ap.add_item("シンセ: %s" % presets[i], 100 + i)
 	# 選んでいる間（マウスが乗った項目）のシンセを試聴する
 	UiUtil.on_menu_hover(ap, func(id: int) -> void:
-		if id >= 100:
+		if id >= 100 and id < GmMenu.ID_INSTALL:
 			AudioEngine.preview_synth_preset_soon(SynthCatalog.preset_names()[id - 100])
 		else:
 			AudioEngine.cancel_synth_preview())
@@ -72,7 +74,7 @@ func _ready() -> void:
 			_add_dialog.popup_centered_ratio(0.6)
 		elif id == 1:
 			record_requested.emit()
-		else:
+		elif id >= 100 and id < GmMenu.ID_INSTALL:
 			add_synth(SynthCatalog.preset_names()[id - 100]))
 	content.add_child(add)
 
@@ -153,6 +155,13 @@ func _build_menus_and_dialogs() -> void:
 	_channel_menu.add_item("名前の変更...", ChannelMenu.RENAME)
 	_channel_menu.add_item("チャンネル設定...", ChannelMenu.SETTINGS)
 	_channel_menu.add_item("サンプルを差し替え...", ChannelMenu.REPLACE_SAMPLE)
+	GmMenu.attach(_channel_menu, "GM の楽器に変える", func(bank: int, program: int) -> void:
+		if _menu_channel:
+			ProjectMgr.set_gm_preset(_menu_channel, bank, program)
+			AudioEngine.preview_channel(_menu_channel, GmCatalog.preview_key(bank, program), ProjectMgr.project.ppq),
+		sound_packs_requested.emit,
+		func() -> Array: return [_menu_channel.sf_bank, _menu_channel.sf_program] if _menu_channel and _menu_channel.is_soundfont() else [],
+		_preview_gm)
 	_color_menu = PopupMenu.new()
 	_color_menu.name = "ColorMenu"
 	for i in AppTheme.CHANNEL_COLORS.size():
@@ -387,8 +396,8 @@ func _open_channel_menu(p_ch: ChannelData) -> void:
 	var index := ProjectMgr.project.channels.find(p_ch)
 	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.MOVE_UP), index <= 0)
 	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.SYNTH), not p_ch.is_synth())
-	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.SAMPLE_EDIT), p_ch.is_synth() or p_ch.sample_path.is_empty() or SfzInstrument.is_sfz(p_ch.sample_path))
-	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.VOCODER), p_ch.is_synth() or p_ch.sample_path.is_empty() or SfzInstrument.is_sfz(p_ch.sample_path))
+	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.SAMPLE_EDIT), not p_ch.has_sample_file())
+	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.VOCODER), not p_ch.has_sample_file())
 	_channel_menu.set_item_disabled(_channel_menu.get_item_index(ChannelMenu.MOVE_DOWN), index >= ProjectMgr.project.channels.size() - 1)
 	UiUtil.popup_at_mouse(_channel_menu, self)
 
@@ -483,6 +492,20 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		if ch:
 			_route_to_free_track(ch)
 			get_viewport().set_input_as_handled()
+
+
+## GM 音源のメニューで、マウスが乗った楽器を試聴する（bank < 0 は外れた）
+func _preview_gm(p_bank: int, p_program: int) -> void:
+	if p_bank < 0:
+		AudioEngine.cancel_gm_preview()
+	else:
+		AudioEngine.preview_gm_soon(p_bank, p_program)
+
+
+## GM 音源のチャンネルを追加して 1 拍鳴らす
+func add_gm(p_bank: int, p_program: int) -> void:
+	var ch: ChannelData = ProjectMgr.add_gm_channel(p_bank, p_program)
+	AudioEngine.preview_channel(ch, GmCatalog.preview_key(p_bank, p_program), ProjectMgr.project.ppq)
 
 
 ## シンセのチャンネルを追加して、シンセの編集画面を開く

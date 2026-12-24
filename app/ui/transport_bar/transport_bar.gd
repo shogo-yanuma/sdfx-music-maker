@@ -12,6 +12,7 @@ var _mode_pat: Button
 var _mode_song: Button
 var _position: Label
 var _bpm: SpinBox
+var _bpm_now: Label ## SONG の再生中、途中のテンポの切り替えで変わった今のテンポ
 var _pattern_select: OptionButton
 var _suppress := false # プログラムから値を入れるときに Undo を積まないためのフラグ
 
@@ -78,6 +79,12 @@ func _ready() -> void:
 	# 入力を確定したらフォーカスを外し、Space を再生に戻す
 	_bpm.get_line_edit().text_submitted.connect(func(_t: String) -> void: _bpm.get_line_edit().release_focus())
 	row.add_child(_bpm)
+	_bpm_now = Label.new()
+	_bpm_now.add_theme_color_override("font_color", AppTheme.TEMPO)
+	_bpm_now.tooltip_text = "いま鳴っているテンポ（プレイリストのテンポの行で切り替え）。ツールバーの BPM は曲の最初のテンポ"
+	_bpm_now.mouse_filter = Control.MOUSE_FILTER_PASS
+	_bpm_now.visible = false
+	row.add_child(_bpm_now)
 
 	row.add_child(VSeparator.new())
 	row.add_child(_make_label("Pattern"))
@@ -117,6 +124,13 @@ func _process(_delta: float) -> void:
 	else:
 		_position.text = ProjectMgr.project.format_position(AudioEngine.get_display_tick())
 		_position.add_theme_color_override("font_color", AppTheme.ACCENT)
+	var p := ProjectMgr.project
+	var show := AudioEngine.is_playing() and AudioEngine.play_mode == AudioEngine.PlayMode.SONG and not p.tempo_changes.is_empty()
+	if show:
+		var now := p.tempo_map().bpm_at(AudioEngine.get_display_tick())
+		show = not is_equal_approx(now, p.bpm)
+		_bpm_now.text = "→ %s" % str(snappedf(now, 0.01)).trim_suffix(".0")
+	_bpm_now.visible = show
 
 
 func _refresh_all() -> void:

@@ -28,13 +28,17 @@ func definitions() -> Array:
 		"reverse": {"type": "boolean", "description": "このノートだけ逆再生（サンプル・チョップの断片）"}}, "required": ["key"]}}
 	return [
 		_def("get_project", "開いている曲の全体（テンポ・拍子・tick の単位・チャンネル・パターン・プレイリスト・ミキサー・オートメーション）を返す。最初に呼んで id を確かめる", {}),
-		_def("get_catalog", "使える部品の一覧: シンセのプリセットとパラメータ、エフェクトの種類とパラメータ、同梱サンプルのパス、オートメーションの対象の書き方", {}),
-		_def("set_tempo", "曲のテンポ（BPM）を変える", {"bpm": {"type": "number"}}, ["bpm"]),
-		_def("add_channel", "チャンネル（楽器）を追加する。kind=synth はシンセ（preset で音色）、kind=sample はサンプル（sample_path は get_catalog の samples・orchestra（生楽器）か WAV / SFZ の絶対パス）。シンセは空いているミキサートラックに自動で送られる",
-			{"kind": {"type": "string", "enum": ["synth", "sample"]}, "name": {"type": "string"}, "preset": {"type": "string"}, "sample_path": {"type": "string"}}, ["kind", "name"]),
-		_def("update_channel", "チャンネルの名前・音量（0..1.25）・パン（-1..1）・ミュート・ミキサートラック（0 = マスター, 1..32）・重ねるチャンネル（layers: このチャンネルのノートで一緒に鳴らすチャンネル id の配列）を変える。sample_path でサンプルを差し替える（ノートはそのまま。get_catalog の samples・orchestra か WAV / SFZ の絶対パス。シンセのチャンネルはサンプラーに変わる）",
+		_def("get_catalog", "使える部品の一覧: シンセのプリセットとパラメータ、エフェクトの種類とパラメータ、同梱サンプルのパス、GM 音源の楽器とドラムセット、オートメーションの対象の書き方", {}),
+		_def("set_tempo", "曲の最初のテンポ（BPM）を変える（途中の切り替えは set_tempo_changes）", {"bpm": {"type": "number"}}, ["bpm"]),
+		_def("set_tempo_changes", "曲の途中のテンポの切り替え（ソフラン）を丸ごと差し替える。各要素は位置（bar = 1 始まりの小節。1.5 なら 1 小節目の真ん中。または tick）と bpm。その位置から一瞬で切り替わる。空の配列で全部消す。SONG の再生と書き出しだけに効く",
+			{"changes": {"type": "array", "items": {"type": "object", "properties": {"bar": {"type": "number"}, "tick": {"type": "integer"}, "bpm": {"type": "number"}}, "required": ["bpm"]}}}, ["changes"]),
+		_def("add_channel", "チャンネル（楽器）を追加する。kind=synth はシンセ（preset で音色）、kind=sample はサンプル（sample_path は get_catalog の samples・orchestra（生楽器）か WAV / SFZ の絶対パス）、kind=gm は GM 音源（program = GM の楽器の番号 0..127。bank=128 ならドラムセットで program はセットの番号。get_catalog の gm）。シンセは空いているミキサートラックに自動で送られる。name を省くと楽器の名前",
+			{"kind": {"type": "string", "enum": ["synth", "sample", "gm"]}, "name": {"type": "string"}, "preset": {"type": "string"}, "sample_path": {"type": "string"},
+				"bank": {"type": "integer"}, "program": {"type": "integer"}}, ["kind"]),
+		_def("update_channel", "チャンネルの名前・音量（0..1.25）・パン（-1..1）・ミュート・ミキサートラック（0 = マスター, 1..32）・重ねるチャンネル（layers: このチャンネルのノートで一緒に鳴らすチャンネル id の配列）を変える。sample_path でサンプルを差し替える（ノートはそのまま。get_catalog の samples・orchestra か WAV / SFZ の絶対パス。シンセのチャンネルはサンプラーに変わる）。gm（{bank, program}）で GM 音源の楽器に変える（ノートはそのまま）",
 			{"channel_id": {"type": "integer"}, "name": {"type": "string"}, "volume": {"type": "number"}, "pan": {"type": "number"}, "muted": {"type": "boolean"}, "mixer_track": {"type": "integer"},
-				"layers": {"type": "array", "items": {"type": "integer"}}, "sample_path": {"type": "string"}}, ["channel_id"]),
+				"layers": {"type": "array", "items": {"type": "integer"}}, "sample_path": {"type": "string"},
+				"gm": {"type": "object", "properties": {"bank": {"type": "integer"}, "program": {"type": "integer"}}}}, ["channel_id"]),
 		_def("remove_channel", "チャンネルを消す（全パターンのそのチャンネルのノートも消える）", {"channel_id": {"type": "integer"}}, ["channel_id"]),
 		_def("set_synth", "シンセのチャンネルの音色を変える。preset で丸ごと入れ替えてから、params（パラメータ名 → 値）を個別に変える",
 			{"channel_id": {"type": "integer"}, "preset": {"type": "string"}, "params": {"type": "object"}}, ["channel_id"]),
@@ -71,7 +75,9 @@ func definitions() -> Array:
 		_def("undo", "直前の操作を取り消す（画面の Ctrl+Z と同じ）", {"steps": {"type": "integer"}}),
 		_def("redo", "取り消した操作をやり直す", {"steps": {"type": "integer"}}),
 		_def("save_project", "プロジェクトを保存する（path を省くと今のファイルに上書き。未保存なら path が必要）", {"path": {"type": "string"}}),
-		_def("export_audio", "曲全体を OGG か WAV に書き出す（拡張子で決まる。無ければ .ogg）", {"path": {"type": "string"}, "quality": {"type": "number", "description": "OGG の品質 0..1（既定 0.6 ≒ 192kbps）"}}, ["path"]),
+		_def("export_audio", "曲全体を OGG か WAV に書き出す（拡張子で決まる。無ければ .ogg）。.ksh なら OGG と、それを参照する K-Shoot MANIA 形式の譜面の土台（空の小節・テンポの切り替え）を書く（譜面が既にあれば上書きせず OGG だけ）。曲の途中でテンポが変わるなら、隣にテンポの切り替え表（<名前>_tempo.txt）も書く",
+			{"path": {"type": "string"}, "quality": {"type": "number", "description": "OGG の品質 0..1（既定 0.6 ≒ 192kbps）"},
+				"tempo_list": {"type": "boolean", "description": "テンポの切り替え表も書く（既定 true。テンポが一定の曲では書かない）"}}, ["path"]),
 		_def("import_midi", "MIDI ファイルを読み込む（パートごとに新しいシンセ、section_bars 小節ごとのパターン、プレイリストへ並べる）",
 			{"path": {"type": "string"}, "section_bars": {"type": "integer"}, "match_tempo": {"type": "boolean"}, "into_channel_id": {"type": "integer", "description": "付けるとそのチャンネルにまとめる"}}, ["path"]),
 	]
@@ -132,9 +138,11 @@ func _t_get_project(_a: Dictionary) -> Dictionary:
 	var p := _project()
 	var chans := []
 	for c in p.channels:
-		var d := {"id": c.id, "name": c.name, "kind": "synth" if c.is_synth() else "sample", "volume": snappedf(c.volume, 0.001),
+		var d := {"id": c.id, "name": c.name, "kind": "synth" if c.is_synth() else "gm" if c.is_soundfont() else "sample", "volume": snappedf(c.volume, 0.001),
 			"pan": snappedf(c.pan, 0.001), "muted": c.muted, "mixer_track": c.mixer_track, "layers": c.layers.duplicate()}
-		if not c.is_synth():
+		if c.is_soundfont():
+			d["gm"] = {"bank": c.sf_bank, "program": c.sf_program, "name": GmCatalog.preset_name(c.sf_bank, c.sf_program)}
+		elif not c.is_synth():
 			d["sample_path"] = c.sample_path
 		chans.append(d)
 	var pats := []
@@ -169,7 +177,7 @@ func _t_get_project(_a: Dictionary) -> Dictionary:
 	for a in p.automations:
 		autos.append({"id": a.id, "name": a.name, "target": a.target, "length_ticks": a.length_ticks, "point_count": a.points.size()})
 	return {
-		"file": ProjectMgr.display_name(), "bpm": p.bpm, "time_signature": [p.beats_per_bar, p.beat_unit],
+		"file": ProjectMgr.display_name(), "bpm": p.bpm, "tempo_changes": _tempo_changes_info(p), "time_signature": [p.beats_per_bar, p.beat_unit],
 		"ppq": p.ppq, "ticks_per_step": p.ticks_per_step(), "ticks_per_beat": p.ticks_per_beat(), "ticks_per_bar": p.ticks_per_bar(),
 		"selected_channel_id": ProjectMgr.selected_channel_id, "selected_pattern_id": ProjectMgr.current_pattern_id,
 		"channels": chans, "patterns": pats, "playlist": {"track_count": p.track_count, "named_or_muted_tracks": tracks, "clips": clips},
@@ -194,6 +202,7 @@ func _t_get_catalog(_a: Dictionary) -> Dictionary:
 		"effects": effects,
 		"samples": _list_samples("res://samples").filter(func(s: String) -> bool: return not s.begins_with(SfzInstrument.VSCO_DIR) and not s.begins_with(SfzInstrument.FREEPATS_DIR)),
 		"orchestra": _orchestra(),
+		"gm": _gm_catalog(),
 		"automation_targets": [
 			{"kind": "mixer_volume", "track": "ミキサートラック番号", "value": "倍率 0..2（1 = 0dB）"},
 			{"kind": "mixer_pan", "track": "ミキサートラック番号", "value": "-1..1"},
@@ -203,6 +212,36 @@ func _t_get_catalog(_a: Dictionary) -> Dictionary:
 			{"kind": "channel_pitch", "channel_id": "チャンネル id", "value": "半音 -24..24"},
 		],
 	}
+
+
+## GM 音源（add_channel の kind=gm）。入れていなければ available=false
+func _gm_catalog() -> Dictionary:
+	if not GmCatalog.is_available():
+		return {"available": false, "hint": "ユーザーがアプリの「ツール → 音源の追加」で GM 音源（MuseScore General）を入れると使えます"}
+	var inst := []
+	for p in GmCatalog.presets():
+		if p.bank == 0:
+			inst.append({"program": p.program, "family": GmCatalog.FAMILIES[GmCatalog.family_of(p.program)], "name": GmCatalog.program_name(p.program)})
+	var kits := []
+	for k in GmCatalog.drum_kits():
+		kits.append({"bank": GmCatalog.DRUM_BANK, "program": k[0], "name": k[1]})
+	var notes := {}
+	for k in GmCatalog.DRUM_NOTES:
+		notes[str(k)] = GmCatalog.DRUM_NOTES[k]
+	return {"available": true, "instruments": inst, "drum_kits": kits, "drum_notes": notes}
+
+
+func _gm_args(a: Dictionary) -> Variant:
+	if not GmCatalog.is_available():
+		return "GM 音源が入っていません（ユーザーに「ツール → 音源の追加」で入れてもらう）"
+	var bank := int(a.get("bank", 0))
+	var program := int(a.get("program", 0))
+	if bank != 0 and bank != GmCatalog.DRUM_BANK:
+		return "bank は 0（楽器）か 128（ドラムセット）です"
+	for p in GmCatalog.presets():
+		if p.bank == bank and p.program == program:
+			return [bank, program]
+	return "GM 音源にありません: bank %d, program %d（get_catalog の gm）" % [bank, program]
 
 
 ## 同梱の生楽器（オーケストラ・ギター・ベースのマルチサンプル）。add_channel の kind=sample, sample_path=path で使う
@@ -249,6 +288,26 @@ func _t_get_notes(a: Dictionary) -> Dictionary:
 
 # ---- 曲・チャンネル ----
 
+func _tempo_changes_info(p: SongProject) -> Array:
+	var map := p.tempo_map()
+	return p.tempo_changes.map(func(c: Dictionary) -> Dictionary:
+		return {"tick": c.tick, "bar": 1.0 + float(c.tick) / p.ticks_per_bar(), "position": p.format_position(c.tick), "bpm": c.bpm, "seconds": snappedf(map.seconds_at(c.tick), 0.001)})
+
+
+func _t_set_tempo_changes(a: Dictionary) -> Dictionary:
+	var p := _project()
+	var list := []
+	for c in a.get("changes", []):
+		if typeof(c) != TYPE_DICTIONARY or not c.has("bpm"):
+			return {"error": "changes の要素は {bar または tick, bpm} です"}
+		var tick := int(c.tick) if c.has("tick") else roundi((float(c.get("bar", 1.0)) - 1.0) * p.ticks_per_bar())
+		if tick <= 0:
+			return {"error": "曲の頭（1 小節目の 1 拍目）のテンポは set_tempo で変えます: %s" % str(c)}
+		list.append({"tick": tick, "bpm": clampf(float(c.bpm), 20.0, 400.0)})
+	ProjectMgr.set_tempo_changes(list)
+	return {"bpm": p.bpm, "tempo_changes": _tempo_changes_info(p), "song_seconds": snappedf(p.tempo_map().seconds_at(p.song_length_ticks()), 0.01)}
+
+
 func _t_set_tempo(a: Dictionary) -> Dictionary:
 	var bpm := clampf(float(a.get("bpm", 0)), 20.0, 400.0)
 	ProjectMgr.set_bpm(bpm)
@@ -258,7 +317,14 @@ func _t_set_tempo(a: Dictionary) -> Dictionary:
 func _t_add_channel(a: Dictionary) -> Dictionary:
 	var name := str(a.get("name", "Channel"))
 	var ch: ChannelData
-	if str(a.get("kind", "")) == "synth":
+	if str(a.get("kind", "")) == "gm":
+		var bp = _gm_args(a)
+		if bp is String:
+			return {"error": bp}
+		ch = ProjectMgr.add_gm_channel(bp[0], bp[1])
+		if a.has("name"):
+			ProjectMgr.update_channel(ch, {"name": name})
+	elif str(a.get("kind", "")) == "synth":
 		var preset := str(a.get("preset", SynthCatalog.DEFAULT_PRESET))
 		if not SynthCatalog.preset_names().has(preset):
 			return {"error": "プリセットがありません: %s（get_catalog の synth_presets）" % preset}
@@ -280,6 +346,11 @@ func _t_update_channel(a: Dictionary) -> Dictionary:
 		if path.is_empty() or not FileAccess.file_exists(SoundPacks.resolve(path)):
 			return {"error": "サンプルが見つかりません: %s" % path}
 		ProjectMgr.replace_sample(ch, path)
+	if a.get("gm") is Dictionary:
+		var bp = _gm_args(a.gm)
+		if bp is String:
+			return {"error": bp}
+		ProjectMgr.set_gm_preset(ch, bp[0], bp[1])
 	var vals := {}
 	if a.has("name"):
 		vals["name"] = str(a.name)
@@ -717,10 +788,21 @@ func _t_export_audio(a: Dictionary) -> Dictionary:
 	path = AudioExporter.normalize_path(path)
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	var renderer: SongRenderer = await _render()
-	var r := AudioExporter.write(path, renderer.frames, clampf(float(a.get("quality", AudioExporter.DEFAULT_QUALITY)), 0.0, 1.0))
+	var r := AudioExporter.write(path, renderer.frames, clampf(float(a.get("quality", AudioExporter.DEFAULT_QUALITY)), 0.0, 1.0), _project())
 	if not r.ok:
 		return {"error": r.error}
-	return {"path": r.path, "seconds": snappedf(renderer.frames.size() / float(SongRenderer.RATE), 0.01)}
+	var res := {"path": r.path, "seconds": snappedf(renderer.frames.size() / float(SongRenderer.RATE), 0.01)}
+	if r.has("ksh"):
+		res["ksh"] = r.ksh
+		res["ksh_kept_existing"] = r.ksh_kept
+		if r.ksh_kept:
+			res["warning"] = r.warning
+	if bool(a.get("tempo_list", true)) and not _project().tempo_changes.is_empty():
+		var t := TempoReport.write(_project(), r.path)
+		if not t.ok:
+			return {"error": t.error}
+		res["tempo_list"] = t.path
+	return res
 
 
 func _t_import_midi(a: Dictionary) -> Dictionary:
@@ -733,6 +815,9 @@ func _t_import_midi(a: Dictionary) -> Dictionary:
 	if opts.target_channel_id >= 0 and _project().find_channel(opts.target_channel_id) == null:
 		return {"error": "チャンネルがありません"}
 	var plan := MidiImporter.build(_project(), m, opts)
-	ProjectMgr.import_midi(plan, m.first_bpm() if bool(a.get("match_tempo", true)) else 0.0)
+	if bool(a.get("match_tempo", true)):
+		ProjectMgr.import_midi(plan, m.first_bpm(), m.tempo_changes(_project().ppq))
+	else:
+		ProjectMgr.import_midi(plan)
 	return {"channels": plan.channels.map(func(c: ChannelData) -> int: return c.id), "patterns": plan.patterns.map(func(p: PatternData) -> int: return p.id),
 		"clips": plan.clips.size(), "notes": plan.notes, "bars": plan.bars}

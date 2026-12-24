@@ -22,6 +22,7 @@ const PLAYHEAD := Color(1.0, 1.0, 1.0, 0.18)
 const SOLO := Color(1.0, 0.85, 0.3)
 const SELECTED := Color(0.45, 0.95, 0.4) # 選択中チャンネルのランプ
 const AUTOMATION := Color(0.35, 0.8, 1.0) ## オートメーションが付いているつまみ
+const TEMPO := Color(0.95, 0.45, 0.75) ## テンポの切り替え（プレイリストのテンポの行）
 
 ## 新しいチャンネルに順番に割り当てる色
 const CHANNEL_COLORS := [

@@ -9,6 +9,7 @@ const LICENSES := [
 	["godot-cpp", "godot-cpp.txt"],
 	["libogg", "libogg.txt"],
 	["libvorbis", "libvorbis.txt"],
+	["MuseScore General（GM 音源。「音源の追加」で入れたとき）", "musescore_general.txt"],
 ]
 
 var version_label: Label
