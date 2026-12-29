@@ -11,7 +11,7 @@ extends Control
 const FILE_FILTER := "*.sfxproj ; SDFX Music Maker プロジェクト"
 
 enum MenuId {
-	NEW, OPEN, SAVE, SAVE_AS, EXPORT_AUDIO, IMPORT_MIDI, QUIT,
+	NEW, OPEN, SAVE, SAVE_AS, EXPORT_AUDIO, IMPORT_MIDI, EXPORT_MIDI, QUIT,
 	CLEAR_RECENT,
 	UNDO, REDO,
 	VIEW_PLAYLIST, VIEW_CHANNEL_RACK, VIEW_PIANO_ROLL, VIEW_MIXER, VIEW_SYNTH, VIEW_AUTOMATION, VIEW_SAMPLE, VIEW_VOICE, VIEW_BROWSER,
@@ -36,6 +36,7 @@ var _playlist: Control
 var _bottom_tabs: TabContainer
 var _status: Label
 var _file_dialog: FileDialog
+var _midi_save_dialog: FileDialog
 var _confirm: ConfirmationDialog
 var _error_dialog: AcceptDialog
 var _after_confirm: Callable # 未保存確認のあとに実行する処理
@@ -179,6 +180,7 @@ func _build_menu_bar() -> Control:
 	_file_menu.add_separator()
 	_add_item(_file_menu, "MIDI ファイルを読み込む...", MenuId.IMPORT_MIDI, KEY_I, true)
 	_add_item(_file_menu, "音声ファイルに書き出し（OGG / WAV）...", MenuId.EXPORT_AUDIO, KEY_E, true)
+	_file_menu.add_item("MIDI ファイルに書き出し...", MenuId.EXPORT_MIDI)
 	_file_menu.add_separator()
 	_add_item(_file_menu, "終了", MenuId.QUIT, KEY_Q, true)
 
@@ -276,6 +278,14 @@ func _build_dialogs() -> void:
 	_file_dialog.file_selected.connect(_on_file_selected)
 	_file_dialog.canceled.connect(func() -> void: _after_confirm = Callable())
 	add_child(_file_dialog)
+	_midi_save_dialog = FileDialog.new()
+	_midi_save_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_midi_save_dialog.use_native_dialog = true
+	_midi_save_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	_midi_save_dialog.title = "MIDI ファイルに書き出し"
+	_midi_save_dialog.filters = PackedStringArray(["*.mid ; MIDI ファイル"])
+	_midi_save_dialog.file_selected.connect(export_midi)
+	add_child(_midi_save_dialog)
 
 	_confirm = ConfirmationDialog.new()
 	_confirm.title = AppInfo.NAME
@@ -325,6 +335,11 @@ func _on_menu(p_id: int) -> void:
 			about_dialog.popup_centered()
 		MenuId.IMPORT_MIDI:
 			midi_dialog.pick_file()
+		MenuId.EXPORT_MIDI:
+			if not ProjectMgr.file_path.is_empty():
+				_midi_save_dialog.current_dir = ProjectMgr.file_path.get_base_dir()
+			_midi_save_dialog.current_file = ProjectMgr.display_name().get_basename() + ".mid"
+			_midi_save_dialog.popup_centered_ratio(0.6)
 		MenuId.EXPORT_AUDIO:
 			if not export_dialog.busy:
 				export_dialog.open_audio_export()
@@ -537,6 +552,15 @@ func _on_file_selected(p_path: String) -> void:
 				var next := _after_confirm
 				_after_confirm = Callable()
 				next.call()
+
+
+## 曲（SONG の並び）を MIDI ファイルに書き出す
+func export_midi(p_path: String) -> void:
+	var r := MidiWriter.write(ProjectMgr.project, p_path)
+	if not r.ok:
+		_show_error("MIDI ファイルに書き出せませんでした: " + r.error)
+		return
+	set_status("MIDI ファイルに書き出しました: %s（トラック %d・ノート %d）" % [r.path, r.tracks, r.notes])
 
 
 func _show_error(p_text: String) -> void:
