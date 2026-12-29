@@ -25,6 +25,7 @@ var _drop_marker: ColorRect # パターンをドラッグしているときの�
 var _text_dialog: TextInputDialog
 var _snap: OptionButton
 var _follow: CheckBox
+var _select: Button
 var _split: Button
 var _join: Button
 var _hscroll: HScrollBar
@@ -57,6 +58,8 @@ func _ready() -> void:
 
 	view.view_changed.connect(_sync_scrollbars)
 	_split.toggled.connect(func(on: bool) -> void: view.split_tool = on)
+	_select.toggled.connect(func(on: bool) -> void: view.select_tool = on)
+	view.select_tool_changed.connect(func(on: bool) -> void: _select.set_pressed_no_signal(on))
 	_join.pressed.connect(view.join_selection)
 	view.split_tool_changed.connect(func(on: bool) -> void: _split.set_pressed_no_signal(on))
 	view.selection_changed.connect(_refresh_join)
@@ -177,6 +180,14 @@ func _build_toolbar() -> Control:
 	bar.add_child(_follow)
 
 	bar.add_child(VSeparator.new())
+	_select = Button.new()
+	_select.text = "⬚ 選択"
+	_select.toggle_mode = true
+	_select.focus_mode = Control.FOCUS_NONE
+	_select.tooltip_text = "選択 (B): オンにすると、空いた所をドラッグして範囲選択（Shift で今の選択に足す）。\n選んだクリップはまとめてドラッグで移動・Delete で削除・結合できる。P か、もう一度押すと置くツールに戻る\n（オフのままでも Ctrl+ドラッグで範囲選択できる）"
+	_select.add_theme_color_override("font_pressed_color", AppTheme.ACCENT)
+	_select.add_theme_color_override("font_hover_pressed_color", AppTheme.ACCENT)
+	bar.add_child(_select)
 	_split = Button.new()
 	_split.text = "✂ 分割"
 	_split.toggle_mode = true
@@ -188,11 +199,11 @@ func _build_toolbar() -> Control:
 	_join = Button.new()
 	_join.text = "結合"
 	_join.focus_mode = Control.FOCUS_NONE
-	_join.tooltip_text = "選んだクリップのうち、同じトラックで横に並んだものを 1 つのパターンにまとめる（間の空きは休みになる）。\nCtrl+ドラッグか Ctrl+クリックで選ぶ"
+	_join.tooltip_text = "選んだクリップのうち、同じトラックで横に並んだものを 1 つのパターンにまとめる（間の空きは休みになる）。\n⬚ 選択ツールのドラッグ、Ctrl+ドラッグか Ctrl+クリックで選ぶ"
 	bar.add_child(_join)
 
 	var hint := Label.new()
-	hint.text = "左: 置く/移動（右端で長さ）  右: 削除  Shift+ドラッグ: 複製  ルーラー: クリックで開始位置／ドラッグでループ範囲（右クリックで解除）  SONG で再生"
+	hint.text = "左: 置く/移動（右端で長さ）  右: 削除  Shift+ドラッグ: 複製  Ctrl+ドラッグ: 範囲選択  ルーラー: クリックで開始位置／ドラッグでループ範囲（右クリックで解除）  SONG で再生"
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.add_theme_color_override("font_color", Color(AppTheme.TEXT_DIM, 0.7))
 	hint.clip_text = true
