@@ -105,7 +105,7 @@ func _parse_track(r: _Reader, p_end: int, p_index: int) -> void:
 			var data := r.bytes(len)
 			match type:
 				0x03:
-					track_name = data.get_string_from_utf8() if data.get_string_from_utf8() != "" else data.get_string_from_ascii()
+					track_name = decode_text(data)
 				0x51:
 					if data.size() >= 3:
 						var us := (data[0] << 16) | (data[1] << 8) | data[2]
@@ -162,7 +162,9 @@ func _parse_track(r: _Reader, p_end: int, p_index: int) -> void:
 		if name == "":
 			name = "Track %d" % (p_index + 1)
 		if with_notes.size() > 1:
-			name += " (ch %d)" % (c + 1)
+			# 1 つのトラックに複数のチャンネル（フォーマット 0 など）: トラック名は曲名のことが多いので、楽器の名前で分ける
+			var program := int(by_channel[c].get("program", 0))
+			name = "%s (ch %d)" % ["ドラム" if c == 9 else GmCatalog.program_name(program), c + 1]
 		parts.append({"name": name, "channel": c, "program": int(by_channel[c].get("program", 0)), "notes": notes})
 
 
@@ -208,3 +210,45 @@ class _Reader:
 
 	func read_tag() -> String:
 		return bytes(4).get_string_from_ascii()
+
+
+## MIDI の文字（トラック名など）。文字コードの決まりが無いので、UTF-8 として正しければ UTF-8、
+## そうでなければ Shift_JIS（日本の MIDI ファイルに多い）、それも読めなければ Latin-1 として読む
+static func decode_text(p_bytes: PackedByteArray) -> String:
+	if p_bytes.is_empty():
+		return ""
+	if is_valid_utf8(p_bytes):
+		return p_bytes.get_string_from_utf8()
+	var sjis := p_bytes.get_string_from_multibyte_char("Shift_JIS")
+	if sjis != "":
+		return sjis
+	var s := ""
+	for c in p_bytes:
+		s += char(c)
+	return s
+
+
+## 正しい UTF-8 の並びか（ASCII だけでも true）
+static func is_valid_utf8(p_bytes: PackedByteArray) -> bool:
+	var i := 0
+	var n := p_bytes.size()
+	while i < n:
+		var c := p_bytes[i]
+		var extra := 0
+		if c < 0x80:
+			extra = 0
+		elif c >= 0xC2 and c <= 0xDF:
+			extra = 1
+		elif c >= 0xE0 and c <= 0xEF:
+			extra = 2
+		elif c >= 0xF0 and c <= 0xF4:
+			extra = 3
+		else:
+			return false
+		if i + extra >= n and extra > 0:
+			return false
+		for k in range(1, extra + 1):
+			if p_bytes[i + k] & 0xC0 != 0x80:
+				return false
+		i += extra + 1
+	return true

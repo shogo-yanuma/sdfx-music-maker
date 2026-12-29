@@ -13,6 +13,7 @@ extends Control
 ##                          オートメーションのクリップならオートメーションの編集を開く
 ##   右クリック/ドラッグ  : 削除
 ##   Ctrl+ドラッグ        : 範囲選択（Ctrl+クリックで選択の追加・解除）
+##   選択ツール（ツールバーの ⬚、B キー。P で戻る）: 空いた所をドラッグで範囲選択（Shift で追加）。クリップのドラッグはいつもどおり移動
 ##   ルーラーをクリック   : 再生開始位置（再生中ならそこへ移動）
 ##   ルーラーをドラッグ   : ループ範囲。右クリックで解除
 ##   テンポの行           : 空いた所をクリックでテンポの切り替えを置く（BPM を入力）。◆ をクリックで BPM を変える、
@@ -25,6 +26,7 @@ extends Control
 signal view_changed
 signal automation_editor_requested ## オートメーションのクリップをクリックした
 signal split_tool_changed(on: bool)
+signal select_tool_changed(on: bool)
 signal selection_changed
 signal message(text: String) ## ステータスバーに出す知らせ
 
@@ -56,7 +58,17 @@ var split_tool := false: ## 分割ツール（クリップをクリックする�
 	set(v):
 		if split_tool != v:
 			split_tool = v
+			if v:
+				select_tool = false
 			split_tool_changed.emit(v)
+			queue_redraw()
+var select_tool := false: ## 選択ツール（空いた所のドラッグで範囲選択。クリップは置かない）
+	set(v):
+		if select_tool != v:
+			select_tool = v
+			if v:
+				split_tool = false
+			select_tool_changed.emit(v)
 			queue_redraw()
 
 var _drag := Drag.NONE
@@ -550,6 +562,12 @@ func _on_grid_left_press(mb: InputEventMouseButton) -> void:
 	if split_tool and hit and not mb.is_command_or_control_pressed():
 		split_at(hit, x_to_tick(mb.position.x))
 		return
+	if select_tool and hit == null and not mb.is_command_or_control_pressed():
+		_drag = Drag.SELECT_BOX
+		_box_base = selection.duplicate() if mb.shift_pressed else _list()
+		selection = _box_base.duplicate()
+		queue_redraw()
+		return
 	if mb.is_command_or_control_pressed():
 		if hit:
 			if selection.has(hit):
@@ -632,7 +650,12 @@ func _on_mouse_motion(mm: InputEventMouseMotion) -> void:
 			if split_tool:
 				mouse_default_cursor_shape = Control.CURSOR_IBEAM if hit else Control.CURSOR_ARROW
 				return
-			mouse_default_cursor_shape = Control.CURSOR_HSIZE if hit and mm.position.x >= clip_rect(hit).end.x - RESIZE_GRIP else Control.CURSOR_ARROW
+			if hit and mm.position.x >= clip_rect(hit).end.x - RESIZE_GRIP:
+				mouse_default_cursor_shape = Control.CURSOR_HSIZE
+			elif select_tool and hit == null and mm.position.x >= HEADER_W and mm.position.y > TOP_H:
+				mouse_default_cursor_shape = Control.CURSOR_CROSS
+			else:
+				mouse_default_cursor_shape = Control.CURSOR_ARROW
 		Drag.MOVE:
 			_drag_move(mm.position)
 		Drag.RESIZE:
@@ -830,6 +853,8 @@ func _on_key(key: InputEventKey) -> void:
 		KEY_ESCAPE:
 			if split_tool:
 				split_tool = false
+			elif select_tool and selection.is_empty():
+				select_tool = false
 			else:
 				selection = _list()
 			queue_redraw()
@@ -837,6 +862,12 @@ func _on_key(key: InputEventKey) -> void:
 		KEY_C:
 			if not key.is_command_or_control_pressed():
 				split_tool = not split_tool
+				accept_event()
+		KEY_B, KEY_P:
+			if not key.is_command_or_control_pressed() and not key.shift_pressed and not LiveInput.pc_keyboard:
+				select_tool = key.keycode == KEY_B # P は置くツールに戻す（ピアノロールと同じ）
+				if not select_tool:
+					split_tool = false
 				accept_event()
 
 

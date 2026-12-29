@@ -78,6 +78,8 @@ func definitions() -> Array:
 		_def("export_audio", "曲全体を OGG か WAV に書き出す（拡張子で決まる。無ければ .ogg）。.ksh なら OGG と、それを参照する K-Shoot MANIA 形式の譜面の土台（空の小節・テンポの切り替え）を書く（譜面が既にあれば上書きせず OGG だけ）。曲の途中でテンポが変わるなら、隣にテンポの切り替え表（<名前>_tempo.txt）も書く",
 			{"path": {"type": "string"}, "quality": {"type": "number", "description": "OGG の品質 0..1（既定 0.6 ≒ 192kbps）"},
 				"tempo_list": {"type": "boolean", "description": "テンポの切り替え表も書く（既定 true。テンポが一定の曲では書かない）"}}, ["path"]),
+		_def("export_midi", "曲（SONG のプレイリストの並び）を標準 MIDI ファイル（フォーマット 1）に書き出す。チャンネルごとに 1 トラック、テンポの切り替えも書く。GM 音源のチャンネルは楽器番号、ドラムセットは 10 ch（拡張子が無ければ .mid）",
+			{"path": {"type": "string"}}, ["path"]),
 		_def("import_midi", "MIDI ファイルを読み込む（パートごとに新しいシンセ、section_bars 小節ごとのパターン、プレイリストへ並べる）",
 			{"path": {"type": "string"}, "section_bars": {"type": "integer"}, "match_tempo": {"type": "boolean"}, "into_channel_id": {"type": "integer", "description": "付けるとそのチャンネルにまとめる"}}, ["path"]),
 	]
@@ -803,6 +805,17 @@ func _t_export_audio(a: Dictionary) -> Dictionary:
 			return {"error": t.error}
 		res["tempo_list"] = t.path
 	return res
+
+
+func _t_export_midi(a: Dictionary) -> Dictionary:
+	var path := str(a.get("path", ""))
+	if path.is_empty():
+		return {"error": "path が必要です"}
+	DirAccess.make_dir_recursive_absolute(MidiWriter.normalize_path(path).get_base_dir())
+	var r := MidiWriter.write(_project(), path)
+	if not r.ok:
+		return {"error": r.error}
+	return {"path": r.path, "tracks": r.tracks, "notes": r.notes}
 
 
 func _t_import_midi(a: Dictionary) -> Dictionary:

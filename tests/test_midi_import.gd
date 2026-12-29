@@ -13,9 +13,13 @@ var main: Control
 
 func _run() -> void:
 	TestUtil.isolate_settings()
+	# 本物の user://sound_packs に GM 音源が入っていても使わない（ダイアログの既定が GM に変わるため）
+	SoundPacks.user_root = "res://tests/out/midi_no_packs/"
 	_test_parse()
 	_test_parse_format0()
 	_test_parse_errors()
+	_test_text_encoding()
+	_test_export()
 	main = load("res://app/scenes/main/main.tscn").instantiate()
 	root.add_child(main)
 	pm = root.get_node("ProjectMgr")
@@ -24,6 +28,7 @@ func _run() -> void:
 	_test_import_new_channels()
 	_test_import_selected_channel()
 	_test_dialog()
+	_test_export_menu()
 
 
 # ------------------------------------------------------------
@@ -113,6 +118,82 @@ func _test_parse() -> void:
 	_check(m.parts[0].program == 81, "プログラムチェンジ")
 
 
+func _test_text_encoding() -> void:
+	print("[text] トラック名の文字コード")
+	var sjis := PackedByteArray([0x83, 0x73, 0x83, 0x41, 0x83, 0x6D]) # 「ピアノ」（Shift_JIS）
+	_check(MidiFile.decode_text(sjis) == "ピアノ", "Shift_JIS の名前を読める (%s)" % MidiFile.decode_text(sjis))
+	_check(MidiFile.decode_text("ベース".to_utf8_buffer()) == "ベース", "UTF-8 の名前はそのまま")
+	_check(MidiFile.decode_text("Lead 1".to_ascii_buffer()) == "Lead 1", "ASCII はそのまま")
+	_check(not MidiFile.is_valid_utf8(sjis) and MidiFile.is_valid_utf8("ピアノ".to_utf8_buffer()), "UTF-8 かどうかの見分け")
+	_check(not MidiFile.is_valid_utf8(PackedByteArray([0xE3, 0x83])), "途中で切れた UTF-8 は正しくない")
+
+
+func _test_export() -> void:
+	print("[export] MIDI ファイルに書き出す（MidiWriter）")
+	var p := SongProject.new()
+	p.title = "曲名テスト"
+	p.bpm = 150.0
+	p.beats_per_bar = 3
+	p.beat_unit = 4
+	var bar := p.ticks_per_bar()
+	p.tempo_changes = [{"tick": bar * 2, "bpm": 75.0}]
+	var lead := _export_channel(p, "リード", GmCatalog.PATH, 0, 81)
+	lead.pan = -1.0
+	var drums := _export_channel(p, "ドラム", GmCatalog.PATH, GmCatalog.DRUM_BANK, 0)
+	var synth := _export_channel(p, "Saw", "", 0, 0)
+	synth.type = ChannelData.TYPE_SYNTH
+	var muted := _export_channel(p, "Muted", GmCatalog.PATH, 0, 5)
+	muted.muted = true
+	var pat := PatternData.new()
+	pat.id = p.new_id()
+	pat.length_bars = 1
+	pat.notes.append(NoteData.create(lead.id, 0, 48, 72, 1.0))
+	pat.notes.append(NoteData.create(lead.id, 48, 400, 74, 0.5)) # パターンの終わりで切れる
+	pat.notes.append(NoteData.create(drums.id, 0, 12, 36, 0.8))
+	pat.notes.append(NoteData.create(synth.id, 24, 24, 60, 0.8))
+	pat.notes.append(NoteData.create(muted.id, 0, 24, 60, 0.8))
+	p.patterns.append(pat)
+	p.clips.append(ClipData.create(0, 0, pat.id, bar * 2)) # 2 回繰り返す
+	var path := "res://tests/out/midi_export"
+	var r := MidiWriter.write(p, path)
+	_check(r.ok and r.path.ends_with("midi_export.mid") and r.tracks == 3 and r.notes == 8, "書き出せる（%s・トラック %s・ノート %s）" % [r.get("error", ""), r.get("tracks", 0), r.get("notes", 0)])
+	var m := MidiFile.load_file(r.path)
+	_check(m.error.is_empty() and m.division == p.ppq, "読み直せる・分解能は ppq (%s)" % m.error)
+	_check(m.time_signature == Vector2i(3, 4) and m.tempos.size() == 2 and absf(m.first_bpm() - 150.0) < 0.01 and m.tempo_changes(p.ppq) == [{"tick": bar * 2, "bpm": 75.0}], "拍子・テンポ・テンポの切り替え")
+	_check(m.parts.size() == 3 and m.parts.map(func(x: Dictionary) -> String: return x.name) == ["リード", "ドラム", "Saw"], "チャンネルごとのトラックと名前（ミュートは書かない）")
+	var pl: Dictionary = m.parts[0]
+	_check(pl.channel == 0 and pl.program == 81 and m.parts[1].channel == 9 and m.parts[2].channel == 1, "GM の楽器番号・ドラムは 10 ch・ほかは順に")
+	_check(pl.notes.size() == 4 and pl.notes[2].tick == bar and pl.notes[0].key == 72 and pl.notes[0].length == 48 and is_equal_approx(pl.notes[0].velocity, 1.0), "クリップの繰り返し・位置・長さ・ベロシティ")
+	_check(pl.notes[1].length == bar - 48 and absf(pl.notes[1].velocity - 64 / 127.0) < 0.001, "パターンの終わりで切った長さ・弱いベロシティ")
+	var plan := MidiImporter.build(SongProject.create_default(), m, {"section_bars": 1, "gm": true})
+	_check(plan.notes == 8, "書き出したものを取り込める（%s ノート）" % plan.notes)
+	var empty := SongProject.new()
+	var e := MidiWriter.write(empty, "res://tests/out/midi_export_empty.mid")
+	_check(not e.ok and e.error.contains("ノートがありません") and not FileAccess.file_exists("res://tests/out/midi_export_empty.mid"), "ノートが無ければ書かずに知らせる")
+
+
+func _test_export_menu() -> void:
+	print("[export] メニューから書き出す")
+	var menu: PopupMenu = main._file_menu
+	_check(menu.get_item_index(main.MenuId.EXPORT_MIDI) >= 0, "ファイルのメニューに「MIDI ファイルに書き出し...」")
+	var path := "res://tests/out/midi_menu.mid"
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	main.export_midi(path)
+	var m := MidiFile.load_file(path)
+	_check(m.error.is_empty() and m.note_count() > 0 and main._status.text.contains("書き出しました"), "今の曲を書き出し、ステータスに出る (%s)" % main._status.text)
+
+
+func _export_channel(p: SongProject, p_name: String, p_path: String, p_bank: int, p_program: int) -> ChannelData:
+	var c := ChannelData.new()
+	c.id = p.new_id()
+	c.name = p_name
+	c.sample_path = p_path
+	c.sf_bank = p_bank
+	c.sf_program = p_program
+	p.channels.append(c)
+	return c
+
+
 func _test_parse_format0() -> void:
 	print("[parse] フォーマット 0（チャンネルが混在）・ランニングステータス・ベロシティ 0 のノートオフ")
 	# ランニングステータスで ch1 のノートオン（ベロシティ 0 で離す）を続ける
@@ -133,7 +214,8 @@ func _test_parse_format0() -> void:
 	_check(m.error.is_empty() and m.parts.size() == 3, "チャンネルごとに 3 パート (%d)" % m.parts.size())
 	if m.parts.size() == 3:
 		_check(m.parts[0].notes.size() == 2 and m.parts[0].notes[1].key == 64 and m.parts[0].notes[1].length == DIV, "ランニングステータスとベロシティ 0")
-		_check(m.parts[0].name == "Track 1 (ch 1)" and m.parts[2].channel == 9, "パート名とチャンネル（ドラム = ch10）")
+		_check(m.parts[0].name == "アコースティック・ピアノ (ch 1)" and m.parts[2].name == "ドラム (ch 10)" and m.parts[2].channel == 9,
+			"1 つのトラックのパートは楽器の名前とチャンネル（ドラム = ch10）: %s / %s" % [m.parts[0].name, m.parts[2].name])
 		_check(m.parts[1].notes[0].length == DIV, "閉じていない音はトラックの終わりまで")
 		_check(MidiImporter.guess_preset(m.parts[2]) == "Chip Square", "ドラムのチャンネルは Chip Square")
 	_check(absf(m.first_bpm() - 120.0) < 0.001, "テンポが無ければ 120")

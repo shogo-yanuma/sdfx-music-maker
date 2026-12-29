@@ -54,6 +54,13 @@ func _btn(button: MouseButton, pressed: bool, pos: Vector2, shift := false, ctrl
 	view._gui_input(ev)
 
 
+func _key(code: Key) -> void:
+	var ev := InputEventKey.new()
+	ev.keycode = code
+	ev.pressed = true
+	view._gui_input(ev)
+
+
 func _move(pos: Vector2) -> void:
 	var ev := InputEventMouseMotion.new()
 	ev.position = pos
@@ -443,6 +450,32 @@ func _test_split_join() -> void:
 	var joined := _find(12, bar * 40)
 	var jp: PatternData = p.find_pattern(joined.pattern_id) if joined else null
 	_check(jp and p.clips.filter(func(x: ClipData) -> bool: return x.track == 12).size() == 1 and joined.effective_length(p) == bar * 5 and jp.length_bars == 5, "1 つの 5 小節のパターンになる")
+
+	# 選択ツール: 空いた所のドラッグで範囲選択（クリップは置かない）
+	view.selection = [] as Array[ClipData]
+	bar_label._select.button_pressed = true
+	_check(view.select_tool and not view.split_tool, "⬚ で選択ツールになる")
+	var before := p.clips.size()
+	_btn(MOUSE_BUTTON_LEFT, true, Vector2(view.tick_to_x(bar * 40) - 10, view.track_to_y(12) + 5)) # クリップの少し左の空いた所
+	_move(_pos(bar * 40 + 10, 13))
+	_btn(MOUSE_BUTTON_LEFT, false, _pos(bar * 40 + 10, 13))
+	_check(p.clips.size() == before, "選択ツールでは空いた所を押してもクリップを置かない")
+	_check(view.selection.size() == 2 and view.selection.has(joined) and view.selection.has(c), "ドラッグで囲んだ 2 つが選ばれる")
+	view.split_tool = true
+	_check(not view.select_tool and not bar_label._select.button_pressed, "分割ツールにすると選択ツールは外れ、ボタンも戻る")
+	var live := root.get_node("LiveInput")
+	var pc_kb: bool = live.pc_keyboard
+	live.pc_keyboard = false # オンの間は文字キーが鍵盤になる
+	_key(KEY_B)
+	_check(view.select_tool and not view.split_tool, "B で選択ツール")
+	_key(KEY_P)
+	_check(not view.select_tool, "P で置くツールに戻る")
+	_key(KEY_B)
+	live.pc_keyboard = true
+	_key(KEY_P)
+	_check(view.select_tool, "PC キーボードの演奏中は P・B を鍵盤に使う")
+	live.pc_keyboard = pc_kb
+	view.select_tool = false
 	_check(jp and jp.name == "Verse-1 ほか 2" and p.find_pattern(first.pattern_id) == null, "名前は「Verse-1 ほか 2」、使わなくなった分けたパターンは消える")
 	_check(p.find_pattern(other.id) == null, "どこにも使っていない Drop も一覧から消える")
 	_check(_song_sound(p) == sound, "結合しても鳴る音は変わらない")

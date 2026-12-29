@@ -242,6 +242,9 @@ func _test_files() -> void:
 	var ek2 := await _tool("export_audio", {"path": dir.path_join("mcp_chart.ksh")})
 	_check(ek2.ksh_kept_existing and str(ek2.get("warning", "")).contains("上書きしません"), "譜面が既にあれば上書きせず warning")
 	await _tool("set_tempo_changes", {"changes": []})
+	var em := await _tool("export_midi", {"path": dir.path_join("mcp_song")})
+	var back := MidiFile.load_file(str(em.get("path", "")))
+	_check(str(em.get("path", "")).ends_with("mcp_song.mid") and em.notes > 0 and back.error.is_empty() and back.note_count() == em.notes, "export_midi: 書いて読み直せる（%s ノート）" % em.get("notes", 0))
 	var mid := await _tool("import_midi", {"path": dir.path_join("missing.mid")})
 	_check(mid.has("__error"), "import_midi: 無いファイルはエラー")
 

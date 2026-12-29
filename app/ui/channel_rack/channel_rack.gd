@@ -2,8 +2,9 @@ class_name ChannelRack
 extends VBoxContainer
 ## チャンネルラック。
 ##   ヘッダ: パターン名・長さ（小節）・パターンメニュー
-##   各行 : [ミュート LED][パン][音量][チャンネル名][ステップ][選択ランプ]
-##   下部 : チャンネル追加ボタン
+##   各行 : [ミュート LED][パン][音量][トラック][チャンネル名][選択ランプ][ステップ]
+##   下部 : ステップの横スクロール・チャンネル追加ボタン
+## 横にスクロールするのはステップだけ（左のチャンネル名などは残す。プレイリストと同じ）。全部の行が同じだけずれる
 ## ブラウザからのドロップ: チャンネル名の上ならサンプル差し替え、それ以外なら新しいチャンネル。
 
 signal piano_roll_requested(channel: ChannelData)
@@ -30,6 +31,9 @@ var _replace_dialog: FileDialog
 var _menu_channel: ChannelData # 右クリックしたチャンネル
 var _row_ids: Array[int] = [] # 今並んでいる行のチャンネル ID（並びが変わったら作り直す）
 var _suppress := false
+var _hscroll: HScrollBar ## ステップの横スクロール（全部の行で共有）
+var _scroll: ScrollContainer ## 縦のスクロール（行の並び）
+var _panning := false ## 中ボタンでドラッグして上下左右に動かしている
 
 
 func _ready() -> void:
@@ -37,7 +41,9 @@ func _ready() -> void:
 	add_child(_build_header())
 
 	var scroll := ScrollContainer.new()
+	_scroll = scroll
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED # 横はステップだけを _hscroll で動かす
 	add_child(scroll)
 	var content := VBoxContainer.new()
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -46,6 +52,12 @@ func _ready() -> void:
 	_rows = VBoxContainer.new()
 	_rows.add_theme_constant_override("separation", 4)
 	content.add_child(_rows)
+	_hscroll = HScrollBar.new()
+	_hscroll.name = "StepScroll"
+	_hscroll.step = 1.0
+	_hscroll.value_changed.connect(func(_v: float) -> void: _apply_step_scroll())
+	content.add_child(_hscroll)
+	resized.connect(_update_step_scroll.call_deferred)
 
 	var add := MenuButton.new()
 	add.name = "AddChannel"
@@ -216,6 +228,7 @@ func _rebuild() -> void:
 		_rows.add_child(_make_row(ch))
 		_row_ids.append(ch.id)
 	_refresh_header()
+	_update_step_scroll.call_deferred()
 
 
 func _make_row(p_ch: ChannelData) -> Control:
@@ -276,8 +289,6 @@ func _make_row(p_ch: ChannelData) -> Control:
 		func(_at: Vector2, data: Variant) -> void: replace_sample(p_ch, SampleBrowser.drag_path(data)))
 	row.add_child(name_button)
 
-	row.add_child(StepRow.new(p_ch))
-
 	var lamp := Button.new()
 	lamp.name = "Lamp"
 	lamp.focus_mode = Control.FOCUS_NONE
@@ -286,8 +297,87 @@ func _make_row(p_ch: ChannelData) -> Control:
 	lamp.pressed.connect(ProjectMgr.select_channel.bind(p_ch.id))
 	row.add_child(lamp)
 
+	# ステップは切り抜きの中に置き、_hscroll の分だけ左へずらす
+	var clip := Control.new()
+	clip.name = "Steps"
+	clip.clip_contents = true
+	clip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	clip.mouse_filter = Control.MOUSE_FILTER_PASS
+	var steps := StepRow.new(p_ch)
+	clip.add_child(steps)
+	steps.minimum_size_changed.connect(func() -> void:
+		steps.size = steps.get_combined_minimum_size()
+		clip.custom_minimum_size = Vector2(0, steps.size.y)
+		_update_step_scroll.call_deferred())
+	clip.resized.connect(_update_step_scroll.call_deferred)
+	clip.gui_input.connect(func(e: InputEvent) -> void:
+		# Shift+ホイール（横ホイール）で横にスクロール
+		var mb := e as InputEventMouseButton
+		if mb and mb.pressed and _hscroll.visible:
+			var d := 0.0
+			if mb.shift_pressed and mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+				d = -1.0 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0
+			elif mb.button_index in [MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
+				d = -1.0 if mb.button_index == MOUSE_BUTTON_WHEEL_LEFT else 1.0
+			if d != 0.0:
+				_hscroll.value += d * 64.0
+				clip.accept_event())
+	row.add_child(clip)
+
 	_apply_channel_widgets(row, p_ch)
 	return row
+
+
+## 中ボタンのドラッグで上下左右に動かす（横はステップだけ。どの部品の上から始めてもよい）
+func _input(event: InputEvent) -> void:
+	var mb := event as InputEventMouseButton
+	if mb and mb.button_index == MOUSE_BUTTON_MIDDLE:
+		if mb.pressed and is_visible_in_tree() and _scroll.get_global_rect().has_point(mb.position):
+			_panning = true
+			get_viewport().set_input_as_handled()
+		elif not mb.pressed and _panning:
+			_panning = false
+			get_viewport().set_input_as_handled()
+		return
+	var mm := event as InputEventMouseMotion
+	if mm and _panning:
+		pan_by(mm.relative)
+		get_viewport().set_input_as_handled()
+
+
+## 画面をつかんで動かした量（マウスと同じ向きに中身が動く）
+func pan_by(p_delta: Vector2) -> void:
+	if _hscroll.visible:
+		_hscroll.value -= p_delta.x
+	_scroll.scroll_vertical -= int(roundf(p_delta.y))
+
+
+## ステップの横スクロールの範囲（一番長い行と、見えている幅）。全部見えていればスクロールバーを隠す
+func _update_step_scroll() -> void:
+	var content_w := 0.0
+	var view_w := 0.0
+	for row in _rows.get_children():
+		var clip := row.get_node_or_null("Steps") as Control
+		if clip == null or clip.get_child_count() == 0:
+			continue
+		content_w = maxf(content_w, (clip.get_child(0) as Control).get_combined_minimum_size().x)
+		view_w = clip.size.x
+	_hscroll.max_value = content_w
+	_hscroll.page = maxf(1.0, view_w)
+	_hscroll.visible = content_w > view_w + 0.5
+	if not _hscroll.visible:
+		_hscroll.value = 0.0
+	_apply_step_scroll()
+
+
+func _apply_step_scroll() -> void:
+	var x := -roundf(_hscroll.value) if _hscroll.visible else 0.0
+	for row in _rows.get_children():
+		var clip := row.get_node_or_null("Steps") as Control
+		if clip and clip.get_child_count() > 0:
+			var steps := clip.get_child(0) as Control
+			steps.position = Vector2(x, 0)
+			steps.size = steps.get_combined_minimum_size()
 
 
 ## ドラッグ中はその場で音に反映し、離したときに 1 回の Undo として確定する
