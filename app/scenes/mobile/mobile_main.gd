@@ -1,35 +1,58 @@
 extends Control
-## スマホ用のメイン画面（試作）。ステップ入力と再生だけの小さな画面から始める。
-## モデル・音（ProjectMgr / AudioEngine）は PC 版と同じものを使い、画面だけをタッチ向けに作る。
+## スマホ用のメイン画面（試作）。モデル・音（ProjectMgr / AudioEngine）は PC 版と同じものを使い、画面だけをタッチ向けに作る。
 ##
-## ┌ ▶ │ − ♩=120 + │ ◀ Pattern 1     ▶ + 1-16 │ ↶ ↷ ┐（幅 680 ほどに収まるようにする）
-## │ Kick   ■□□□ ■□□□ ■□□□ ■□□□                          │
-## │ Snare  □□□□ ■□□□ □□□□ ■□□□                          │
+## ┌──┬ ▶ │ − ♩=120 + │ ◀ Pattern 1      ▶ + │ ↶ ↷ ┐
+## │≡ │ （画面ごとの道具: ステップは 1-16、ピアノロールはチャンネル・書く／動かす・長さ・拡大）│
+## │ス│ Kick   ■□□□ ■□□□ ■□□□ ■□□□                   │
+## │ピ│ ...                                            │
 ##
+## 左の列で画面（ステップ / ピアノロール）を切り替え、≡ でメニュー（新規・開く・保存）。
+## 曲は MobileFiles.songs_dir（user://songs/）に名前で保存する。アプリが裏に回る・閉じるときは自動で保存する。
 ## 大きさは「横向きで高さがおよそ 400」の論理座標にそろえる（スマホは画面の dpi、PC で開いたときはウィンドウの高さから倍率を決める）。
 
-const BAR_H := 52.0
+enum Screen { STEPS, PIANO }
+
+const BAR_H := 48.0
+const SUB_H := 40.0
 const ROW_H := 46.0
-const NAME_W := 116.0
+const NAME_W := 100.0
+const RAIL_W := 64.0
 const LOGICAL_H := 420.0 ## PC で開いたときに、この高さになるよう拡大する（スマホの横向きに近い見た目で確かめるため）
+const SNAPS := [[1, "1/16"], [2, "1/8"], [4, "1/4"], [8, "1/2"], [16, "1 小節"]] ## ピアノロールの長さの単位（ステップ何個分か）
 
 var play_button: Button
 var bpm_label: Label
 var pattern_label: Label
 var page_button: Button
 var rows: VBoxContainer
+var piano: MobilePianoRoll
+var channel_label: Label
+var snap_button: Button
+var draw_button: Button
+var pan_button: Button
+var screen_buttons: Array[Button] = []
+var screen := Screen.STEPS
+var _screens: Array[Control] = []
 var _page := 0
+var _snap_index := 0
+var _toast: Label
+var _toast_tween: Tween
 
 
 func _ready() -> void:
 	get_tree().root.theme = AppTheme.build()
+	get_tree().quit_on_go_back = false # 戻るボタンはシートを閉じる（無ければ保存して終わる）
 	_apply_scale()
 	_build()
-	ProjectMgr.project_replaced.connect(_rebuild_rows)
+	ProjectMgr.project_replaced.connect(_on_project_replaced)
 	ProjectMgr.project_changed.connect(_on_project_changed)
 	ProjectMgr.current_pattern_changed.connect(_refresh_pattern)
+	ProjectMgr.selected_channel_changed.connect(_refresh_channel)
 	AudioEngine.transport_changed.connect(func(_p: bool) -> void: _refresh_transport())
+	if OS.has_feature("mobile"):
+		open_last() # PC で試しに開いたときは、PC 版の最近の曲を勝手に開かない
 	_rebuild_rows()
+	_refresh_channel()
 
 
 ## 指で押しやすい大きさにする（1 論理単位 ≒ 1dp）
@@ -43,6 +66,23 @@ func _apply_scale() -> void:
 	w.content_scale_factor = clampf(factor, 1.0, 4.0)
 
 
+func _notification(p_what: int) -> void:
+	match p_what:
+		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_WM_CLOSE_REQUEST:
+			autosave()
+		NOTIFICATION_WM_GO_BACK_REQUEST:
+			var sheets := find_children("*", "MobileSheet", false, false)
+			if not sheets.is_empty():
+				sheets[-1].close()
+			else:
+				autosave()
+				get_tree().quit()
+
+
+# ------------------------------------------------------------
+# 組み立て
+# ------------------------------------------------------------
+
 func _build() -> void:
 	var bg := Panel.new()
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -52,16 +92,61 @@ func _build() -> void:
 	var margin := MarginContainer.new()
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
 	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 8)
+		margin.add_theme_constant_override("margin_" + side, 6)
 	add_child(margin)
-	var root := VBoxContainer.new()
-	root.add_theme_constant_override("separation", 8)
-	margin.add_child(root)
+	var outer := HBoxContainer.new()
+	outer.add_theme_constant_override("separation", 6)
+	margin.add_child(outer)
 
+	# 左の列: メニューと画面の切り替え
+	var rail := VBoxContainer.new()
+	rail.custom_minimum_size.x = RAIL_W
+	rail.add_theme_constant_override("separation", 6)
+	outer.add_child(rail)
+	var menu := _button("≡", RAIL_W, open_menu)
+	rail.add_child(menu)
+	var group := ButtonGroup.new()
+	for s in [[Screen.STEPS, "ステップ"], [Screen.PIANO, "ピアノ\nロール"]]:
+		var b := _button(s[1], RAIL_W, show_screen.bind(s[0]))
+		b.custom_minimum_size.y = 64
+		b.toggle_mode = true
+		b.button_group = group
+		b.add_theme_font_size_override("font_size", 13)
+		b.add_theme_color_override("font_pressed_color", AppTheme.ACCENT)
+		rail.add_child(b)
+		screen_buttons.append(b)
+
+	var root := VBoxContainer.new()
+	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root.add_theme_constant_override("separation", 6)
+	outer.add_child(root)
+	root.add_child(_build_top_bar())
+	_screens.append(_build_steps_screen())
+	_screens.append(_build_piano_screen())
+	for s in _screens:
+		s.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		root.add_child(s)
+
+	_toast = Label.new()
+	_toast.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_toast.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_toast.position.y -= 16
+	_toast.add_theme_stylebox_override("normal", AppTheme.flat(Color(0, 0, 0, 0.8), 6, Vector4(14, 6, 14, 6)))
+	_toast.modulate.a = 0.0
+	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_toast)
+
+	show_screen(Screen.STEPS)
+	_refresh_transport()
+	_refresh_tempo()
+	_refresh_pattern()
+
+
+func _build_top_bar() -> Control:
 	var bar := HBoxContainer.new()
 	bar.custom_minimum_size.y = BAR_H
 	bar.add_theme_constant_override("separation", 4)
-	root.add_child(bar)
 	play_button = _button("▶", 60, func() -> void: AudioEngine.toggle_play())
 	bar.add_child(play_button)
 	bar.add_child(VSeparator.new())
@@ -77,24 +162,65 @@ func _build() -> void:
 	bar.add_child(pattern_label)
 	bar.add_child(_button("▶", 40, func() -> void: _step_pattern(1)))
 	bar.add_child(_button("+", 40, _add_pattern))
-	page_button = _button("1-16", 60, _next_page)
-	bar.add_child(page_button)
 	bar.add_child(VSeparator.new())
-	bar.add_child(_button("↶", 44, func() -> void: UndoMgr.undo()))
-	bar.add_child(_button("↷", 44, func() -> void: UndoMgr.redo()))
+	bar.add_child(_button("↶", 44, func() -> void: _toast_text("元に戻す: " + UndoMgr.undo())))
+	bar.add_child(_button("↷", 44, func() -> void: _toast_text("やり直し: " + UndoMgr.redo())))
+	return bar
 
+
+func _build_steps_screen() -> Control:
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	var sub := HBoxContainer.new()
+	sub.custom_minimum_size.y = SUB_H
+	v.add_child(sub)
+	page_button = _button("1-16", 72, _next_page)
+	page_button.custom_minimum_size.y = SUB_H
+	sub.add_child(page_button)
+	sub.add_child(_hint("マスをタップで置く／消す・横になぞると続けて。名前をタップでチャンネルを選んで試聴"))
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	root.add_child(scroll)
+	v.add_child(scroll)
 	rows = VBoxContainer.new()
 	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rows.add_theme_constant_override("separation", 6)
 	scroll.add_child(rows)
+	return v
 
-	_refresh_transport()
-	_refresh_tempo()
-	_refresh_pattern()
+
+func _build_piano_screen() -> Control:
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	var sub := HBoxContainer.new()
+	sub.custom_minimum_size.y = SUB_H
+	sub.add_theme_constant_override("separation", 4)
+	v.add_child(sub)
+	sub.add_child(_sub_button("◀", 40, func() -> void: _step_channel(-1)))
+	channel_label = _value_label(110)
+	channel_label.clip_text = true
+	sub.add_child(channel_label)
+	sub.add_child(_sub_button("▶", 40, func() -> void: _step_channel(1)))
+	sub.add_child(VSeparator.new())
+	var group := ButtonGroup.new()
+	draw_button = _sub_button("✏ 書く", 76, func() -> void: piano.mode = MobilePianoRoll.Mode.DRAW)
+	pan_button = _sub_button("✋ 動かす", 84, func() -> void: piano.mode = MobilePianoRoll.Mode.PAN)
+	for b in [draw_button, pan_button]:
+		b.toggle_mode = true
+		b.button_group = group
+		b.add_theme_color_override("font_pressed_color", AppTheme.ACCENT)
+		sub.add_child(b)
+	draw_button.button_pressed = true
+	sub.add_child(VSeparator.new())
+	snap_button = _sub_button(SNAPS[0][1], 64, _next_snap)
+	snap_button.tooltip_text = "置くノートの長さと、動かす単位"
+	sub.add_child(snap_button)
+	sub.add_child(_sub_button("−", 40, func() -> void: piano.set_zoom(piano.zoom_x / 1.5, piano.KEY_W)))
+	sub.add_child(_sub_button("+", 40, func() -> void: piano.set_zoom(piano.zoom_x * 1.5, piano.KEY_W)))
+	piano = MobilePianoRoll.new()
+	piano.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(piano)
+	return v
 
 
 func _button(p_text: String, p_w: float, p_action: Callable) -> Button:
@@ -103,6 +229,12 @@ func _button(p_text: String, p_w: float, p_action: Callable) -> Button:
 	b.custom_minimum_size = Vector2(p_w, BAR_H)
 	b.focus_mode = Control.FOCUS_NONE
 	b.pressed.connect(p_action)
+	return b
+
+
+func _sub_button(p_text: String, p_w: float, p_action: Callable) -> Button:
+	var b := _button(p_text, p_w, p_action)
+	b.custom_minimum_size.y = SUB_H
 	return b
 
 
@@ -115,8 +247,28 @@ func _value_label(p_w: float) -> Label:
 	return l
 
 
+func _hint(p_text: String) -> Label:
+	var l := Label.new()
+	l.text = "  " + p_text
+	l.clip_text = true
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", 12)
+	l.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
+	return l
+
+
+func show_screen(p_screen: Screen) -> void:
+	screen = p_screen
+	for i in _screens.size():
+		_screens[i].visible = i == p_screen
+	screen_buttons[p_screen].set_pressed_no_signal(true)
+	if p_screen == Screen.PIANO:
+		piano.center_on_notes.call_deferred()
+
+
 # ------------------------------------------------------------
-# チャンネルの行
+# ステップの画面
 # ------------------------------------------------------------
 
 func _rebuild_rows() -> void:
@@ -133,22 +285,25 @@ func _rebuild_rows() -> void:
 		name_button.clip_text = true
 		name_button.focus_mode = Control.FOCUS_NONE
 		name_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		name_button.add_theme_stylebox_override("normal", _name_box(ch.color, false))
-		name_button.add_theme_stylebox_override("hover", _name_box(ch.color, false))
-		name_button.add_theme_stylebox_override("pressed", _name_box(ch.color, true))
-		name_button.pressed.connect(func() -> void: AudioEngine.preview_channel(ch)) # 触ると音を聞ける
+		name_button.pressed.connect(func() -> void:
+			ProjectMgr.select_channel(ch.id)
+			AudioEngine.preview_channel(ch)) # 触ると音を聞ける
 		row.add_child(name_button)
 		var steps := MobileStepRow.new(ch)
 		steps.page = _page
 		row.add_child(steps)
 		rows.add_child(row)
 	_refresh_page()
+	_refresh_channel()
 
 
-func _name_box(p_color: Color, p_pressed: bool) -> StyleBoxFlat:
-	var b := AppTheme.flat(AppTheme.PANEL_HEADER if p_pressed else AppTheme.PANEL, 4, Vector4(12, 4, 8, 4))
+func _name_box(p_color: Color, p_selected: bool, p_pressed: bool) -> StyleBoxFlat:
+	var b := AppTheme.flat(AppTheme.PANEL_HEADER if p_pressed or p_selected else AppTheme.PANEL, 4, Vector4(12, 4, 8, 4))
 	b.border_width_left = 5
 	b.border_color = p_color
+	if p_selected:
+		b.border_width_right = 3
+		b.border_color = p_color
 	return b
 
 
@@ -159,6 +314,16 @@ func step_rows() -> Array:
 	return r
 
 
+func _name_buttons() -> Array:
+	return rows.get_children().map(func(row: Node) -> Button: return row.get_child(0))
+
+
+func _on_project_replaced() -> void:
+	_rebuild_rows()
+	_refresh_tempo()
+	_refresh_pattern()
+
+
 func _on_project_changed(p_kind: StringName) -> void:
 	match p_kind:
 		ProjectMgr.KIND_CHANNELS:
@@ -167,6 +332,28 @@ func _on_project_changed(p_kind: StringName) -> void:
 			_refresh_tempo()
 		ProjectMgr.KIND_PATTERNS:
 			_refresh_pattern()
+
+
+func _pages() -> int:
+	var pat := ProjectMgr.current_pattern()
+	if pat == null:
+		return 1
+	var steps := pat.length_ticks(ProjectMgr.project) / ProjectMgr.project.ticks_per_step()
+	return maxi(1, ceili(steps / float(MobileStepRow.STEPS_PER_PAGE)))
+
+
+func _next_page() -> void:
+	_page = (_page + 1) % _pages()
+	_refresh_page()
+
+
+func _refresh_page() -> void:
+	_page = mini(_page, _pages() - 1)
+	var n := MobileStepRow.STEPS_PER_PAGE
+	page_button.text = "%d-%d" % [_page * n + 1, (_page + 1) * n]
+	page_button.disabled = _pages() <= 1
+	for s in step_rows():
+		s.page = _page
 
 
 # ------------------------------------------------------------
@@ -208,23 +395,183 @@ func _add_pattern() -> void:
 		ProjectMgr.select_pattern(pat.id)
 
 
-func _pages() -> int:
-	var pat := ProjectMgr.current_pattern()
-	if pat == null:
-		return 1
-	var steps := pat.length_ticks(ProjectMgr.project) / ProjectMgr.project.ticks_per_step()
-	return maxi(1, ceili(steps / float(MobileStepRow.STEPS_PER_PAGE)))
+# ------------------------------------------------------------
+# ピアノロールの画面
+# ------------------------------------------------------------
+
+func _refresh_channel() -> void:
+	var ch := ProjectMgr.selected_channel()
+	if channel_label:
+		channel_label.text = ch.name if ch else "-"
+	var buttons := _name_buttons()
+	for i in buttons.size():
+		var c: ChannelData = ProjectMgr.project.channels[i] if i < ProjectMgr.project.channels.size() else null
+		if c == null:
+			continue
+		var sel := c == ch
+		var b: Button = buttons[i]
+		b.add_theme_stylebox_override("normal", _name_box(c.color, sel, false))
+		b.add_theme_stylebox_override("hover", _name_box(c.color, sel, false))
+		b.add_theme_stylebox_override("pressed", _name_box(c.color, sel, true))
+		b.add_theme_color_override("font_color", AppTheme.ACCENT if sel else AppTheme.TEXT)
+	if piano and piano.is_visible_in_tree():
+		piano.center_on_notes()
 
 
-func _next_page() -> void:
-	_page = (_page + 1) % _pages()
-	_refresh_page()
+func _step_channel(p_dir: int) -> void:
+	var list := ProjectMgr.project.channels
+	if list.is_empty():
+		return
+	var i := list.find(ProjectMgr.selected_channel())
+	ProjectMgr.select_channel(list[clampi(i + p_dir, 0, list.size() - 1)].id)
+	var ch := ProjectMgr.selected_channel()
+	if ch:
+		AudioEngine.preview_channel(ch)
 
 
-func _refresh_page() -> void:
-	_page = mini(_page, _pages() - 1)
-	var n := MobileStepRow.STEPS_PER_PAGE
-	page_button.text = "%d-%d" % [_page * n + 1, (_page + 1) * n]
-	page_button.disabled = _pages() <= 1
-	for s in step_rows():
-		s.page = _page
+func _next_snap() -> void:
+	_snap_index = (_snap_index + 1) % SNAPS.size()
+	var steps: int = SNAPS[_snap_index][0]
+	piano.snap_ticks = steps * ProjectMgr.project.ticks_per_step()
+	piano.last_length = piano.snap_ticks
+	snap_button.text = SNAPS[_snap_index][1]
+	piano.queue_redraw()
+
+
+# ------------------------------------------------------------
+# メニュー・ファイル
+# ------------------------------------------------------------
+
+func _song_name() -> String:
+	return ProjectMgr.file_path.get_file().get_basename() if not ProjectMgr.file_path.is_empty() else "（まだ保存していない曲）"
+
+
+func open_menu() -> MobileSheet:
+	var s := _sheet(_song_name() + ("  ●" if ProjectMgr.is_dirty() else ""))
+	s.add_button("新規", _guard.bind(_new_song))
+	s.add_button("開く...", _guard.bind(open_list))
+	s.add_button("保存", save)
+	s.add_button("名前を付けて保存...", open_save_as)
+	return s
+
+
+func _sheet(p_title: String) -> MobileSheet:
+	var s := MobileSheet.new(p_title)
+	add_child(s)
+	return s
+
+
+## 保存していない変更があれば、保存するか確かめてから p_next を呼ぶ（保存先があれば黙って上書きする）
+func _guard(p_next: Callable) -> void:
+	if not ProjectMgr.is_dirty():
+		p_next.call()
+		return
+	if not ProjectMgr.file_path.is_empty():
+		save()
+		p_next.call()
+		return
+	var s := _sheet("保存していない変更があります")
+	s.add_button("保存してから続ける", func() -> void: open_save_as(p_next))
+	s.add_button("保存しないで続ける", p_next)
+
+
+func _new_song() -> void:
+	ProjectMgr.new_project()
+	_toast_text("新しい曲")
+
+
+## 保存した曲の一覧
+func open_list() -> MobileSheet:
+	var s := _sheet("曲を開く")
+	var files := MobileFiles.list()
+	if files.is_empty():
+		s.add_label("まだ保存した曲はありません")
+	for f in files:
+		var date := Time.get_datetime_string_from_unix_time(FileAccess.get_modified_time(f), true).substr(0, 16)
+		s.add_button("%s   %s" % [f.get_file().get_basename(), date], open_song.bind(f))
+	return s
+
+
+func open_song(p_path: String) -> void:
+	var err := ProjectMgr.open_project(p_path)
+	_toast_text(err if not err.is_empty() else "開きました: " + p_path.get_file().get_basename())
+
+
+func save() -> void:
+	if ProjectMgr.file_path.is_empty():
+		open_save_as()
+		return
+	_save_to(ProjectMgr.file_path)
+
+
+## 名前を入れて保存する。p_after は保存できたあとに呼ぶ
+func open_save_as(p_after := Callable()) -> MobileSheet:
+	var s := _sheet("名前を付けて保存")
+	var edit := LineEdit.new()
+	edit.name = "NameEdit"
+	edit.text = ProjectMgr.file_path.get_file().get_basename() if not ProjectMgr.file_path.is_empty() else MobileFiles.unused_name()
+	edit.custom_minimum_size.y = MobileSheet.ITEM_H
+	edit.select_all_on_focus = true
+	s.body.add_child(edit)
+	var ok := func() -> void:
+		var path := MobileFiles.path_for(edit.text)
+		s.close()
+		if FileAccess.file_exists(path) and path != ProjectMgr.file_path:
+			var c := _sheet("「%s」はもうあります" % path.get_file().get_basename())
+			c.add_button("上書きする", func() -> void:
+				if _save_to(path) and p_after.is_valid():
+					p_after.call())
+			c.add_button("やめる", func() -> void: pass)
+			return
+		if _save_to(path) and p_after.is_valid():
+			p_after.call()
+	edit.text_submitted.connect(func(_t: String) -> void: ok.call())
+	var b := Button.new()
+	b.text = "保存"
+	b.custom_minimum_size.y = MobileSheet.ITEM_H
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(ok)
+	s.body.add_child(b)
+	edit.grab_focus.call_deferred()
+	return s
+
+
+func _save_to(p_path: String) -> bool:
+	var err := ProjectMgr.save_project(p_path)
+	if err != OK:
+		_toast_text("保存できませんでした: " + error_string(err))
+		return false
+	_toast_text("保存しました: " + p_path.get_file().get_basename())
+	return true
+
+
+## 裏に回る・閉じるときに保存する（まだ名前が無ければ「曲 N」で保存する）
+func autosave() -> void:
+	if not ProjectMgr.is_dirty():
+		return
+	var path := ProjectMgr.file_path
+	if path.is_empty():
+		path = MobileFiles.path_for(MobileFiles.unused_name())
+	ProjectMgr.save_project(path)
+
+
+## 前回の曲を開く
+func open_last() -> void:
+	var recent := AppSettings.recent_projects()
+	if not recent.is_empty() and FileAccess.file_exists(recent[0]):
+		if ProjectMgr.open_project(recent[0]).is_empty():
+			_toast_text.call_deferred("前回の曲を開きました: " + recent[0].get_file().get_basename())
+
+
+func _toast_text(p_text: String) -> void:
+	if p_text.strip_edges().ends_with(":"):
+		p_text = p_text.trim_suffix(": ") + "（ありません）"
+	_toast.text = p_text
+	_toast.reset_size()
+	_toast.position = Vector2((size.x - _toast.size.x) * 0.5, size.y - _toast.size.y - 16)
+	if _toast_tween:
+		_toast_tween.kill()
+	_toast.modulate.a = 1.0
+	_toast_tween = create_tween()
+	_toast_tween.tween_interval(1.8)
+	_toast_tween.tween_property(_toast, "modulate:a", 0.0, 0.4)

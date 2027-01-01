@@ -1,5 +1,6 @@
 extends TestBase
-## スマホ用の画面（app/scenes/mobile/mobile_main.tscn）の試作: ステップのタップ・なぞり・Undo、テンポ、パターン、ページ、再生
+## スマホ用の画面（app/scenes/mobile/mobile_main.tscn）の試作: ステップのタップ・なぞり・Undo、テンポ、パターン、ページ、再生、
+## 画面の切り替え、ピアノロール（置く・伸ばす・消す・動かす・長さ・表示の移動・2 本指・長さの単位・チャンネル）、メニューとファイル（保存・開く・新規・自動保存）
 
 var main: Control
 var pm
@@ -9,6 +10,10 @@ var engine
 
 func _run() -> void:
 	TestUtil.isolate_settings()
+	MobileFiles.songs_dir = "res://tests/out/mobile_songs/" # 本物の user://songs を触らない
+	DirAccess.make_dir_recursive_absolute(MobileFiles.songs_dir)
+	for f in DirAccess.get_files_at(MobileFiles.songs_dir):
+		DirAccess.remove_absolute(MobileFiles.songs_dir + f)
 	pm = root.get_node("ProjectMgr")
 	um = root.get_node("UndoMgr")
 	engine = root.get_node("AudioEngine")
@@ -20,6 +25,8 @@ func _run() -> void:
 	_test_steps()
 	_test_bar()
 	await _test_play()
+	await _test_piano()
+	await _test_files()
 
 
 func _test_layout() -> void:
@@ -29,7 +36,7 @@ func _test_layout() -> void:
 	_check(root.content_scale_factor >= 1.0, "指で押しやすい大きさに拡大する (×%.2f)" % root.content_scale_factor)
 	var r = rows[0]
 	var last: Rect2 = r.cell_rect(15)
-	_check(r.size.x > 0 and absf(last.end.x - r.size.x) < 1.0 and r.cell_rect(0).size.x >= 24.0, "16 マスが幅いっぱいに並ぶ（1 マス %.0f）" % r.cell_rect(0).size.x)
+	_check(r.size.x > 0 and absf(last.end.x - r.size.x) < 1.0 and r.cell_rect(0).size.x >= 22.0, "16 マスが幅いっぱいに並ぶ（1 マス %.0f）" % r.cell_rect(0).size.x)
 	_check(main.pattern_label.text == pm.current_pattern().name and main.bpm_label.text == "♩=%d" % roundi(pm.project.bpm), "パターン名とテンポを出す")
 
 
@@ -97,7 +104,182 @@ func _test_play() -> void:
 	await process_frame
 
 
+func _test_piano() -> void:
+	print("[piano] ピアノロール")
+	main.screen_buttons[1].pressed.emit()
+	await process_frame
+	var piano = main.piano
+	_check(main.screen == 1 and piano.is_visible_in_tree() and not main.rows.is_visible_in_tree(), "左の列でピアノロールに切り替わる")
+	var piano_ch: ChannelData = pm.project.channels.filter(func(c: ChannelData) -> bool: return c.name == "Piano")[0]
+	pm.select_channel(piano_ch.id)
+	_check(main.channel_label.text == "Piano", "選んだチャンネルの名前を出す")
+	var pat: PatternData = pm.current_pattern()
+	var step: int = pm.project.ticks_per_step()
+	piano.set_scroll(0, piano.key_to_y(72) + piano.scroll_y - 20) # C5 が上のほうに見えるように
+	var count := func() -> int: return pat.notes_for_channel(piano_ch.id).size()
+	var n0: int = count.call()
+
+	_ptap(piano, step * 2, 67)
+	var placed: NoteData = _pnote(pat, piano_ch, step * 2, 67)
+	_check(placed != null and placed.length == step, "空いた所をタップすると 1 ステップのノートを置く")
+	_ptap(piano, step * 2, 67)
+	_check(_pnote(pat, piano_ch, step * 2, 67) == null and count.call() == n0, "ノートをタップすると消す")
+	um.undo()
+	um.undo()
+	_check(count.call() == n0, "Undo で戻る")
+
+	_pmouse(piano, true, _ppos(piano, step * 4, 65))
+	_pmove(piano, _ppos(piano, step * 8, 65))
+	_pmouse(piano, false, _ppos(piano, step * 8, 65))
+	var long: NoteData = _pnote(pat, piano_ch, step * 4, 65)
+	_check(long != null and long.length == step * 4, "置いたまま横に動かすと長さを伸ばす (%s)" % (long.length if long else -1))
+	_check(piano.last_length == step * 4, "次に置くノートは同じ長さ")
+
+	_pmouse(piano, true, _ppos(piano, step * 5, 65))
+	_pmove(piano, _ppos(piano, step * 7, 69))
+	_pmouse(piano, false, _ppos(piano, step * 7, 69))
+	_check(long.tick == step * 6 and long.key == 69 and long.length == step * 4, "ノートをドラッグすると動かす (tick %d・key %d)" % [long.tick, long.key])
+	um.undo()
+	_check(long.tick == step * 4 and long.key == 65, "動かしたのを Undo で戻す")
+
+	var grip := Vector2(piano.note_rect(long).end.x - 4, piano.note_rect(long).get_center().y)
+	_pmouse(piano, true, grip)
+	_pmove(piano, grip + Vector2(piano.zoom_x * step * 2, 0))
+	_pmouse(piano, false, grip + Vector2(piano.zoom_x * step * 2, 0))
+	_check(long.tick == step * 4 and long.length == step * 6, "右端をつかむと長さを変える (%d)" % long.length)
+
+	var before: int = count.call()
+	var sx: float = piano.scroll_x
+	var sy: float = piano.scroll_y
+	main.pan_button.pressed.emit()
+	_pmouse(piano, true, _ppos(piano, step * 10, 60))
+	_pmove(piano, _ppos(piano, step * 10, 60) + Vector2(-40, 30))
+	_pmouse(piano, false, _ppos(piano, step * 10, 60) + Vector2(-40, 30))
+	_check(count.call() == before and (piano.scroll_x != sx or piano.scroll_y != sy), "✋ 動かす ではドラッグで表示が動き、ノートは置かない")
+	main.draw_button.pressed.emit()
+	_check(piano.mode == 0, "✏ 書く に戻す")
+
+	# 2 本指: 1 本目で置きかけたノートは取り消し、表示を動かす
+	var touch := func(i: int, down: bool, pos: Vector2) -> void:
+		var t := InputEventScreenTouch.new()
+		t.index = i
+		t.pressed = down
+		t.position = pos
+		piano._gui_input(t)
+	var p1 := _ppos(piano, step * 12, 60)
+	touch.call(0, true, p1)
+	_pmouse(piano, true, p1)
+	_check(count.call() == before + 1, "1 本目の指で置きかける")
+	touch.call(1, true, p1 + Vector2(120, 0))
+	_check(count.call() == before, "2 本目の指が触れると、置きかけたノートを取り消す")
+	sy = piano.scroll_y
+	var drag := InputEventScreenDrag.new()
+	drag.index = 1
+	drag.position = p1 + Vector2(120, -40)
+	drag.relative = Vector2(0, -40)
+	piano._gui_input(drag)
+	_check(piano.scroll_y != sy, "2 本指で表示が動く")
+	_pmouse(piano, false, p1)
+	touch.call(1, false, p1)
+	touch.call(0, false, p1)
+	_check(count.call() == before, "指を離してもノートは増えない")
+
+	main.snap_button.pressed.emit()
+	_check(piano.snap_ticks == step * 2 and main.snap_button.text == "1/8", "長さの単位を 1/8 にする")
+	var ch_before = pm.selected_channel()
+	_button("◀", 1).pressed.emit()
+	_check(pm.selected_channel() != ch_before, "◀ で前のチャンネル")
+	main.screen_buttons[0].pressed.emit()
+	_check(main.screen == 0 and main.rows.is_visible_in_tree(), "ステップに戻る")
+
+
+func _test_files() -> void:
+	print("[files] メニューとファイル")
+	pm.new_project()
+	var s = main.open_menu()
+	_check(s.find_button("保存") != null and s.find_button("開く...") != null and s.find_button("新規") != null, "≡ でメニュー（新規・開く・保存）")
+	s.find_button("保存").pressed.emit()
+	await process_frame
+	var sa = _top_sheet()
+	_check(sa != null and sa.title_label.text == "名前を付けて保存", "まだ保存していなければ名前を聞く")
+	var edit: LineEdit = sa.find_child("NameEdit", true, false)
+	edit.text = "テスト曲"
+	sa.find_button("保存").pressed.emit()
+	var path := MobileFiles.path_for("テスト曲")
+	_check(FileAccess.file_exists(path) and pm.file_path == path and not pm.is_dirty(), "名前を付けて保存できる")
+
+	var kick: ChannelData = pm.project.channels[0]
+	var pat: PatternData = pm.current_pattern()
+	_tap(_row_for(kick.name), 1)
+	_check(pm.is_dirty(), "変更すると未保存になる")
+	main.open_menu().find_button("新規").pressed.emit()
+	_check(pm.file_path.is_empty() and FileAccess.file_exists(path), "保存先があれば、新規の前に黙って保存する")
+	var ls = main.open_list()
+	var b: Button = null
+	for c in ls.body.get_children():
+		if c is Button and c.text.begins_with("テスト曲"):
+			b = c
+	_check(b != null, "開く: 保存した曲が一覧に出る")
+	b.pressed.emit()
+	await process_frame
+	var back: PatternData = pm.current_pattern()
+	_check(pm.file_path == path and back.find_note(pm.project.channels[0].id, pm.project.ticks_per_step()) != null, "一覧から開くと、保存した変更も入っている")
+
+	pm.new_project()
+	await process_frame # 作り直した行の大きさが決まるまで待つ
+	_tap(_row_for(pm.project.channels[0].name), 2)
+	main.open_menu().find_button("新規").pressed.emit()
+	var guard = _top_sheet()
+	_check(guard != null and guard.title_label.text.contains("保存していない"), "保存先が無く未保存なら、確かめる")
+	guard.find_button("保存しないで続ける").pressed.emit()
+	await process_frame
+	_check(not pm.is_dirty() and pm.current_pattern().find_note(pm.project.channels[0].id, 2 * pm.project.ticks_per_step()) == null, "保存しないで新規にできる")
+
+	_tap(_row_for(pm.project.channels[0].name), 3)
+	main.autosave()
+	_check(FileAccess.file_exists(MobileFiles.path_for("曲 1")) and pm.file_path == MobileFiles.path_for("曲 1"), "自動保存: 名前が無ければ「曲 1」で保存する")
+	pm.new_project()
+	main.open_last()
+	_check(pm.file_path == MobileFiles.path_for("曲 1"), "前回の曲（最近使ったもの）を開く")
+
+
 # ------------------------------------------------------------
+
+func _top_sheet():
+	var list := main.find_children("*", "MobileSheet", false, false).filter(func(n: Node) -> bool: return not n.is_queued_for_deletion())
+	return list[-1] if not list.is_empty() else null
+
+
+func _ppos(p_piano, p_tick: int, p_key: int) -> Vector2:
+	return Vector2(p_piano.tick_to_x(p_tick) + 6, p_piano.key_to_y(p_key) + p_piano.ROW_H * 0.5)
+
+
+func _pnote(p_pat: PatternData, p_ch: ChannelData, p_tick: int, p_key: int) -> NoteData:
+	for n in p_pat.notes_for_channel(p_ch.id):
+		if n.tick == p_tick and n.key == p_key:
+			return n
+	return null
+
+
+func _pmouse(p_piano, p_down: bool, p_pos: Vector2) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = p_down
+	ev.position = p_pos
+	p_piano._gui_input(ev)
+
+
+func _pmove(p_piano, p_pos: Vector2) -> void:
+	var ev := InputEventMouseMotion.new()
+	ev.position = p_pos
+	ev.relative = p_pos - p_piano._press_pos
+	p_piano._gui_input(ev)
+
+
+func _ptap(p_piano, p_tick: int, p_key: int) -> void:
+	_pmouse(p_piano, true, _ppos(p_piano, p_tick, p_key))
+	_pmouse(p_piano, false, _ppos(p_piano, p_tick, p_key))
+
 
 func _row_for(p_name: String):
 	for r in main.step_rows():
