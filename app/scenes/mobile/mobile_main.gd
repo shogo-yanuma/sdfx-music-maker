@@ -20,11 +20,12 @@ const NAME_W := 100.0
 const RAIL_W := 64.0
 const LOGICAL_H := 420.0 ## PC で開いたときに、この高さになるよう拡大する（スマホの横向きに近い見た目で確かめるため）
 const SAMPLES_ROOT := "res://samples"
+const PATTERN_BARS := [1, 2, 3, 4, 8, 16] ## パターンの長さの選択肢（小節）
 const SNAPS := [[1, "1/16"], [2, "1/8"], [4, "1/4"], [8, "1/2"], [16, "1 小節"]] ## ピアノロールの長さの単位（ステップ何個分か）
 
 var play_button: Button
 var bpm_label: Label
-var pattern_label: Label
+var pattern_label: Button ## パターン名（タップでパターンのメニュー: 長さ・名前・複製・削除）
 var page_button: Button
 var rows: VBoxContainer
 var piano: MobilePianoRoll
@@ -168,9 +169,12 @@ func _build_top_bar() -> Control:
 	bar.add_child(_button("+", 40, func() -> void: _nudge_bpm(1)))
 	bar.add_child(VSeparator.new())
 	bar.add_child(_button("◀", 40, func() -> void: _step_pattern(-1)))
-	pattern_label = _value_label(64)
+	pattern_label = _button("", 64, open_pattern_menu)
+	pattern_label.flat = true
 	pattern_label.clip_text = true
 	pattern_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pattern_label.add_theme_color_override("font_color", AppTheme.ACCENT)
+	pattern_label.tooltip_text = "パターンの長さ・名前・複製・削除"
 	bar.add_child(pattern_label)
 	bar.add_child(_button("▶", 40, func() -> void: _step_pattern(1)))
 	bar.add_child(_button("+", 40, _add_pattern))
@@ -466,7 +470,7 @@ func _nudge_bpm(p_delta: int) -> void:
 
 func _refresh_pattern() -> void:
 	var pat := ProjectMgr.current_pattern()
-	pattern_label.text = pat.name if pat else "-"
+	pattern_label.text = ("%s（%d 小節）▼" % [pat.name, pat.length_bars]) if pat else "-"
 	_refresh_page()
 
 
@@ -482,6 +486,66 @@ func _add_pattern() -> void:
 	var pat := ProjectMgr.add_pattern()
 	if pat:
 		ProjectMgr.select_pattern(pat.id)
+
+
+## 今のパターンの長さ・名前の変更・複製・削除
+func open_pattern_menu() -> MobileSheet:
+	var pat := ProjectMgr.current_pattern()
+	var s := _sheet("パターン: " + (pat.name if pat else "-"))
+	if pat == null:
+		return s
+	s.add_label("長さ")
+	var lengths := HFlowContainer.new()
+	lengths.add_theme_constant_override("h_separation", 6)
+	lengths.add_theme_constant_override("v_separation", 6)
+	for bars in PATTERN_BARS:
+		var b := Button.new()
+		b.text = "%d 小節" % bars
+		b.toggle_mode = true
+		b.button_pressed = bars == pat.length_bars
+		b.custom_minimum_size = Vector2(72, MobileSheet.ITEM_H)
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_color_override("font_pressed_color", AppTheme.ACCENT)
+		b.pressed.connect(func() -> void:
+			s.close()
+			ProjectMgr.set_pattern_length(pat, bars))
+		lengths.add_child(b)
+	s.body.add_child(lengths)
+	s.add_button("名前の変更...", open_rename_pattern)
+	s.add_button("複製", func() -> void:
+		var copy := ProjectMgr.duplicate_pattern(pat)
+		if copy:
+			ProjectMgr.select_pattern(copy.id))
+	var remove := func() -> void:
+		if not ProjectMgr.delete_pattern(pat):
+			_toast_text("このパターンは消せません")
+	s.add_button("削除（元に戻せます）", remove, ProjectMgr.project.patterns.size() <= 1)
+	return s
+
+
+func open_rename_pattern() -> MobileSheet:
+	var pat := ProjectMgr.current_pattern()
+	var s := _sheet("パターンの名前")
+	var edit := LineEdit.new()
+	edit.name = "NameEdit"
+	edit.text = pat.name
+	edit.custom_minimum_size.y = MobileSheet.ITEM_H
+	edit.select_all_on_focus = true
+	s.body.add_child(edit)
+	var ok := func() -> void:
+		var n := edit.text.strip_edges()
+		s.close()
+		if not n.is_empty() and n != pat.name:
+			ProjectMgr.rename_pattern(pat, n)
+	edit.text_submitted.connect(func(_t: String) -> void: ok.call())
+	var b := Button.new()
+	b.text = "決定"
+	b.custom_minimum_size.y = MobileSheet.ITEM_H
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(ok)
+	s.body.add_child(b)
+	edit.grab_focus.call_deferred()
+	return s
 
 
 # ------------------------------------------------------------

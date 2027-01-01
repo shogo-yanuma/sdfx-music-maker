@@ -40,7 +40,7 @@ func _test_layout() -> void:
 	var r = rows[0]
 	var last: Rect2 = r.cell_rect(15)
 	_check(r.size.x > 0 and absf(last.end.x - r.size.x) < 1.0 and r.cell_rect(0).size.x >= 22.0, "16 マスが幅いっぱいに並ぶ（1 マス %.0f）" % r.cell_rect(0).size.x)
-	_check(main.pattern_label.text == pm.current_pattern().name and main.bpm_label.text == "♩=%d" % roundi(pm.project.bpm), "パターン名とテンポを出す")
+	_check(main.pattern_label.text.begins_with(pm.current_pattern().name) and main.bpm_label.text == "♩=%d" % roundi(pm.project.bpm), "パターン名とテンポを出す")
 
 
 func _test_steps() -> void:
@@ -78,7 +78,7 @@ func _test_bar() -> void:
 	var first: PatternData = pm.current_pattern()
 	var count: int = pm.project.patterns.size()
 	_button("+", 1).pressed.emit()
-	_check(pm.project.patterns.size() == count + 1 and pm.current_pattern() != first and main.pattern_label.text == pm.current_pattern().name, "+ でパターンを足して開く")
+	_check(pm.project.patterns.size() == count + 1 and pm.current_pattern() != first and main.pattern_label.text.begins_with(pm.current_pattern().name), "+ でパターンを足して開く")
 	_button("◀", 0).pressed.emit()
 	_check(pm.current_pattern() == first, "◀ で前のパターン")
 	_button("▶", 1).pressed.emit()
@@ -86,7 +86,10 @@ func _test_bar() -> void:
 	_button("◀", 0).pressed.emit()
 
 	_check(main.page_button.disabled, "1 小節のパターンはページを切り替えない")
-	pm.set_pattern_length(first, 2)
+	var pmenu = main.open_pattern_menu()
+	var two: Button = pmenu.body.find_children("*", "Button", true, false).filter(func(x: Button) -> bool: return x.text == "2 小節")[0]
+	two.pressed.emit()
+	_check(first.length_bars == 2 and main.pattern_label.text.contains("2 小節"), "パターン名をタップしたメニューで長さを 2 小節にする")
 	_check(not main.page_button.disabled, "2 小節にするとページを切り替えられる")
 	main.page_button.pressed.emit()
 	var row = _row_for("Kick")
@@ -96,6 +99,20 @@ func _test_bar() -> void:
 	um.undo()
 	um.undo() # 長さ
 	_check(main.page_button.disabled and row.page == 0, "1 小節に戻すと 1 ページ目に戻る")
+	main.open_pattern_menu().find_button("名前の変更...").pressed.emit()
+	var rn = _top_sheet()
+	rn.find_child("NameEdit", true, false).text = "Aメロ"
+	rn.find_button("決定").pressed.emit()
+	_check(first.name == "Aメロ" and main.pattern_label.text.begins_with("Aメロ"), "パターンの名前を変える")
+	var pcount: int = pm.project.patterns.size()
+	main.open_pattern_menu().find_button("複製").pressed.emit()
+	_check(pm.project.patterns.size() == pcount + 1 and pm.current_pattern() != first, "パターンを複製して開く")
+	main.open_pattern_menu().find_button("削除（元に戻せます）").pressed.emit()
+	_check(pm.project.patterns.size() == pcount, "パターンを削除する")
+	um.undo()
+	um.undo()
+	um.undo()
+	pm.select_pattern(first.id)
 
 
 func _test_play() -> void:
