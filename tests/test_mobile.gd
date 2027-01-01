@@ -1,4 +1,6 @@
 extends TestBase
+
+const Sf2 := preload("res://tests/helpers/sf2_builder.gd")
 ## スマホ用の画面（app/scenes/mobile/mobile_main.tscn）の試作: ステップのタップ・なぞり・Undo、テンポ、パターン、ページ、再生、
 ## 画面の切り替え、ピアノロール（置く・伸ばす・消す・動かす・長さ・表示の移動・2 本指・長さの単位・チャンネル）、メニューとファイル（保存・開く・新規・自動保存）
 
@@ -30,6 +32,7 @@ func _run() -> void:
 	await _test_files()
 	await _test_channels()
 	await _test_song()
+	await _test_packs()
 
 
 func _test_layout() -> void:
@@ -482,6 +485,53 @@ func _test_song() -> void:
 	main.screen_buttons[0].pressed.emit()
 	_check(engine.play_mode == engine.PlayMode.PATTERN, "ステップに戻すとパターンだけを鳴らす")
 	await process_frame
+
+
+func _test_packs() -> void:
+	print("[packs] 音源の追加（GM 音源。ダウンロードの代わりにテストで作った SoundFont を入れる）")
+	SoundPacks.uninstall(GmCatalog.PACK_ID)
+	var font := ProjectSettings.globalize_path("res://tests/out/mobile_gm.sf2")
+	Sf2.save(font, Sf2.build([{"name": "tone", "data": Sf2.sine(441.0, 0.3), "root": 69}], [
+		{"name": "Piano", "bank": 0, "program": 0, "zones": [{"sample": 0, "gens": {}}]},
+		{"name": "Kit", "bank": 128, "program": 0, "zones": [{"sample": 0, "lokey": 36, "hikey": 36, "gens": {}}]},
+	]))
+	var add = main.open_add_channel()
+	_check(add.find_button("GM 音源（ピアノ・ギター・ドラムセットなど）").disabled and add.find_button("　↳ GM 音源をダウンロードする（約 40MB）...") != null, "GM 音源が無ければ、追加のシートからダウンロードへ進める")
+	add.find_button("　↳ GM 音源をダウンロードする（約 40MB）...").pressed.emit()
+	var sp = _top_sheet()
+	var row: Dictionary = main._pack_rows.get(GmCatalog.PACK_ID, {})
+	_check(sp != null and sp.title_label.text == "音源の追加" and not row.is_empty() and row.download.visible and not row.remove.visible and main._pack_rows.size() == 1, "音源の追加のシート（スマホ版は GM 音源だけ）")
+	var done := {"ok": false}
+	main.installer.finished.connect(func(_id: String, ok: bool, _m: String) -> void: done.ok = ok, CONNECT_ONE_SHOT)
+	_check(main.installer.install_from_zips(GmCatalog.PACK_ID, [font]), "入れ始める")
+	await _wait_until(func() -> bool: return not main.installer.is_busy())
+	_check(done.ok and GmCatalog.is_available(), "入れると使える")
+	_check(row.remove.visible and not row.download.visible and row.status.text == "入っています", "シートの表示が「入っています」になり、消すボタンが出る")
+	sp.close()
+	var gm = main.open_add_gm()
+	_check(gm.find_button("ドラムセット") != null and gm.find_button(GmCatalog.FAMILIES[0]) != null, "GM 音源の系統を選べる")
+	gm.close()
+	var fam = main.open_add_gm_family(0)
+	var rows: Array = fam.body.get_children().filter(func(c: Node) -> bool: return c is HBoxContainer)
+	rows[0].get_child(0).pressed.emit()
+	await process_frame
+	var ch: ChannelData = pm.selected_channel()
+	_check(ch.is_soundfont() and ch.sf_bank == 0 and ch.sf_program == 0, "GM の楽器のチャンネルを足せる (%s)" % ch.name)
+	var kits = main.open_add_gm_drums()
+	var krows: Array = kits.body.get_children().filter(func(c: Node) -> bool: return c is HBoxContainer)
+	_check(krows.size() == 1, "入っているドラムセットを並べる")
+	krows[0].get_child(0).pressed.emit()
+	_check(pm.selected_channel().is_gm_drums(), "ドラムセットのチャンネルを足せる")
+
+	main.open_sound_packs()
+	main._confirm_remove_pack(GmCatalog.PACK_ID)
+	_top_sheet().find_button("消す").pressed.emit()
+	_check(not GmCatalog.is_available() and main._pack_rows[GmCatalog.PACK_ID].download.visible, "消すと使えなくなり、またダウンロードできる")
+	_top_sheet().close()
+	var about = main.open_about()
+	var lic: TextEdit = about.find_child("LicenseText", true, false)
+	_check(lic != null and lic.text.contains("MuseScore") and lic.text.contains("Godot Engine") and lic.text.contains("libvorbis"), "このアプリについて: ライセンスを見られる")
+	about.close()
 
 
 # ------------------------------------------------------------

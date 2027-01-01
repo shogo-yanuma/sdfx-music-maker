@@ -35,7 +35,12 @@ SDFX Music Maker — デスクトップの汎用 DAW（Godot 4.8 ＋ C++ GDExten
   Godot の Android は MIDI 入力に対応していない（`LiveInput.rescan_midi` がエラーを出すだけで動く）。
   エミュレーターは `%LOCALAPPDATA%\Android\Sdk\emulator\emulator -avd <名前> -gpu swiftshader_indirect`、入れるのは `adb install -r`。CPU の重さと音の遅れは実機でしか測れない。
   **GPU の描画（既定の host）だと、起動し直したときに画面が灰色のまま映らないことがあった**（タップと音は効く）。ソフトウェア描画（swiftshader_indirect）なら映る。
-  スマホ用の画面（`app/scenes/mobile/`・`app/ui_mobile/`）は `run/main_scene.mobile` で開く。曲は `MobileFiles.songs_dir`（user://songs/）に名前で保存し、裏に回るときに自動保存する（テストでは tests/out に向ける）。メニューなどは PopupMenu ではなく指で押しやすい `MobileSheet` を重ねる。Android の文字に無い記号（全角の「＋」など）は □ になるので、半角や一般的な記号を使う
+  スマホ用の画面（`app/scenes/mobile/`・`app/ui_mobile/`）は `run/main_scene.mobile` で開く。曲は `MobileFiles.songs_dir`（user://songs/）に名前で保存し、裏に回るときに自動保存する（テストでは tests/out に向ける）。メニューなどは PopupMenu ではなく指で押しやすい `MobileSheet` を重ねる。
+  **Android は端末のルート証明書を使う**ので、古い端末では新しい認証局（GM 音源の配布元の SSL.com 2022 など）の https に失敗する（`TLS handshake error: -9984`）。
+  `network/tls/certificate_bundle_override.android` で同梱の Mozilla の一覧（`app/certs/cacert.pem`、curl の配布、MPL 2.0）を使う。リリースの前に https://curl.se/ca/cacert.pem で差し替えると安心。
+  **Android の既定のフォントは英字用**で、英数字の隣の全角記号（（）＋ など）が □ になる。スマホ用の画面は端末の Noto Sans CJK を既定のフォントにしている（`_system_cjk_font`）。
+  **PC のテストでは通るのに、書き出したアプリでは型の推論（`:=`）がエラーになることがあった**（Variant と比べた bool など）。Android に入れたら logcat の `SCRIPT ERROR` を確かめる。
+  スマホ版の「音源の追加」は GM 音源だけ（`MOBILE_PACKS`。SFZ の楽器はまだスマホ版で選べない）。Android の文字に無い記号（全角の「＋」など）は □ になるので、半角や一般的な記号を使う
 
 ## ビルドと検証
 
@@ -75,7 +80,7 @@ tools/run_tests.sh               # tests/test_*.gd を全部（引数で絞り�
 | `test_recording` | マイクの録音: 曲との位置合わせ・無音の切り取り・音量・レートの補正、録音の画面・追加・配置・Undo（偽のマイク `tests/helpers/fake_mic.gd` を使い、本物のマイクは開かない） |
 | `test_gm` | GM 音源（SoundFont）: エンジンの SF2 / SF3 の読み込みと鳴り方（音程・ループ・エンベロープ・パン・scaleTuning・プリセットの値の足し算・exclusiveClass・ドラムのワンショット）、1 つのファイルの音源の追加、チャンネルの追加・楽器の切り替え・Undo・保存、メニュー・チャンネル設定・MIDI の楽器で読み込む・書き出し（SoundFont はテストの中で `tests/helpers/sf2_builder.gd` で作る） |
 | `test_sound_packs` | FLAC の読み込み・音源の置き場所の読み替え・zip からの展開（軽量版を除く）・失敗と取り消し・削除・「音源の追加」画面・ブラウザの案内・使っている音源が無い曲の案内（ダウンロードはしない） |
-| `test_mobile` | スマホ用の画面（試作）: 組み立てと拡大・ステップのタップ／なぞり（飛ばしたマスも埋める）と Undo・テンポ・パターンの切り替えと追加・16 マスごとのページ・再生、画面の切り替え、ピアノロール（置く・伸ばす・消す・動かす・長さ・表示の移動・2 本指・長さの単位・チャンネル）、メニューとファイル（保存・開く・新規・自動保存。保存先は tests/out）、チャンネルの追加（シンセ・同梱サンプル。GM 音源は無い扱い）と名前・並べ替え・複製・削除、ピアノロールの試聴の帯（和音・なぞる）、ソング（置く・消す・動かす・長さ・再生位置・ミュート・トラックの追加・SONG 再生）、ピアノロールとソングの選択（タップ・囲む・まとめて動かす・複製・削除）、ピアノロールの鍵盤（横一列を光らせる・ドラッグで上下に動かす）、パターンのメニュー（長さ・名前・複製・削除） |
+| `test_mobile` | スマホ用の画面（試作）: 組み立てと拡大・ステップのタップ／なぞり（飛ばしたマスも埋める）と Undo・テンポ・パターンの切り替えと追加・16 マスごとのページ・再生、画面の切り替え、ピアノロール（置く・伸ばす・消す・動かす・長さ・表示の移動・2 本指・長さの単位・チャンネル）、メニューとファイル（保存・開く・新規・自動保存。保存先は tests/out）、チャンネルの追加（シンセ・同梱サンプル。GM 音源は無い扱い）と名前・並べ替え・複製・削除、ピアノロールの試聴の帯（和音・なぞる）、ソング（置く・消す・動かす・長さ・再生位置・ミュート・トラックの追加・SONG 再生）、ピアノロールとソングの選択（タップ・囲む・まとめて動かす・複製・削除）、ピアノロールの鍵盤（横一列を光らせる・ドラッグで上下に動かす）、パターンのメニュー（長さ・名前・複製・削除）、音源の追加（入れる・消す・GM の楽器とドラムセット）、このアプリについて（ライセンス） |
 | `test_ui_main` | メイン画面を組み立て、ステップのドラッグ・ノブ・ドロップ・ソロ・ベロシティ → Undo、起動時に前回のプロジェクトを開く |
 
 - テストは `extends TestBase`（`tests/helpers/test_base.gd`）にして `_run()` だけを書く。`_check` / `_wait_until`、最後の `RESULT: PASS` / `FAIL` と終了は TestBase が行う

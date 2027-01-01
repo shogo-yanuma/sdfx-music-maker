@@ -1,0 +1,7 @@
+Mozilla CA certificate store (app/certs/cacert.pem, used by the Android version for HTTPS)
+
+Certificate data from Mozilla, extracted from Mozilla's root certificates file (certdata.txt)
+and distributed by the curl project: https://curl.se/docs/caextract.html
+
+This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.

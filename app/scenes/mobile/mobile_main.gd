@@ -20,6 +20,7 @@ const NAME_W := 100.0
 const RAIL_W := 64.0
 const LOGICAL_H := 420.0 ## PC で開いたときに、この高さになるよう拡大する（スマホの横向きに近い見た目で確かめるため）
 const SAMPLES_ROOT := "res://samples"
+const MOBILE_PACKS := ["musescore_general"] ## スマホ版で入れられる音源（オーケストラ・ギター・ベースの SFZ はまだスマホ版で選べないので出さない）
 const PATTERN_BARS := [1, 2, 3, 4, 8, 16] ## パターンの長さの選択肢（小節）
 const SNAPS := [[1, "1/16"], [2, "1/8"], [4, "1/4"], [8, "1/2"], [16, "1 小節"]] ## ピアノロールの長さの単位（ステップ何個分か）
 
@@ -48,13 +49,23 @@ var _page := 0
 var _snap_index := 0
 var _toast: Label
 var _toast_tween: Tween
+var installer: SoundPackInstaller ## 音源のダウンロード（シートを閉じても続く）
+var _pack_rows := {} ## 開いている「音源の追加」シートの行（pack_id -> {status, progress, label, download, cancel, remove}）
 
 
 func _ready() -> void:
-	get_tree().root.theme = AppTheme.build()
+	var theme := AppTheme.build()
+	var cjk := _system_cjk_font()
+	if cjk:
+		theme.default_font = cjk
+	get_tree().root.theme = theme
 	get_tree().quit_on_go_back = false # 戻るボタンはシートを閉じる（無ければ保存して終わる）
 	_apply_scale()
 	_build()
+	installer = SoundPackInstaller.new()
+	add_child(installer)
+	installer.progress.connect(_on_pack_progress)
+	installer.finished.connect(_on_pack_finished)
 	ProjectMgr.project_replaced.connect(_on_project_replaced)
 	ProjectMgr.project_changed.connect(_on_project_changed)
 	ProjectMgr.current_pattern_changed.connect(_refresh_pattern)
@@ -64,6 +75,19 @@ func _ready() -> void:
 		open_last() # PC で試しに開いたときは、PC 版の最近の曲を勝手に開かない
 	_rebuild_rows()
 	_refresh_channel()
+
+
+## Android の日本語フォント（Noto Sans CJK）。既定のフォント（英字用）のままだと、英数字の隣の全角記号（（）＋ など）を
+## 英字用のフォントで描こうとして □ になる（足りない文字を補うフォントが、隣の英数字に合わせて選ばれるため）。無ければ null
+static func _system_cjk_font() -> Font:
+	if not OS.has_feature("android"):
+		return null
+	for path in ["/system/fonts/NotoSansCJK-Regular.ttc", "/system/fonts/NotoSansCJKjp-Regular.otf", "/system/fonts/NotoSansJP-Regular.otf"]:
+		if FileAccess.file_exists(path):
+			var f := FontFile.new()
+			if f.load_dynamic_font(path) == OK:
+				return f
+	return null
 
 
 ## 指で押しやすい大きさにする（1 論理単位 ≒ 1dp）
@@ -601,7 +625,7 @@ func open_add_channel() -> MobileSheet:
 	s.add_button("シンセ（プリセットから）", open_add_synth)
 	s.add_button("GM 音源（ピアノ・ギター・ドラムセットなど）", open_add_gm, not GmCatalog.is_available())
 	if not GmCatalog.is_available():
-		s.add_label("GM 音源はまだ入っていません（スマホ版の音源の追加は準備中です）")
+		s.add_button("　↳ GM 音源をダウンロードする（約 40MB）...", open_sound_packs)
 	s.add_button("同梱のサンプル（ドラム・効果音など）", open_add_sample.bind(SAMPLES_ROOT))
 	return s
 
@@ -725,6 +749,110 @@ func open_rename_channel() -> MobileSheet:
 
 
 # ------------------------------------------------------------
+# 音源の追加（ダウンロード）
+# ------------------------------------------------------------
+
+## 音源をダウンロードして入れる・消す。ダウンロードはシートを閉じても続き、もう一度開くと進み具合が見える
+func open_sound_packs() -> MobileSheet:
+	var s := _sheet("音源の追加")
+	s.add_label("インターネットから音源をダウンロードして、チャンネルの追加で選べるようにします。大きいので Wi-Fi での接続がおすすめです。")
+	_pack_rows = {}
+	for id in MOBILE_PACKS:
+		var pk := SoundPacks.pack(id)
+		var name := Label.new()
+		name.text = pk.name
+		name.add_theme_color_override("font_color", AppTheme.ACCENT)
+		s.body.add_child(name)
+		s.add_label("%s\n%s ・ ライセンス: %s" % [pk.description, pk.size, String(pk.license).replace("ヘルプ → このアプリについて", "≡ → このアプリについて")])
+		var status := s.add_label("")
+		var progress := ProgressBar.new()
+		progress.max_value = 1.0
+		progress.step = 0.0
+		progress.custom_minimum_size.y = 14
+		progress.show_percentage = false
+		s.body.add_child(progress)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		s.body.add_child(row)
+		var download := _sheet_button("ダウンロードして入れる", func() -> void: start_pack(id))
+		var cancel := _sheet_button("中止", installer.cancel)
+		var remove := _sheet_button("消す", _confirm_remove_pack.bind(id))
+		for b in [download, cancel, remove]:
+			row.add_child(b)
+		_pack_rows[id] = {"status": status, "progress": progress, "download": download, "cancel": cancel, "remove": remove}
+	var rows := _pack_rows
+	s.closed.connect(func() -> void:
+		if is_same(_pack_rows, rows): # 閉じたのがいま開いているシートなら、行を忘れる（進み具合を書き込まない）
+			_pack_rows = {})
+	_refresh_packs()
+	return s
+
+
+func _sheet_button(p_text: String, p_action: Callable) -> Button:
+	var b := Button.new()
+	b.text = p_text
+	b.custom_minimum_size.y = MobileSheet.ITEM_H
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(p_action)
+	return b
+
+
+func start_pack(p_id: String) -> bool:
+	if not installer.install(p_id):
+		return false
+	_on_pack_progress(p_id, 0.0, "ダウンロードを始めています...")
+	return true
+
+
+func _confirm_remove_pack(p_id: String) -> void:
+	var c := _sheet("%s を消しますか？" % SoundPacks.pack(p_id).name)
+	c.add_label("この音源を使っている曲では、その楽器が鳴らなくなります（もう一度ダウンロードすれば戻ります）。")
+	c.add_button("消す", func() -> void:
+		SoundPacks.uninstall(p_id)
+		SfzInstrument.clear_cache()
+		AudioEngine.reload_samples()
+		_toast_text("消しました: " + SoundPacks.pack(p_id).name)
+		_refresh_packs())
+	c.add_button("やめる", func() -> void: pass)
+
+
+func _refresh_packs() -> void:
+	for id in _pack_rows:
+		var r: Dictionary = _pack_rows[id]
+		var st := SoundPacks.status(id)
+		var busy: bool = installer.pack_id == id
+		if not busy:
+			r.status.text = {"dev": "開発用に置いてあります", "installed": "入っています"}.get(st, "まだ入っていません")
+			r.progress.visible = false
+		r.download.visible = st == "none" and not busy
+		r.download.disabled = installer.is_busy()
+		r.cancel.visible = busy
+		r.remove.visible = st == "installed" and not busy
+
+
+func _on_pack_progress(p_id: String, p_ratio: float, p_text: String) -> void:
+	var r: Dictionary = _pack_rows.get(p_id, {})
+	if r.is_empty():
+		return
+	r.progress.visible = true
+	r.progress.indeterminate = p_ratio < 0.0
+	if p_ratio >= 0.0:
+		r.progress.value = p_ratio
+	r.status.text = p_text
+	_refresh_packs()
+
+
+func _on_pack_finished(p_id: String, p_ok: bool, p_message: String) -> void:
+	if p_ok:
+		AudioEngine.reload_samples() # 入れた音源を使っているチャンネルを鳴るようにする
+	_toast_text(("入れました: " + SoundPacks.pack(p_id).name) if p_ok else p_message)
+	var r: Dictionary = _pack_rows.get(p_id, {})
+	if not r.is_empty():
+		r.status.text = "入っています" if p_ok else p_message
+	_refresh_packs()
+
+
+# ------------------------------------------------------------
 # メニュー・ファイル
 # ------------------------------------------------------------
 
@@ -738,6 +866,27 @@ func open_menu() -> MobileSheet:
 	s.add_button("開く...", _guard.bind(open_list))
 	s.add_button("保存", save)
 	s.add_button("名前を付けて保存...", open_save_as)
+	s.add_button("音源の追加（GM 音源）...", open_sound_packs)
+	s.add_button("このアプリについて（バージョン・ライセンス）", open_about)
+	return s
+
+
+## バージョンとライセンス（PC 版の「ヘルプ → このアプリについて」と同じ内容）
+func open_about() -> MobileSheet:
+	var s := _sheet("このアプリについて")
+	var name := Label.new()
+	name.text = "%s  バージョン %s（Godot %s）" % [AppInfo.NAME, AppInfo.version(), Engine.get_version_info().string]
+	name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	s.body.add_child(name)
+	s.add_label(AppInfo.HOME)
+	var text := TextEdit.new()
+	text.name = "LicenseText"
+	text.editable = false
+	text.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	text.custom_minimum_size.y = maxf(160.0, get_viewport_rect().size.y - 200.0)
+	text.add_theme_font_size_override("font_size", 11)
+	text.text = AboutDialog.build_license_text()
+	s.body.add_child(text)
 	return s
 
 

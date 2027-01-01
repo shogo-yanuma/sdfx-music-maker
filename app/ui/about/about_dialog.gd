@@ -10,6 +10,7 @@ const LICENSES := [
 	["libogg", "libogg.txt"],
 	["libvorbis", "libvorbis.txt"],
 	["MuseScore General（GM 音源。「音源の追加」で入れたとき）", "musescore_general.txt"],
+	["Mozilla のルート証明書の一覧（Android 版の https に使う）", "cacert.txt"],
 ]
 
 var version_label: Label

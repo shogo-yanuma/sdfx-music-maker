@@ -40,3 +40,8 @@ renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
 environment/defaults/default_clear_color=Color(0.13, 0.14, 0.16, 1)
+
+[network]
+
+; Android は端末に入っているルート証明書を使うので、古い端末では新しい認証局（SSL.com 2022 など）の https に失敗する。同梱の Mozilla の一覧を使う
+tls/certificate_bundle_override.android="res://app/certs/cacert.pem"
