@@ -122,6 +122,19 @@ func _test_piano() -> void:
 	var count := func() -> int: return pat.notes_for_channel(piano_ch.id).size()
 	var n0: int = count.call()
 
+	# 鍵盤: 押すと横一列を光らせ、上下にドラッグすると表示が動く（✏ 書く のときも）
+	var kp := Vector2(10, piano.key_to_y(67) + piano.ROW_H * 0.5)
+	_pmouse(piano, true, kp)
+	_check(piano.held_key == 67, "鍵盤を押すと、その音の横一列を光らせる")
+	_pmouse(piano, false, kp)
+	_check(piano.held_key == -1, "離すと消える")
+	var ky: float = piano.scroll_y
+	_pmouse(piano, true, kp)
+	_pmove(piano, kp + Vector2(0, 60))
+	_pmouse(piano, false, kp + Vector2(0, 60))
+	_check(piano.scroll_y < ky and count.call() == n0 and piano.held_key == -1, "鍵盤を下へドラッグすると表示が上へ動き、ノートは置かない")
+	piano.set_scroll(0, piano.key_to_y(72) + piano.scroll_y - 20)
+
 	_ptap(piano, step * 2, 67)
 	var placed: NoteData = _pnote(pat, piano_ch, step * 2, 67)
 	_check(placed != null and placed.length == step, "空いた所をタップすると 1 ステップのノートを置く")

@@ -13,6 +13,7 @@ extends Control
 ##     ノートをドラッグ     : 選んだノートをまとめて動かす（選んでいないノートならそれだけ）
 ##     削除・複製           : delete_selection() / duplicate_selection()（画面のボタンから）
 ##   2 本指                : どちらのモードでも表示を動かす・ピンチで横の拡大縮小
+##   左の鍵盤             : 押すとその音を鳴らし、横一列を光らせる。上下にドラッグすると表示を上下に動かす（どのモードでも）
 ##   上の帯（試聴の帯）     : 触った位置で鳴っている和音（選んでいるチャンネルのノート）を鳴らす。横になぞると動かしながら聴ける（PC 版の Alt+クリック）
 ##
 ## 1 本指の操作はマウスのイベント（タッチから作られる）で扱う。PC でもそのまま動く。
@@ -22,7 +23,7 @@ signal view_changed
 signal selection_changed
 
 enum Mode { DRAW, PAN, SELECT }
-enum Drag { NONE, CREATE, MOVE, RESIZE, PAN, CHORD, SELECT_BOX, MOVE_SELECTION }
+enum Drag { NONE, CREATE, MOVE, RESIZE, PAN, CHORD, SELECT_BOX, MOVE_SELECTION, KEYS }
 
 const KEY_W := 64.0
 const RULER_H := 30.0 ## 上の試聴の帯（小節番号）
@@ -56,6 +57,7 @@ var _playhead := -1.0
 var _chord_tick := -1.0 ## 試聴の帯で聴いている位置
 var _chord_notes: Array[NoteData] = []
 var _box_end := Vector2.ZERO
+var held_key := -1 ## 鍵盤で押している音（横一列を光らせる）
 var _sel_old: Array = [] ## MOVE_SELECTION: 動かす前の note_state
 
 
@@ -205,6 +207,9 @@ func _draw() -> void:
 		draw_rect(Rect2(KEY_W, y, g.size.x, ROW_H), Color(0.15, 0.16, 0.19) if black else Color(0.19, 0.2, 0.24))
 		draw_line(Vector2(KEY_W, y + ROW_H), Vector2(size.x, y + ROW_H), Color(0, 0, 0, 0.35))
 
+	if held_key >= 0:
+		draw_rect(Rect2(KEY_W, key_to_y(held_key), g.size.x, ROW_H), Color(AppTheme.ACCENT, 0.22)) # 押している鍵盤の横一列
+
 	# 拍・小節の線とパターンの外
 	var end_x := tick_to_x(_pattern_ticks())
 	if end_x < size.x:
@@ -268,7 +273,10 @@ func _draw() -> void:
 		if y + ROW_H <= RULER_H:
 			continue
 		var black := [1, 3, 6, 8, 10].has(k % 12)
-		draw_rect(Rect2(0, y + 1, KEY_W - 2, ROW_H - 2), Color(0.12, 0.12, 0.14) if black else Color(0.82, 0.83, 0.86))
+		var key_col := Color(0.12, 0.12, 0.14) if black else Color(0.82, 0.83, 0.86)
+		if k == held_key:
+			key_col = AppTheme.ACCENT
+		draw_rect(Rect2(0, y + 1, KEY_W - 2, ROW_H - 2), key_col)
 		var label := _key_label(k)
 		if label != "":
 			draw_string(font, Vector2(4, y + ROW_H * 0.5 + 5), label, HORIZONTAL_ALIGNMENT_LEFT, KEY_W - 6, 12,
@@ -340,17 +348,20 @@ func _begin(p_pos: Vector2) -> void:
 			_drag = Drag.CHORD # 試聴の帯はどちらのモードでも和音を聴く
 			audition_chord(x_to_tick(p_pos.x))
 		return
+	if p_pos.x < KEY_W:
+		_drag = Drag.KEYS # 鍵盤: 押すと鳴らし、上下にドラッグすると表示を動かす
+		held_key = y_to_key(p_pos.y)
+		if channel():
+			AudioEngine.preview_channel(channel(), held_key)
+		queue_redraw()
+		return
 	if mode == Mode.PAN:
 		_drag = Drag.PAN
 		return
-	if mode == Mode.SELECT and p_pos.x >= KEY_W:
+	if mode == Mode.SELECT:
 		_note = note_at(p_pos)
 		_box_end = p_pos
 		_drag = Drag.MOVE_SELECTION if _note else Drag.SELECT_BOX
-		return
-	if p_pos.x < KEY_W:
-		if channel():
-			AudioEngine.preview_channel(channel(), y_to_key(p_pos.y))
 		return
 	var pat := pattern()
 	var ch := channel()
@@ -379,6 +390,12 @@ func _on_mouse_motion(mm: InputEventMouseMotion) -> void:
 	if mm.position.distance_to(_press_pos) > TAP_SLOP:
 		_moved = true
 	match _drag:
+		Drag.KEYS:
+			if _moved:
+				if held_key >= 0:
+					held_key = -1 # スクロールを始めたら光らせるのをやめる
+					AudioEngine.stop_preview()
+				set_scroll(scroll_x, scroll_y - mm.relative.y)
 		Drag.SELECT_BOX:
 			_box_end = mm.position
 			var box := Rect2(_press_pos, _box_end - _press_pos).abs()
@@ -450,6 +467,7 @@ func _end(_p_pos: Vector2) -> void:
 					[_note] as Array[NoteData], [_old], [ProjectMgr.note_state(_note)])
 	_drag = Drag.NONE
 	_note = null
+	held_key = -1
 	_sel_old.clear()
 	_chord_tick = -1.0
 	_chord_notes.clear()
@@ -565,6 +583,7 @@ func _cancel() -> void:
 			ProjectMgr.notify_notes_changed()
 	_drag = Drag.NONE
 	_note = null
+	held_key = -1
 	_sel_old.clear()
 	_chord_tick = -1.0
 	_chord_notes.clear()
