@@ -21,6 +21,7 @@ const RAIL_W := 64.0
 const LOGICAL_H := 420.0 ## PC で開いたときに、この高さになるよう拡大する（スマホの横向きに近い見た目で確かめるため）
 const SAMPLES_ROOT := "res://samples"
 const MOBILE_PACKS := ["musescore_general"] ## スマホ版で入れられる音源（オーケストラ・ギター・ベースの SFZ はまだスマホ版で選べないので出さない）
+const EXPORT_FORMATS := [["ogg", "OGG"], ["wav", "WAV"], ["mid", "MIDI"]]
 const PATTERN_BARS := [1, 2, 3, 4, 8, 16] ## パターンの長さの選択肢（小節）
 const SNAPS := [[1, "1/16"], [2, "1/8"], [4, "1/4"], [8, "1/2"], [16, "1 小節"]] ## ピアノロールの長さの単位（ステップ何個分か）
 
@@ -51,6 +52,7 @@ var _snap_index := 0
 var _toast: Label
 var _toast_tween: Tween
 var installer: SoundPackInstaller ## 音源のダウンロード（シートを閉じても続く）
+var exporting := false ## 書き出し中（二重に始めない）
 var _pack_rows := {} ## 開いている「音源の追加」シートの行（pack_id -> {status, progress, label, download, cancel, remove}）
 
 
@@ -765,6 +767,124 @@ func open_rename_channel() -> MobileSheet:
 
 
 # ------------------------------------------------------------
+# 書き出し
+# ------------------------------------------------------------
+
+## 曲（ソングの並び）を OGG / WAV / MIDI に書き出す。書いたファイルは「ほかのアプリで開く・共有」で渡せる
+func open_export() -> MobileSheet:
+	var s := _sheet("書き出し")
+	s.add_label("ソングの並び（曲全体）を書き出します。")
+	var formats := HBoxContainer.new()
+	formats.add_theme_constant_override("separation", 6)
+	var group := ButtonGroup.new()
+	for f in EXPORT_FORMATS:
+		var b := Button.new()
+		b.name = "Format_" + f[0]
+		b.text = f[1]
+		b.toggle_mode = true
+		b.button_group = group
+		b.button_pressed = f[0] == "ogg"
+		b.custom_minimum_size = Vector2(96, MobileSheet.ITEM_H)
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_color_override("font_pressed_color", AppTheme.ACCENT)
+		b.set_meta("format", f[0])
+		formats.add_child(b)
+	s.body.add_child(formats)
+	var edit := LineEdit.new()
+	edit.name = "NameEdit"
+	edit.text = _song_name() if not ProjectMgr.file_path.is_empty() else ProjectMgr.project.title
+	edit.custom_minimum_size.y = MobileSheet.ITEM_H
+	s.body.add_child(edit)
+	var status := s.add_label("")
+	status.name = "Status"
+	var progress := ProgressBar.new()
+	progress.name = "Progress"
+	progress.max_value = 1.0
+	progress.step = 0.0
+	progress.show_percentage = false
+	progress.custom_minimum_size.y = 14
+	progress.visible = false
+	s.body.add_child(progress)
+	var go := _sheet_button("書き出す", func() -> void: pass)
+	go.name = "ExportButton"
+	s.body.add_child(go)
+	go.pressed.connect(func() -> void:
+		var fmt: String = group.get_pressed_button().get_meta("format")
+		go.disabled = true
+		progress.visible = fmt != "mid"
+		var r: Dictionary = await export_song(fmt, edit.text, func(ratio: float) -> void:
+			if is_instance_valid(progress):
+				progress.value = ratio
+				status.text = "書き出し中... %d%%" % int(ratio * 100))
+		if not is_instance_valid(s):
+			return
+		go.disabled = false
+		progress.visible = false
+		status.text = ("書き出しました: %s" % r.path.get_file()) if r.ok else r.error
+		if r.ok:
+			_refresh_export_list(s))
+	var list_title := Label.new()
+	list_title.text = "書き出したファイル（タップでほかのアプリで開く・共有）"
+	list_title.add_theme_color_override("font_color", AppTheme.ACCENT)
+	s.body.add_child(list_title)
+	var list := VBoxContainer.new()
+	list.name = "ExportList"
+	list.add_theme_constant_override("separation", 6)
+	s.body.add_child(list)
+	_refresh_export_list(s)
+	return s
+
+
+func _refresh_export_list(p_sheet: MobileSheet) -> void:
+	var list: VBoxContainer = p_sheet.body.get_node("ExportList")
+	for c in list.get_children():
+		c.queue_free()
+	var files := MobileFiles.exports()
+	if files.is_empty():
+		var l := Label.new()
+		l.text = "まだありません"
+		l.add_theme_color_override("font_color", AppTheme.TEXT_DIM)
+		list.add_child(l)
+	for i in mini(files.size(), 10):
+		var f := files[i]
+		var date := Time.get_datetime_string_from_unix_time(FileAccess.get_modified_time(f), true).substr(0, 16)
+		list.add_child(_sheet_button("%s   %s" % [f.get_file(), date], share_file.bind(f)))
+
+
+## 曲を書き出す。p_progress(0..1) で進み具合を知らせる。{ok, path, error}
+func export_song(p_format: String, p_name: String, p_progress := Callable()) -> Dictionary:
+	if exporting:
+		return {"ok": false, "path": "", "error": "書き出し中です"}
+	var p := ProjectMgr.project
+	if not p.clips.any(func(c: ClipData) -> bool: return not c.is_automation()):
+		return {"ok": false, "path": "", "error": "ソングにパターンを並べてから書き出してください"}
+	var name := p_name.strip_edges() if not p_name.strip_edges().is_empty() else p.title
+	var path := MobileFiles.export_path(name, p_format)
+	if p_format == "mid":
+		var m := MidiWriter.write(p, path)
+		return {"ok": m.ok, "path": m.path, "error": m.get("error", "")}
+	exporting = true
+	AudioEngine.stop()
+	var renderer := SongRenderer.new(p)
+	while not renderer.step():
+		if p_progress.is_valid():
+			p_progress.call(renderer.progress())
+		await get_tree().process_frame
+	var r := AudioExporter.write(path, renderer.frames, AudioExporter.DEFAULT_QUALITY, p)
+	exporting = false
+	if r.ok:
+		_toast_text("書き出しました: " + path.get_file())
+	return {"ok": r.ok, "path": r.path, "error": r.error}
+
+
+## ほかのアプリで開く（Android は共有のしくみで音楽プレーヤーやファイル・ドライブなどに渡せる）
+func share_file(p_path: String) -> void:
+	var err := OS.shell_open(ProjectSettings.globalize_path(p_path))
+	if err != OK:
+		_toast_text("開けませんでした（%s）" % error_string(err))
+
+
+# ------------------------------------------------------------
 # 音源の追加（ダウンロード）
 # ------------------------------------------------------------
 
@@ -882,6 +1002,7 @@ func open_menu() -> MobileSheet:
 	s.add_button("開く...", _guard.bind(open_list))
 	s.add_button("保存", save)
 	s.add_button("名前を付けて保存...", open_save_as)
+	s.add_button("書き出し（OGG・WAV・MIDI）...", open_export)
 	s.add_button("音源の追加（GM 音源）...", open_sound_packs)
 	s.add_button("このアプリについて（バージョン・ライセンス）", open_about)
 	return s

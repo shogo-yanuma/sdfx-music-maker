@@ -6,6 +6,25 @@ extends RefCounted
 const EXT := "sfxproj"
 
 static var songs_dir := "user://songs/"
+static var exports_dir := "user://exports/" ## 書き出した OGG / WAV / MIDI
+
+
+## 書き出したファイルの一覧（新しいものから順）
+static func exports() -> PackedStringArray:
+	var dir := exports_dir.trim_suffix("/") + "/"
+	var files: Array = []
+	for f in DirAccess.get_files_at(dir):
+		if f.get_extension().to_lower() in ["ogg", "wav", "mid"]:
+			files.append(dir + f)
+	files.sort_custom(func(a: String, b: String) -> bool:
+		return FileAccess.get_modified_time(a) > FileAccess.get_modified_time(b))
+	return PackedStringArray(files)
+
+
+## 書き出し先のパス（名前に使えない文字は _ にする）
+static func export_path(p_name: String, p_ext: String) -> String:
+	DirAccess.make_dir_recursive_absolute(exports_dir)
+	return exports_dir.trim_suffix("/") + "/" + AudioExporter.safe_name(p_name) + "." + p_ext
 
 
 ## 曲のファイルの一覧（新しく保存したものから順）

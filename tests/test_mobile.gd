@@ -14,6 +14,10 @@ func _run() -> void:
 	TestUtil.isolate_settings()
 	MobileFiles.songs_dir = "res://tests/out/mobile_songs/" # 本物の user://songs を触らない
 	SoundPacks.user_root = "res://tests/out/mobile_no_packs/" # 本物の音源（GM など）が入っていても使わない
+	MobileFiles.exports_dir = "res://tests/out/mobile_exports/"
+	DirAccess.make_dir_recursive_absolute(MobileFiles.exports_dir)
+	for f in DirAccess.get_files_at(MobileFiles.exports_dir):
+		DirAccess.remove_absolute(MobileFiles.exports_dir + f)
 	DirAccess.make_dir_recursive_absolute(MobileFiles.songs_dir)
 	for f in DirAccess.get_files_at(MobileFiles.songs_dir):
 		DirAccess.remove_absolute(MobileFiles.songs_dir + f)
@@ -34,6 +38,7 @@ func _run() -> void:
 	await _test_channels()
 	await _test_song()
 	await _test_packs()
+	await _test_export()
 
 
 func _test_layout() -> void:
@@ -547,6 +552,32 @@ func _test_packs() -> void:
 	var lic: TextEdit = about.find_child("LicenseText", true, false)
 	_check(lic != null and lic.text.contains("MuseScore") and lic.text.contains("Godot Engine") and lic.text.contains("libvorbis"), "このアプリについて: ライセンスを見られる")
 	about.close()
+
+
+func _test_export() -> void:
+	print("[export] 書き出し（OGG・WAV・MIDI）")
+	pm.new_project()
+	await process_frame
+	var s = main.open_export()
+	_check(s.find_child("Format_ogg", true, false).button_pressed and s.find_child("ExportList", true, false) != null, "書き出しのシート（既定は OGG）")
+	s.find_child("Format_wav", true, false).button_pressed = true
+	s.find_child("NameEdit", true, false).text = "テスト書き出し"
+	s.find_child("ExportButton", true, false).pressed.emit()
+	await process_frame
+	await _wait_until(func() -> bool: return not main.exporting)
+	await process_frame
+	var wav := MobileFiles.export_path("テスト書き出し", "wav")
+	_check(FileAccess.file_exists(wav) and FileAccess.get_file_as_bytes(wav).size() > 44100, "WAV に書き出す (%d バイト)" % FileAccess.get_file_as_bytes(wav).size())
+	_check(s.find_child("Status", true, false).text.contains("書き出しました") and s.find_child("ExportList", true, false).get_children().any(func(b: Node) -> bool: return b is Button and b.text.begins_with("テスト書き出し.wav")), "書き出したファイルが一覧に出る")
+	s.close()
+	var r: Dictionary = await main.export_song("ogg", "テスト書き出し")
+	_check(r.ok and r.path.ends_with(".ogg") and FileAccess.get_file_as_bytes(r.path).slice(0, 4).get_string_from_ascii() == "OggS", "OGG に書き出す")
+	var m: Dictionary = await main.export_song("mid", "テスト書き出し")
+	_check(m.ok and MidiFile.load_file(m.path).note_count() > 0, "MIDI に書き出す")
+	_check(MobileFiles.exports().size() == 3, "書き出したファイルの一覧 (%d)" % MobileFiles.exports().size())
+	pm.edit_clips("全部消す", [] as Array[ClipData], pm.project.clips.duplicate())
+	var e: Dictionary = await main.export_song("ogg", "空")
+	_check(not e.ok and e.error.contains("パターンを並べて"), "ソングが空なら書き出さずに知らせる")
 
 
 # ------------------------------------------------------------
