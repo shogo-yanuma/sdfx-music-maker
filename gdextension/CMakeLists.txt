@@ -64,6 +64,11 @@ set_target_properties(sfx_engine PROPERTIES
     PREFIX ""
 )
 
+# Android は .so の名前が lib で始まらないと APK に入れられない（Godot の書き出しが拒否する）
+if(ANDROID)
+    set_target_properties(sfx_engine PROPERTIES PREFIX "lib")
+endif()
+
 # ソースは UTF-8（エフェクト名などの日本語の文字列リテラルを含む）
 if(MSVC)
     target_compile_options(sfx_engine PRIVATE /utf-8)

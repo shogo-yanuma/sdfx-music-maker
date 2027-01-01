@@ -28,6 +28,12 @@ SDFX Music Maker — デスクトップの汎用 DAW（Godot 4.8 ＋ C++ GDExten
   4.8 の新しい API が必要になったら 4.8 に上げる（同梱の extension_api-4-8.json がある。`compatibility_minimum` も 4.8 に）
 - libogg / libvorbis: submodule（`gdextension/thirdparty/`、リリースタグに固定）。libvorbis は CMake を使わずソースを直接ビルド
 - 開発用 DLL（`build_engine.sh` の debug）は RelWithDebInfo で最適化している（Debug だとシンセの再生・書き出しが重い）
+- Android（2027-01-01 に試作を始めた。スマホ用の画面は同じリポジトリに別のシーンとして作る方針）:
+  `tools/build_engine.sh android [debug|release]` で NDK（SDK の `ndk/` のいちばん新しい版）と SDK 付属の ninja を使い、実機の arm64 とエミュレーターの x86_64 を作る。
+  **Android の .so は名前が `lib` で始まらないと書き出しに入らない**（`libsfx_engine.android.<target>.<arch>.so`。CMakeLists.txt で PREFIX を変えている）。
+  書き出しのプリセットは「Android」（`dist/android/`）。Android の書き出しには `textures/vram_compression/import_etc2_astc` が要る。
+  Godot の Android は MIDI 入力に対応していない（`LiveInput.rescan_midi` がエラーを出すだけで動く）。
+  エミュレーターは `%LOCALAPPDATA%\Android\Sdk\emulator\emulator -avd <名前>`、入れるのは `adb install -r`。CPU の重さと音の遅れは実機でしか測れない
 
 ## ビルドと検証
 
