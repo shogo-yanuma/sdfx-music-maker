@@ -29,6 +29,7 @@ func _run() -> void:
 	await _test_piano()
 	await _test_files()
 	await _test_channels()
+	await _test_song()
 
 
 func _test_layout() -> void:
@@ -153,12 +154,12 @@ func _test_piano() -> void:
 	var before: int = count.call()
 	var sx: float = piano.scroll_x
 	var sy: float = piano.scroll_y
-	main.pan_button.pressed.emit()
+	main.pan_button.button_pressed = true
 	_pmouse(piano, true, _ppos(piano, step * 10, 60))
 	_pmove(piano, _ppos(piano, step * 10, 60) + Vector2(-40, 30))
 	_pmouse(piano, false, _ppos(piano, step * 10, 60) + Vector2(-40, 30))
 	_check(count.call() == before and (piano.scroll_x != sx or piano.scroll_y != sy), "✋ 動かす ではドラッグで表示が動き、ノートは置かない")
-	main.draw_button.pressed.emit()
+	main.draw_button.button_pressed = true
 	_check(piano.mode == 0, "✏ 書く に戻す")
 
 	# 2 本指: 1 本目で置きかけたノートは取り消し、表示を動かす
@@ -199,11 +200,46 @@ func _test_piano() -> void:
 	_check(piano._chord_notes.has(long) and piano._chord_notes.size() == 1, "なぞると、その位置で鳴っている音に変わる")
 	_pmouse(piano, false, rx.call(step * 4 + 1))
 	_check(piano._chord_tick < 0 and piano._chord_notes.is_empty() and count.call() == c0, "離すと終わり、ノートは増えない")
-	main.pan_button.pressed.emit()
+	main.pan_button.button_pressed = true
 	_pmouse(piano, true, rx.call(step * 13))
 	_check(piano._chord_notes.size() == 3, "✋ 動かす のときも帯で聴ける")
 	_pmouse(piano, false, rx.call(step * 13))
-	main.draw_button.pressed.emit()
+	main.draw_button.button_pressed = true
+
+	# 選択: ✏ 書く をもう一度押すとオフ（✋ もオフ）になり、タップで選ぶ
+	main.draw_button.button_pressed = false
+	_check(piano.mode == 2 and not main.pan_button.button_pressed, "✏ 書く をもう一度押すとオフになり、選択になる")
+	_check(main.piano_delete_button.disabled and main.piano_dup_button.disabled, "何も選んでいなければ削除・複製は押せない")
+	var tap := func(t: int, k: int) -> void:
+		_pmouse(piano, true, _ppos(piano, t, k))
+		_pmouse(piano, false, _ppos(piano, t, k))
+	tap.call(chord[0].tick, 60)
+	_check(piano.selection == [chord[0]] and count.call() == c0 and not main.piano_delete_button.disabled, "ノートをタップすると選ぶ（消さない）")
+	tap.call(chord[1].tick, 64)
+	_check(piano.selection.size() == 2, "続けてタップすると複数選べる")
+	tap.call(chord[0].tick, 60)
+	_check(piano.selection == [chord[1]], "選んだノートをもう一度タップすると外す")
+	tap.call(step * 30, 50)
+	_check(piano.selection.is_empty(), "空いた所をタップすると選択を外す")
+	_pmouse(piano, true, _ppos(piano, step * 11, 69))
+	_pmove(piano, _ppos(piano, step * 13, 59))
+	_pmouse(piano, false, _ppos(piano, step * 13, 59))
+	_check(piano.selection.size() == 3 and chord.all(func(n: NoteData) -> bool: return piano.selection.has(n)), "空いた所をドラッグすると囲んで選ぶ (%d)" % piano.selection.size())
+	_pmouse(piano, true, _ppos(piano, chord[0].tick, 60))
+	_pmove(piano, _ppos(piano, chord[0].tick + step * 2, 61))
+	_pmouse(piano, false, _ppos(piano, chord[0].tick + step * 2, 61))
+	_check(chord[0].tick == step * 14 and chord[0].key == 61 and chord[2].key == 68 and chord[2].tick == step * 14, "選んだノートをまとめて動かす")
+	um.undo()
+	_check(chord[0].tick == step * 12 and chord[0].key == 60 and chord[2].key == 67, "まとめて動かしたのを Undo で戻す")
+	main.piano_dup_button.pressed.emit()
+	_check(count.call() == c0 + 3 and piano.selection.size() == 3 and piano.selection[0].tick == step * 16 and not chord.has(piano.selection[0]), "複製は選んだ範囲のすぐ後ろに置き、複製したほうを選ぶ")
+	main.piano_delete_button.pressed.emit()
+	_check(count.call() == c0 and piano.selection.is_empty(), "削除で選んだノートを消す")
+	tap.call(chord[0].tick, 60)
+	main.pan_button.button_pressed = true
+	_check(piano.mode == 1 and not main.draw_button.button_pressed and piano.selection.is_empty(), "✋ 動かす をオンにすると ✏ はオフ、選択は外れる")
+	main.draw_button.button_pressed = true
+	_check(piano.mode == 0 and not main.pan_button.button_pressed, "✏ 書く に戻す")
 
 	main.snap_button.pressed.emit()
 	_check(piano.snap_ticks == step * 2 and main.snap_button.text == "1/8", "長さの単位を 1/8 にする")
@@ -315,6 +351,107 @@ func _test_channels() -> void:
 	_check(not pm.project.channels.has(sample_ch), "削除")
 	um.undo()
 	_check(pm.project.channels.has(sample_ch), "削除を Undo で戻す")
+
+
+func _test_song() -> void:
+	print("[song] ソング（プレイリスト）")
+	pm.new_project()
+	await process_frame
+	main.screen_buttons[2].pressed.emit()
+	await process_frame
+	var pl = main.playlist
+	var p: SongProject = pm.project
+	var bar: int = p.ticks_per_bar()
+	_check(main.screen == 2 and pl.is_visible_in_tree() and engine.play_mode == engine.PlayMode.SONG, "ソングに切り替えると、▶ は曲全体（SONG）を鳴らす")
+	pl.set_scroll(0, 0)
+	var pos := func(t: int, tr: int) -> Vector2: return Vector2(pl.tick_to_x(t) + 10, pl.track_to_y(tr) + pl.TRACK_H * 0.5)
+	var find := func(t: int, tr: int) -> ClipData:
+		for c in p.clips:
+			if c.start_tick == t and c.track == tr:
+				return c
+		return null
+	var n0: int = p.clips.size()
+	_pmouse(pl, true, pos.call(bar * 2 + 30, 1))
+	_pmouse(pl, false, pos.call(bar * 2 + 30, 1))
+	var placed: ClipData = find.call(bar * 2, 1)
+	_check(placed != null and placed.pattern_id == pm.current_pattern_id and p.clips.size() == n0 + 1, "空いた所をタップすると、選んでいるパターンを小節の頭に置く")
+	_pmouse(pl, true, pos.call(bar * 2 + 30, 1))
+	_pmouse(pl, false, pos.call(bar * 2 + 30, 1))
+	_check(find.call(bar * 2, 1) == null, "クリップをタップすると消す")
+	um.undo()
+	_check(find.call(bar * 2, 1) == placed, "Undo で戻る")
+
+	_pmouse(pl, true, pos.call(bar * 2 + 30, 1))
+	_pmove(pl, pos.call(bar * 4 + 30, 2))
+	_pmouse(pl, false, pos.call(bar * 4 + 30, 2))
+	_check(placed.start_tick == bar * 4 and placed.track == 2, "ドラッグで動かす（ほかのトラックへも）")
+	var grip := Vector2(pl.clip_rect(placed).end.x - 4, pl.clip_rect(placed).get_center().y)
+	_pmouse(pl, true, grip)
+	_pmove(pl, grip + Vector2(pl.zoom_x * bar * 2, 0))
+	_pmouse(pl, false, grip + Vector2(pl.zoom_x * bar * 2, 0))
+	_check(placed.effective_length(p) == bar * 3, "右端をつかむと長さを変える（繰り返して鳴る） (%d)" % placed.effective_length(p))
+	um.undo()
+	um.undo()
+	_check(placed.start_tick == bar * 2 and placed.track == 1 and placed.effective_length(p) == bar, "長さと移動を Undo で戻す")
+
+	_pmouse(pl, true, Vector2(pl.tick_to_x(bar * 3) + 5, pl.RULER_H * 0.5))
+	_pmouse(pl, false, Vector2(pl.tick_to_x(bar * 3) + 5, pl.RULER_H * 0.5))
+	_check(engine.song_start_tick == bar * 3, "上の帯を触ると、そこから再生する位置にする")
+	engine.set_song_start(0)
+
+	_pmouse(pl, true, Vector2(20, pl.track_to_y(0) + 10))
+	_pmouse(pl, false, Vector2(20, pl.track_to_y(0) + 10))
+	_check(p.is_track_muted(0), "トラック名をタップでミュート")
+	um.undo()
+	var tracks: int = p.track_count
+	pl.set_scroll(0, 99999)
+	_pmouse(pl, true, Vector2(20, pl.track_to_y(tracks) + 10))
+	_pmouse(pl, false, Vector2(20, pl.track_to_y(tracks) + 10))
+	_check(p.track_count == tracks + 1, "いちばん下の + でトラックを足す")
+	um.undo()
+	pl.set_scroll(0, 0)
+
+	main.song_pan_button.button_pressed = true
+	var count: int = p.clips.size()
+	_pmouse(pl, true, pos.call(bar * 6, 0))
+	_pmove(pl, pos.call(bar * 6, 0) + Vector2(-60, 0))
+	_pmouse(pl, false, pos.call(bar * 6, 0) + Vector2(-60, 0))
+	_check(p.clips.size() == count, "✋ 動かす では置かない")
+	main.song_draw_button.button_pressed = true
+	# 選択（✏ 置く をオフ）
+	main.song_draw_button.button_pressed = false
+	_check(pl.mode == 2, "✏ 置く をオフにすると選択")
+	var first: ClipData = find.call(0, 0)
+	_pmouse(pl, true, pos.call(bar * 2 + 30, 1))
+	_pmouse(pl, false, pos.call(bar * 2 + 30, 1))
+	_check(pl.selection == [placed] and p.clips.has(placed) and pm.current_pattern_id == placed.pattern_id and not main.song_delete_button.disabled, "クリップをタップすると選び（消さない）、そのパターンを開く")
+	_pmouse(pl, true, pos.call(bar * 5, 3))
+	_pmove(pl, pos.call(bar * 0, 0) + Vector2(10, 0))
+	_pmouse(pl, false, pos.call(bar * 0, 0) + Vector2(10, 0))
+	_check(pl.selection.size() == 2 and pl.selection.has(first) and pl.selection.has(placed), "囲んで選ぶ (%d)" % pl.selection.size())
+	_pmouse(pl, true, pos.call(bar * 2 + 30, 1))
+	_pmove(pl, pos.call(bar * 3 + 30, 2))
+	_pmouse(pl, false, pos.call(bar * 3 + 30, 2))
+	_check(first.start_tick == bar and first.track == 1 and placed.start_tick == bar * 3 and placed.track == 2, "選んだクリップをまとめて動かす")
+	um.undo()
+	_check(first.start_tick == 0 and placed.start_tick == bar * 2, "Undo で戻る")
+	var c1: int = p.clips.size()
+	main.song_dup_button.pressed.emit()
+	_check(p.clips.size() == c1 + 2 and pl.selection.size() == 2 and find.call(bar * 3, 0) != null and find.call(bar * 5, 1) != null, "複製は選んだ範囲のすぐ後ろ")
+	main.song_delete_button.pressed.emit()
+	_check(p.clips.size() == c1 and pl.selection.is_empty(), "削除で選んだクリップを消す")
+	main.song_draw_button.button_pressed = true
+
+	main.song_snap_button.pressed.emit()
+	_check(pl.snap_ticks == p.ticks_per_beat() and main.song_snap_button.text == "1 拍", "置く単位を 1 拍にする")
+	main.song_snap_button.pressed.emit()
+
+	main.play_button.pressed.emit()
+	_check(engine.is_playing() and engine.play_mode == engine.PlayMode.SONG, "ソングで ▶ を押すと曲を再生する")
+	main.play_button.pressed.emit()
+	main.screen_buttons[0].pressed.emit()
+	_check(engine.play_mode == engine.PlayMode.PATTERN, "ステップに戻すとパターンだけを鳴らす")
+	await process_frame
 
 
 # ------------------------------------------------------------

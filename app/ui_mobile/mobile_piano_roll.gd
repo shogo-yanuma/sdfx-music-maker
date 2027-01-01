@@ -7,6 +7,11 @@ extends Control
 ##     ノートをタップ       : 消す
 ##     ノートをドラッグ     : 動かす（時間と音の高さ）。右端をつかむと長さを変える
 ##   ✋ 動かす（mode = PAN）: 1 本指のドラッグで表示を動かす
+##   選択（mode = SELECT。✏ も ✋ もオフ）
+##     ノートをタップ       : 選ぶ／外す（続けてタップすると複数選べる）。空いた所のタップで選択を外す
+##     空いた所をドラッグ   : 四角で囲んで選ぶ
+##     ノートをドラッグ     : 選んだノートをまとめて動かす（選んでいないノートならそれだけ）
+##     削除・複製           : delete_selection() / duplicate_selection()（画面のボタンから）
 ##   2 本指                : どちらのモードでも表示を動かす・ピンチで横の拡大縮小
 ##   上の帯（試聴の帯）     : 触った位置で鳴っている和音（選んでいるチャンネルのノート）を鳴らす。横になぞると動かしながら聴ける（PC 版の Alt+クリック）
 ##
@@ -14,9 +19,10 @@ extends Control
 ## 2 本指目が触れたら、1 本指でしていた操作は取り消して表示の移動に切り替える。
 
 signal view_changed
+signal selection_changed
 
-enum Mode { DRAW, PAN }
-enum Drag { NONE, CREATE, MOVE, RESIZE, PAN, CHORD }
+enum Mode { DRAW, PAN, SELECT }
+enum Drag { NONE, CREATE, MOVE, RESIZE, PAN, CHORD, SELECT_BOX, MOVE_SELECTION }
 
 const KEY_W := 64.0
 const RULER_H := 30.0 ## 上の試聴の帯（小節番号）
@@ -26,7 +32,12 @@ const TAP_SLOP := 8.0 ## これより動かなければタップ
 const MIN_ZOOM := 0.05
 const MAX_ZOOM := 3.0
 
-var mode := Mode.DRAW
+var mode := Mode.DRAW:
+	set(v):
+		mode = v
+		if mode != Mode.SELECT:
+			clear_selection()
+var selection: Array[NoteData] = []
 var zoom_x := 0.3 ## 1 tick あたりの幅（_ready で 1 ステップ ≒ 30 にする）
 var scroll_x := 0.0
 var scroll_y := 0.0
@@ -44,6 +55,8 @@ var _pinch_dist := 0.0
 var _playhead := -1.0
 var _chord_tick := -1.0 ## 試聴の帯で聴いている位置
 var _chord_notes: Array[NoteData] = []
+var _box_end := Vector2.ZERO
+var _sel_old: Array = [] ## MOVE_SELECTION: 動かす前の note_state
 
 
 func _ready() -> void:
@@ -53,10 +66,13 @@ func _ready() -> void:
 	snap_ticks = ProjectMgr.project.ticks_per_step()
 	last_length = snap_ticks
 	zoom_x = 30.0 / snap_ticks
-	ProjectMgr.project_changed.connect(func(_k: StringName) -> void: queue_redraw())
-	ProjectMgr.current_pattern_changed.connect(queue_redraw)
-	ProjectMgr.selected_channel_changed.connect(queue_redraw)
+	ProjectMgr.project_changed.connect(func(_k: StringName) -> void:
+		_prune_selection()
+		queue_redraw())
+	ProjectMgr.current_pattern_changed.connect(clear_selection)
+	ProjectMgr.selected_channel_changed.connect(clear_selection)
 	ProjectMgr.project_replaced.connect(func() -> void:
+		clear_selection()
 		snap_ticks = ProjectMgr.project.ticks_per_step()
 		center_on_notes())
 	resized.connect(_clamp_scroll)
@@ -211,6 +227,8 @@ func _draw() -> void:
 			continue
 		var c := base.lerp(Color.WHITE, 0.15) if n == _note else base
 		draw_rect(r.grow(-1), c.darkened(0.35 * (1.0 - n.velocity)))
+		if selection.has(n):
+			draw_rect(r.grow(-1), Color.WHITE, false, 2.0)
 		draw_rect(Rect2(r.end.x - 4, r.position.y + 3, 2, r.size.y - 6), Color(0, 0, 0, 0.35)) # 右端（長さを変える所）の目印
 
 	if _playhead >= 0.0:
@@ -218,6 +236,10 @@ func _draw() -> void:
 		if px >= KEY_W:
 			draw_line(Vector2(px, 0), Vector2(px, size.y), Color(1, 1, 1, 0.7), 2.0)
 
+	if _drag == Drag.SELECT_BOX:
+		var box := Rect2(_press_pos, _box_end - _press_pos).abs()
+		draw_rect(box, Color(AppTheme.ACCENT, 0.15))
+		draw_rect(box, AppTheme.ACCENT, false, 1.0)
 	if _chord_tick >= 0.0:
 		var cx := tick_to_x(_chord_tick)
 		draw_line(Vector2(cx, RULER_H), Vector2(cx, size.y), Color(AppTheme.ACCENT, 0.8), 2.0)
@@ -321,6 +343,11 @@ func _begin(p_pos: Vector2) -> void:
 	if mode == Mode.PAN:
 		_drag = Drag.PAN
 		return
+	if mode == Mode.SELECT and p_pos.x >= KEY_W:
+		_note = note_at(p_pos)
+		_box_end = p_pos
+		_drag = Drag.MOVE_SELECTION if _note else Drag.SELECT_BOX
+		return
 	if p_pos.x < KEY_W:
 		if channel():
 			AudioEngine.preview_channel(channel(), y_to_key(p_pos.y))
@@ -352,6 +379,22 @@ func _on_mouse_motion(mm: InputEventMouseMotion) -> void:
 	if mm.position.distance_to(_press_pos) > TAP_SLOP:
 		_moved = true
 	match _drag:
+		Drag.SELECT_BOX:
+			_box_end = mm.position
+			var box := Rect2(_press_pos, _box_end - _press_pos).abs()
+			var sel: Array[NoteData] = []
+			for n in notes():
+				if box.intersects(note_rect(n)):
+					sel.append(n)
+			_set_selection(sel)
+		Drag.MOVE_SELECTION:
+			if not _moved:
+				return
+			if _sel_old.is_empty():
+				if not selection.has(_note):
+					_set_selection([_note] as Array[NoteData])
+				_sel_old = selection.map(ProjectMgr.note_state)
+			_move_selection(mm.position)
 		Drag.CHORD:
 			audition_chord(x_to_tick(mm.position.x))
 		Drag.PAN:
@@ -379,6 +422,21 @@ func _on_mouse_motion(mm: InputEventMouseMotion) -> void:
 func _end(_p_pos: Vector2) -> void:
 	var pat := pattern()
 	match _drag:
+		Drag.SELECT_BOX:
+			if not _moved:
+				clear_selection() # 空いた所のタップは選択を外す
+		Drag.MOVE_SELECTION:
+			if not _moved:
+				var sel := selection.duplicate()
+				if sel.has(_note):
+					sel.erase(_note)
+				else:
+					sel.append(_note)
+				_set_selection(sel)
+				if channel():
+					AudioEngine.preview_channel(channel(), _note.key)
+			elif not _sel_old.is_empty():
+				ProjectMgr.commit_note_states("ノートの移動", selection.duplicate(), _sel_old.duplicate(), selection.map(ProjectMgr.note_state))
 		Drag.CREATE:
 			last_length = _note.length
 			ProjectMgr.edit_notes("ノートの入力", pat, [_note] as Array[NoteData], [] as Array[NoteData], true)
@@ -392,9 +450,80 @@ func _end(_p_pos: Vector2) -> void:
 					[_note] as Array[NoteData], [_old], [ProjectMgr.note_state(_note)])
 	_drag = Drag.NONE
 	_note = null
+	_sel_old.clear()
 	_chord_tick = -1.0
 	_chord_notes.clear()
 	queue_redraw()
+
+
+# ------------------------------------------------------------
+# 選択
+# ------------------------------------------------------------
+
+func _set_selection(p_notes: Array) -> void:
+	var sel: Array[NoteData] = []
+	sel.assign(p_notes)
+	selection = sel
+	selection_changed.emit()
+	queue_redraw()
+
+
+func clear_selection() -> void:
+	if selection.is_empty():
+		return
+	_set_selection([])
+
+
+## 消えたノート（Undo・チャンネルの削除など）を選択から外す
+func _prune_selection() -> void:
+	var list := notes()
+	var kept := selection.filter(func(n: NoteData) -> bool: return list.has(n))
+	if kept.size() != selection.size():
+		_set_selection(kept)
+
+
+## 選んだノートを、押した所からの差だけ動かす（時間はスナップ、音の高さは 0..127 に収める）
+func _move_selection(p_pos: Vector2) -> void:
+	var dt := snap_round(x_to_tick(p_pos.x) - x_to_tick(_press_pos.x))
+	var dk := y_to_key(p_pos.y) - y_to_key(_press_pos.y)
+	for st in _sel_old:
+		dt = maxi(dt, -int(st.tick))
+		dk = clampi(dk, -int(st.key), 127 - int(st.key))
+	var key_changed := false
+	for i in selection.size():
+		var n := selection[i]
+		var st: Dictionary = _sel_old[i]
+		if n.key != st.key + dk:
+			key_changed = true
+		n.tick = st.tick + dt
+		n.key = st.key + dk
+	if key_changed and channel():
+		AudioEngine.preview_channel(channel(), _note.key)
+	ProjectMgr.notify_notes_changed()
+
+
+func delete_selection() -> void:
+	if selection.is_empty() or pattern() == null:
+		return
+	ProjectMgr.edit_notes("ノートの削除（%d）" % selection.size(), pattern(), [] as Array[NoteData], selection.duplicate())
+	clear_selection()
+
+
+## 選んだノートを、選んだ範囲のすぐ後ろ（スナップにそろえる）に複製して、複製したほうを選ぶ
+func duplicate_selection() -> void:
+	if selection.is_empty() or pattern() == null:
+		return
+	var first := selection[0].tick
+	var last := 0
+	for n in selection:
+		first = mini(first, n.tick)
+		last = maxi(last, n.end_tick())
+	var offset := maxi(snap_ticks, ceili(float(last - first) / snap_ticks) * snap_ticks)
+	var copies: Array[NoteData] = []
+	for n in selection:
+		copies.append(n.copy(n.tick + offset))
+	ProjectMgr.edit_notes("ノートの複製（%d）" % copies.size(), pattern(), copies, [] as Array[NoteData])
+	_set_selection(copies)
 
 
 ## p_tick で鳴っているノート（選んでいるチャンネル）
@@ -429,8 +558,14 @@ func _cancel() -> void:
 			for k in _old:
 				_note.set(k, _old[k])
 			ProjectMgr.notify_notes_changed()
+		Drag.MOVE_SELECTION:
+			for i in _sel_old.size():
+				for k in _sel_old[i]:
+					selection[i].set(k, _sel_old[i][k])
+			ProjectMgr.notify_notes_changed()
 	_drag = Drag.NONE
 	_note = null
+	_sel_old.clear()
 	_chord_tick = -1.0
 	_chord_notes.clear()
 	queue_redraw()

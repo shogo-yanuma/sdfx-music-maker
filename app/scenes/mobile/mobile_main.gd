@@ -6,11 +6,12 @@ extends Control
 ## │ス│ Kick   ■□□□ ■□□□ ■□□□ ■□□□                   │
 ## │ピ│ ...                                            │
 ##
-## 左の列で画面（ステップ / ピアノロール）を切り替え、≡ でメニュー（新規・開く・保存）。
+## 左の列で画面（ステップ / ピアノロール / ソング）を切り替え、≡ でメニュー（新規・開く・保存）。
+## ▶ はステップとピアノロールではパターンだけ（PAT）、ソングでは曲全体（SONG）を鳴らす。
 ## 曲は MobileFiles.songs_dir（user://songs/）に名前で保存する。アプリが裏に回る・閉じるときは自動で保存する。
 ## 大きさは「横向きで高さがおよそ 400」の論理座標にそろえる（スマホは画面の dpi、PC で開いたときはウィンドウの高さから倍率を決める）。
 
-enum Screen { STEPS, PIANO }
+enum Screen { STEPS, PIANO, SONG }
 
 const BAR_H := 48.0
 const SUB_H := 40.0
@@ -27,6 +28,14 @@ var pattern_label: Label
 var page_button: Button
 var rows: VBoxContainer
 var piano: MobilePianoRoll
+var playlist: MobilePlaylist
+var song_draw_button: Button
+var song_pan_button: Button
+var song_snap_button: Button
+var song_delete_button: Button
+var song_dup_button: Button
+var piano_delete_button: Button
+var piano_dup_button: Button
 var channel_label: Label
 var snap_button: Button
 var draw_button: Button
@@ -107,7 +116,7 @@ func _build() -> void:
 	var menu := _button("≡", RAIL_W, open_menu)
 	rail.add_child(menu)
 	var group := ButtonGroup.new()
-	for s in [[Screen.STEPS, "ステップ"], [Screen.PIANO, "ピアノ\nロール"]]:
+	for s in [[Screen.STEPS, "ステップ"], [Screen.PIANO, "ピアノ\nロール"], [Screen.SONG, "ソング"]]:
 		var b := _button(s[1], RAIL_W, show_screen.bind(s[0]))
 		b.custom_minimum_size.y = 64
 		b.toggle_mode = true
@@ -124,6 +133,7 @@ func _build() -> void:
 	root.add_child(_build_top_bar())
 	_screens.append(_build_steps_screen())
 	_screens.append(_build_piano_screen())
+	_screens.append(_build_song_screen())
 	for s in _screens:
 		s.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		root.add_child(s)
@@ -139,6 +149,7 @@ func _build() -> void:
 	add_child(_toast)
 
 	show_screen(Screen.STEPS)
+	_refresh_selection_buttons()
 	_refresh_transport()
 	_refresh_tempo()
 	_refresh_pattern()
@@ -201,30 +212,103 @@ func _build_piano_screen() -> Control:
 	sub.add_theme_constant_override("separation", 4)
 	v.add_child(sub)
 	sub.add_child(_sub_button("◀", 40, func() -> void: _step_channel(-1)))
-	channel_label = _value_label(110)
+	channel_label = _value_label(90)
 	channel_label.clip_text = true
 	sub.add_child(channel_label)
 	sub.add_child(_sub_button("▶", 40, func() -> void: _step_channel(1)))
 	sub.add_child(VSeparator.new())
-	var group := ButtonGroup.new()
-	draw_button = _sub_button("✏ 書く", 76, func() -> void: piano.mode = MobilePianoRoll.Mode.DRAW)
-	pan_button = _sub_button("✋ 動かす", 84, func() -> void: piano.mode = MobilePianoRoll.Mode.PAN)
-	for b in [draw_button, pan_button]:
-		b.toggle_mode = true
-		b.button_group = group
-		b.add_theme_color_override("font_pressed_color", AppTheme.ACCENT)
-		sub.add_child(b)
-	draw_button.button_pressed = true
+	var pair := _mode_buttons(sub, "✏ 書く", func() -> Control: return piano)
+	draw_button = pair[0]
+	pan_button = pair[1]
 	sub.add_child(VSeparator.new())
 	snap_button = _sub_button(SNAPS[0][1], 64, _next_snap)
 	snap_button.tooltip_text = "置くノートの長さと、動かす単位"
 	sub.add_child(snap_button)
 	sub.add_child(_sub_button("−", 40, func() -> void: piano.set_zoom(piano.zoom_x / 1.5, piano.KEY_W)))
 	sub.add_child(_sub_button("+", 40, func() -> void: piano.set_zoom(piano.zoom_x * 1.5, piano.KEY_W)))
+	sub.add_child(VSeparator.new())
+	piano_delete_button = _sub_button("削除", 56, func() -> void: piano.delete_selection())
+	piano_dup_button = _sub_button("複製", 56, func() -> void: piano.duplicate_selection())
+	sub.add_child(piano_delete_button)
+	sub.add_child(piano_dup_button)
 	piano = MobilePianoRoll.new()
 	piano.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	piano.selection_changed.connect(_refresh_selection_buttons)
 	v.add_child(piano)
 	return v
+
+
+## ✏ 書く（置く）と ✋ 動かす。押すたびにオン・オフが変わり、どちらか 1 つだけがオンになる。両方オフなら「選択」
+func _mode_buttons(p_sub: HBoxContainer, p_draw_text: String, p_view: Callable) -> Array:
+	var draw := _sub_button(p_draw_text, 76, func() -> void: pass)
+	var pan := _sub_button("✋ 動かす", 84, func() -> void: pass)
+	for b in [draw, pan]:
+		b.toggle_mode = true
+		b.add_theme_color_override("font_pressed_color", AppTheme.ACCENT)
+		b.tooltip_text = "もう一度押すとオフ（選択: タップで選ぶ・囲んで選ぶ・まとめて動かす）"
+		p_sub.add_child(b)
+	var apply := func() -> void:
+		var view: Control = p_view.call()
+		view.mode = 0 if draw.button_pressed else (1 if pan.button_pressed else 2) # Mode.DRAW / PAN / SELECT
+		_refresh_selection_buttons()
+	draw.toggled.connect(func(on: bool) -> void:
+		if on:
+			pan.set_pressed_no_signal(false)
+		apply.call())
+	pan.toggled.connect(func(on: bool) -> void:
+		if on:
+			draw.set_pressed_no_signal(false)
+		apply.call())
+	draw.set_pressed_no_signal(true)
+	return [draw, pan]
+
+
+## 削除・複製は選んでいるものがあるときだけ押せる
+func _refresh_selection_buttons() -> void:
+	if piano_delete_button:
+		var none: bool = piano == null or piano.selection.is_empty()
+		piano_delete_button.disabled = none
+		piano_dup_button.disabled = none
+	if song_delete_button:
+		var none: bool = playlist == null or playlist.selection.is_empty()
+		song_delete_button.disabled = none
+		song_dup_button.disabled = none
+
+
+func _build_song_screen() -> Control:
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	var sub := HBoxContainer.new()
+	sub.custom_minimum_size.y = SUB_H
+	sub.add_theme_constant_override("separation", 4)
+	v.add_child(sub)
+	var pair := _mode_buttons(sub, "✏ 置く", func() -> Control: return playlist)
+	song_draw_button = pair[0]
+	song_pan_button = pair[1]
+	sub.add_child(VSeparator.new())
+	song_snap_button = _sub_button("1 小節", 64, _next_song_snap)
+	sub.add_child(song_snap_button)
+	sub.add_child(_sub_button("−", 40, func() -> void: playlist.set_zoom(playlist.zoom_x / 1.5, playlist.HEADER_W)))
+	sub.add_child(_sub_button("+", 40, func() -> void: playlist.set_zoom(playlist.zoom_x * 1.5, playlist.HEADER_W)))
+	sub.add_child(VSeparator.new())
+	song_delete_button = _sub_button("削除", 56, func() -> void: playlist.delete_selection())
+	song_dup_button = _sub_button("複製", 56, func() -> void: playlist.duplicate_selection())
+	sub.add_child(song_delete_button)
+	sub.add_child(song_dup_button)
+	sub.add_child(_hint("✏ 置く: 上で選んでいるパターンを置く（タップで消す）。オフ: タップで選ぶ・囲んで選ぶ。帯を触るとそこから再生"))
+	playlist = MobilePlaylist.new()
+	playlist.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	playlist.selection_changed.connect(_refresh_selection_buttons)
+	v.add_child(playlist)
+	return v
+
+
+func _next_song_snap() -> void:
+	var p := ProjectMgr.project
+	var bar := p.ticks_per_bar()
+	playlist.snap_ticks = p.ticks_per_beat() if playlist.snap_ticks == bar else bar
+	song_snap_button.text = "1 拍" if playlist.snap_ticks != bar else "1 小節"
+	playlist.queue_redraw()
 
 
 func _button(p_text: String, p_w: float, p_action: Callable) -> Button:
@@ -267,6 +351,7 @@ func show_screen(p_screen: Screen) -> void:
 	for i in _screens.size():
 		_screens[i].visible = i == p_screen
 	screen_buttons[p_screen].set_pressed_no_signal(true)
+	AudioEngine.set_play_mode(AudioEngine.PlayMode.SONG if p_screen == Screen.SONG else AudioEngine.PlayMode.PATTERN)
 	if p_screen == Screen.PIANO:
 		piano.center_on_notes.call_deferred()
 
