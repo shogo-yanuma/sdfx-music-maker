@@ -186,6 +186,25 @@ func _test_piano() -> void:
 	touch.call(0, false, p1)
 	_check(count.call() == before, "指を離してもノートは増えない")
 
+	# 試聴の帯: 触った位置で鳴っている和音（選んでいるチャンネルのノート）を鳴らす
+	var chord: Array[NoteData] = []
+	for k in [60, 64, 67]:
+		chord.append(NoteData.create(piano_ch.id, step * 16 - step * 4, step * 4, k))
+	pm.edit_notes("和音", pat, chord, [] as Array[NoteData])
+	var c0: int = count.call()
+	var rx := func(t: int) -> Vector2: return Vector2(piano.tick_to_x(t) + 2, piano.RULER_H * 0.5)
+	_pmouse(piano, true, rx.call(step * 13))
+	_check(piano._chord_notes.size() == 3 and piano._chord_notes.all(func(n: NoteData) -> bool: return chord.has(n)), "帯を触ると、その位置の和音を鳴らす (%d 音)" % piano._chord_notes.size())
+	_pmove(piano, rx.call(step * 4 + 1))
+	_check(piano._chord_notes.has(long) and piano._chord_notes.size() == 1, "なぞると、その位置で鳴っている音に変わる")
+	_pmouse(piano, false, rx.call(step * 4 + 1))
+	_check(piano._chord_tick < 0 and piano._chord_notes.is_empty() and count.call() == c0, "離すと終わり、ノートは増えない")
+	main.pan_button.pressed.emit()
+	_pmouse(piano, true, rx.call(step * 13))
+	_check(piano._chord_notes.size() == 3, "✋ 動かす のときも帯で聴ける")
+	_pmouse(piano, false, rx.call(step * 13))
+	main.draw_button.pressed.emit()
+
 	main.snap_button.pressed.emit()
 	_check(piano.snap_ticks == step * 2 and main.snap_button.text == "1/8", "長さの単位を 1/8 にする")
 	var ch_before = pm.selected_channel()
