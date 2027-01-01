@@ -11,6 +11,7 @@ var engine
 func _run() -> void:
 	TestUtil.isolate_settings()
 	MobileFiles.songs_dir = "res://tests/out/mobile_songs/" # 本物の user://songs を触らない
+	SoundPacks.user_root = "res://tests/out/mobile_no_packs/" # 本物の音源（GM など）が入っていても使わない
 	DirAccess.make_dir_recursive_absolute(MobileFiles.songs_dir)
 	for f in DirAccess.get_files_at(MobileFiles.songs_dir):
 		DirAccess.remove_absolute(MobileFiles.songs_dir + f)
@@ -27,6 +28,7 @@ func _run() -> void:
 	await _test_play()
 	await _test_piano()
 	await _test_files()
+	await _test_channels()
 
 
 func _test_layout() -> void:
@@ -241,6 +243,59 @@ func _test_files() -> void:
 	pm.new_project()
 	main.open_last()
 	_check(pm.file_path == MobileFiles.path_for("曲 1"), "前回の曲（最近使ったもの）を開く")
+
+
+func _test_channels() -> void:
+	print("[channels] チャンネルの追加と編集")
+	pm.new_project()
+	await process_frame
+	var n0: int = pm.project.channels.size()
+	var s = main.open_add_channel()
+	_check(s.find_button("シンセ（プリセットから）") != null and s.find_button("GM 音源（ピアノ・ギター・ドラムセットなど）").disabled, "追加のシート（GM 音源が無ければ押せない）")
+	s.close()
+	var syn = main.open_add_synth()
+	var rows: Array = syn.body.get_children().filter(func(c: Node) -> bool: return c is HBoxContainer)
+	var presets := SynthCatalog.preset_names()
+	_check(rows.size() == presets.size(), "シンセのプリセットを全部並べる (%d)" % rows.size())
+	rows[1].get_child(1).pressed.emit() # ▶ 試聴（シートは閉じない）
+	_check(not syn.is_queued_for_deletion(), "▶ で試聴してもシートは閉じない")
+	rows[1].get_child(0).pressed.emit()
+	await process_frame
+	var added: ChannelData = pm.selected_channel()
+	_check(pm.project.channels.size() == n0 + 1 and added.is_synth() and main.step_rows().size() == n0 + 1, "選ぶとシンセのチャンネルを足して選ぶ (%s)" % added.name)
+	um.undo()
+	await process_frame
+	_check(pm.project.channels.size() == n0, "Undo で消える")
+
+	var root_sheet = main.open_add_sample(main.SAMPLES_ROOT)
+	var folders: Array = root_sheet.body.get_children().filter(func(c: Node) -> bool: return c is Button and c.text.begins_with("📁 ")).map(func(b: Button) -> String: return b.text.trim_prefix("📁 "))
+	_check(folders.has("kit_basic") and not folders.has("vsco2") and not folders.has("musescore_general"), "同梱サンプルのフォルダ（%s）" % ", ".join(folders))
+	root_sheet.close()
+	var kit = main.open_add_sample(main.SAMPLES_ROOT.path_join("kit_basic"))
+	var krows: Array = kit.body.get_children().filter(func(c: Node) -> bool: return c is HBoxContainer)
+	_check(krows.size() > 0 and kit.find_button("◀ 戻る") != null, "フォルダの中のサンプル (%d)" % krows.size())
+	krows[0].get_child(0).pressed.emit()
+	await process_frame
+	var sample_ch: ChannelData = pm.selected_channel()
+	_check(sample_ch.sample_path.begins_with("res://samples/kit_basic/") and pm.project.channels.size() == n0 + 1, "選ぶとサンプルのチャンネルを足す (%s)" % sample_ch.name)
+
+	var m = main.open_channel_menu()
+	m.find_button("名前の変更...").pressed.emit()
+	var rn = _top_sheet()
+	rn.find_child("NameEdit", true, false).text = "マイキック"
+	rn.find_button("決定").pressed.emit()
+	await process_frame
+	_check(sample_ch.name == "マイキック" and main._name_buttons()[-1].text == "マイキック", "名前を変える")
+	main.open_channel_menu().find_button("上へ移動").pressed.emit()
+	_check(pm.project.channels.find(sample_ch) == n0 - 1, "上へ移動")
+	main.open_channel_menu().find_button("複製").pressed.emit()
+	_check(pm.project.channels.size() == n0 + 2, "複製")
+	um.undo()
+	pm.select_channel(sample_ch.id)
+	main.open_channel_menu().find_button("削除（ノートも消えます・元に戻せます）").pressed.emit()
+	_check(not pm.project.channels.has(sample_ch), "削除")
+	um.undo()
+	_check(pm.project.channels.has(sample_ch), "削除を Undo で戻す")
 
 
 # ------------------------------------------------------------

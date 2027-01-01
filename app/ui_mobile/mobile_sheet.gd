@@ -84,6 +84,33 @@ func add_button(p_text: String, p_action: Callable, p_disabled := false) -> Butt
 	return b
 
 
+## 選ぶボタン（押すと閉じてから p_pick）と、その右の ▶ 試聴ボタン（閉じずに p_preview）の 1 行
+func add_row(p_text: String, p_pick: Callable, p_preview: Callable) -> Button:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	var b := Button.new()
+	b.text = p_text
+	b.custom_minimum_size.y = ITEM_H
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.focus_mode = Control.FOCUS_NONE
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.clip_text = true
+	b.pressed.connect(func() -> void:
+		close()
+		p_pick.call())
+	row.add_child(b)
+	var pv := Button.new()
+	pv.text = "▶"
+	pv.tooltip_text = "試聴"
+	pv.custom_minimum_size = Vector2(ITEM_H + 8, ITEM_H)
+	pv.focus_mode = Control.FOCUS_NONE
+	pv.add_theme_color_override("font_color", AppTheme.PLAY)
+	pv.pressed.connect(p_preview)
+	row.add_child(pv)
+	body.add_child(row)
+	return b
+
+
 func add_label(p_text: String) -> Label:
 	var l := Label.new()
 	l.text = p_text

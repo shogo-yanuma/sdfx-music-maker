@@ -18,6 +18,7 @@ const ROW_H := 46.0
 const NAME_W := 100.0
 const RAIL_W := 64.0
 const LOGICAL_H := 420.0 ## PC で開いたときに、この高さになるよう拡大する（スマホの横向きに近い見た目で確かめるため）
+const SAMPLES_ROOT := "res://samples"
 const SNAPS := [[1, "1/16"], [2, "1/8"], [4, "1/4"], [8, "1/2"], [16, "1 小節"]] ## ピアノロールの長さの単位（ステップ何個分か）
 
 var play_button: Button
@@ -174,9 +175,12 @@ func _build_steps_screen() -> Control:
 	var sub := HBoxContainer.new()
 	sub.custom_minimum_size.y = SUB_H
 	v.add_child(sub)
+	sub.add_theme_constant_override("separation", 4)
 	page_button = _button("1-16", 72, _next_page)
 	page_button.custom_minimum_size.y = SUB_H
 	sub.add_child(page_button)
+	sub.add_child(_sub_button("+ チャンネル", 110, open_add_channel))
+	sub.add_child(_sub_button("⋯ チャンネル", 110, open_channel_menu))
 	sub.add_child(_hint("マスをタップで置く／消す・横になぞると続けて。名前をタップでチャンネルを選んで試聴"))
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -436,6 +440,139 @@ func _next_snap() -> void:
 	piano.last_length = piano.snap_ticks
 	snap_button.text = SNAPS[_snap_index][1]
 	piano.queue_redraw()
+
+
+# ------------------------------------------------------------
+# チャンネルの追加・編集
+# ------------------------------------------------------------
+
+## チャンネルを追加する: シンセ・GM 音源・同梱サンプルから選ぶ（▶ で試聴してから選べる）
+func open_add_channel() -> MobileSheet:
+	var s := _sheet("チャンネルを追加")
+	s.add_button("シンセ（プリセットから）", open_add_synth)
+	s.add_button("GM 音源（ピアノ・ギター・ドラムセットなど）", open_add_gm, not GmCatalog.is_available())
+	if not GmCatalog.is_available():
+		s.add_label("GM 音源はまだ入っていません（スマホ版の音源の追加は準備中です）")
+	s.add_button("同梱のサンプル（ドラム・効果音など）", open_add_sample.bind(SAMPLES_ROOT))
+	return s
+
+
+func open_add_synth() -> MobileSheet:
+	var s := _sheet("シンセ")
+	s.add_button("◀ 戻る", open_add_channel)
+	for name in SynthCatalog.preset_names():
+		s.add_row(name, add_synth.bind(name), AudioEngine.preview_synth_preset.bind(name))
+	return s
+
+
+func add_synth(p_preset: String) -> void:
+	var ch := ProjectMgr.add_synth_channel(p_preset if p_preset != "初期化" else "Synth", p_preset)
+	AudioEngine.preview_channel(ch, 60, ProjectMgr.project.ppq)
+	_toast_text("追加しました: " + ch.name)
+
+
+func open_add_gm() -> MobileSheet:
+	var s := _sheet("GM 音源")
+	s.add_button("◀ 戻る", open_add_channel)
+	s.add_button("ドラムセット", open_add_gm_drums)
+	for f in GmCatalog.FAMILIES.size():
+		s.add_button(GmCatalog.FAMILIES[f], open_add_gm_family.bind(f))
+	return s
+
+
+func open_add_gm_family(p_family: int) -> MobileSheet:
+	var s := _sheet("GM 音源: " + GmCatalog.FAMILIES[p_family])
+	s.add_button("◀ 戻る", open_add_gm)
+	for i in 8:
+		var program := p_family * 8 + i
+		s.add_row(GmCatalog.program_name(program), add_gm.bind(0, program), _preview_gm.bind(0, program))
+	return s
+
+
+func open_add_gm_drums() -> MobileSheet:
+	var s := _sheet("GM 音源: ドラムセット")
+	s.add_button("◀ 戻る", open_add_gm)
+	for kit in GmCatalog.drum_kits():
+		s.add_row(kit[1], add_gm.bind(GmCatalog.DRUM_BANK, kit[0]), _preview_gm.bind(GmCatalog.DRUM_BANK, kit[0]))
+	return s
+
+
+func add_gm(p_bank: int, p_program: int) -> void:
+	var ch := ProjectMgr.add_gm_channel(p_bank, p_program)
+	AudioEngine.preview_channel(ch, GmCatalog.preview_key(p_bank, p_program), ProjectMgr.project.ppq)
+	_toast_text("追加しました: " + ch.name)
+
+
+func _preview_gm(p_bank: int, p_program: int) -> void:
+	AudioEngine.preview_gm_soon(p_bank, p_program) # 初めての楽器は読み込みに少しかかる
+
+
+## 同梱サンプルのフォルダ（res://samples/ の下。オーケストラ・ギター・ベース・GM 音源は除く）
+func open_add_sample(p_dir: String) -> MobileSheet:
+	var s := _sheet("サンプル: " + (p_dir.trim_prefix(SAMPLES_ROOT).trim_prefix("/") if p_dir != SAMPLES_ROOT else "同梱"))
+	s.add_button("◀ 戻る", open_add_channel if p_dir == SAMPLES_ROOT else open_add_sample.bind(p_dir.get_base_dir()))
+	var dir := DirAccess.open(p_dir)
+	if dir == null:
+		s.add_label("開けません: " + p_dir)
+		return s
+	for d in dir.get_directories():
+		var sub := p_dir.path_join(d)
+		if d.begins_with(".") or SfzInstrument.is_bundled_instrument_dir(sub) or d == GmCatalog.PACK_ID:
+			continue
+		s.add_button("📁 " + d, open_add_sample.bind(sub))
+	for f in dir.get_files():
+		if f.get_extension().to_lower() in ["wav", "flac"]:
+			var path := p_dir.path_join(f)
+			s.add_row(f.get_basename(), add_sample.bind(path), AudioEngine.preview_file.bind(path))
+	return s
+
+
+func add_sample(p_path: String) -> void:
+	var ch := ProjectMgr.add_channel(p_path.get_file().get_basename(), p_path)
+	AudioEngine.preview_channel(ch)
+	_toast_text("追加しました: " + ch.name)
+
+
+## 選んでいるチャンネルの名前の変更・並べ替え・複製・削除
+func open_channel_menu() -> MobileSheet:
+	var ch := ProjectMgr.selected_channel()
+	var s := _sheet("チャンネル: " + (ch.name if ch else "-"))
+	if ch == null:
+		s.add_label("チャンネルがありません")
+		return s
+	s.add_button("名前の変更...", open_rename_channel)
+	s.add_button("上へ移動", func() -> void: ProjectMgr.move_channel(ch, -1), ProjectMgr.project.channels.find(ch) == 0)
+	s.add_button("下へ移動", func() -> void: ProjectMgr.move_channel(ch, 1), ProjectMgr.project.channels.find(ch) == ProjectMgr.project.channels.size() - 1)
+	s.add_button("複製", func() -> void: ProjectMgr.duplicate_channel(ch))
+	s.add_button("削除（ノートも消えます・元に戻せます）", func() -> void:
+		ProjectMgr.remove_channel(ch)
+		_toast_text("削除しました: " + ch.name))
+	return s
+
+
+func open_rename_channel() -> MobileSheet:
+	var ch := ProjectMgr.selected_channel()
+	var s := _sheet("名前の変更")
+	var edit := LineEdit.new()
+	edit.name = "NameEdit"
+	edit.text = ch.name
+	edit.custom_minimum_size.y = MobileSheet.ITEM_H
+	edit.select_all_on_focus = true
+	s.body.add_child(edit)
+	var ok := func() -> void:
+		var n := edit.text.strip_edges()
+		s.close()
+		if not n.is_empty() and n != ch.name:
+			ProjectMgr.update_channel(ch, {"name": n}, "名前の変更 (%s)" % ch.name)
+	edit.text_submitted.connect(func(_t: String) -> void: ok.call())
+	var b := Button.new()
+	b.text = "決定"
+	b.custom_minimum_size.y = MobileSheet.ITEM_H
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(ok)
+	s.body.add_child(b)
+	edit.grab_focus.call_deferred()
+	return s
 
 
 # ------------------------------------------------------------
