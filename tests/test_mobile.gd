@@ -20,6 +20,7 @@ func _run() -> void:
 	pm = root.get_node("ProjectMgr")
 	um = root.get_node("UndoMgr")
 	engine = root.get_node("AudioEngine")
+	root.size = Vector2i(807, 392) # スマホの横向き（Pixel 3a の dp）。ヘッドレスの既定（64×64）だと部品が最小の幅で並ぶ
 	main = load("res://app/scenes/mobile/mobile_main.tscn").instantiate()
 	root.add_child(main)
 	await process_frame
@@ -42,7 +43,7 @@ func _test_layout() -> void:
 	_check(root.content_scale_factor >= 1.0, "指で押しやすい大きさに拡大する (×%.2f)" % root.content_scale_factor)
 	var r = rows[0]
 	var last: Rect2 = r.cell_rect(15)
-	_check(r.size.x > 0 and absf(last.end.x - r.size.x) < 1.0 and r.cell_rect(0).size.x >= 22.0, "16 マスが幅いっぱいに並ぶ（1 マス %.0f）" % r.cell_rect(0).size.x)
+	_check(r.size.x > 0 and absf(last.end.x - r.size.x) < 1.0 and r.cell_rect(0).size.x >= 28.0, "16 マスが幅いっぱいに並ぶ（1 マス %.0f）" % r.cell_rect(0).size.x)
 	_check(main.pattern_label.text.begins_with(pm.current_pattern().name) and main.bpm_label.text == "♩=%d" % roundi(pm.project.bpm), "パターン名とテンポを出す")
 
 
@@ -82,11 +83,22 @@ func _test_bar() -> void:
 	var count: int = pm.project.patterns.size()
 	_button("+", 1).pressed.emit()
 	_check(pm.project.patterns.size() == count + 1 and pm.current_pattern() != first and main.pattern_label.text.begins_with(pm.current_pattern().name), "+ でパターンを足して開く")
-	_button("◀", 0).pressed.emit()
-	_check(pm.current_pattern() == first, "◀ で前のパターン")
-	_button("▶", 1).pressed.emit()
-	_check(pm.current_pattern() != first, "▶ で次のパターン")
-	_button("◀", 0).pressed.emit()
+	var second: PatternData = pm.current_pattern()
+	main.pattern_label.pressed.emit()
+	var picker = _top_sheet()
+	var items: Array = picker.body.get_children().filter(func(c: Node) -> bool: return c is Button)
+	_check(picker.title_label.text == "パターンを選ぶ" and items.size() == pm.project.patterns.size() + 1 and items[1].text.begins_with("● "), "パターン名をタップすると一覧が開き、選んでいるものに印")
+	items[0].pressed.emit()
+	_check(pm.current_pattern() == first, "一覧から選ぶと、そのパターンになる")
+	main.pattern_menu_button.pressed.emit()
+	_check(_top_sheet().title_label.text.begins_with("パターン: ") and _top_sheet().find_button("名前の変更...") != null, "⋯ でパターンのメニュー（長さ・名前・複製・削除）")
+	_top_sheet().close()
+	var n_before: int = pm.project.patterns.size()
+	main.open_pattern_picker().find_button("+ 新しいパターン").pressed.emit()
+	_check(pm.project.patterns.size() == n_before + 1, "一覧の「+ 新しいパターン」でも足せる")
+	um.undo()
+	pm.select_pattern(first.id)
+	_check(second in pm.project.patterns, "足したパターンは残っている")
 
 	_check(main.page_button.disabled, "1 小節のパターンはページを切り替えない")
 	var pmenu = main.open_pattern_menu()
@@ -135,7 +147,13 @@ func _test_piano() -> void:
 	_check(main.screen == 1 and piano.is_visible_in_tree() and not main.rows.is_visible_in_tree(), "左の列でピアノロールに切り替わる")
 	var piano_ch: ChannelData = pm.project.channels.filter(func(c: ChannelData) -> bool: return c.name == "Piano")[0]
 	pm.select_channel(piano_ch.id)
-	_check(main.channel_label.text == "Piano", "選んだチャンネルの名前を出す")
+	_check(main.channel_label.text.begins_with("Piano"), "選んだチャンネルの名前を出す")
+	var picker = main.open_channel_picker()
+	var items: Array = picker.body.get_children().filter(func(c: Node) -> bool: return c is Button)
+	_check(items.size() == pm.project.channels.size() and items.any(func(b: Button) -> bool: return b.text == "● Piano"), "名前をタップすると一覧が開き、選んでいるものに印")
+	items[1].pressed.emit()
+	_check(pm.selected_channel() == pm.project.channels[1] and main.channel_label.text.begins_with(pm.project.channels[1].name), "一覧から選ぶと、そのチャンネルになる")
+	pm.select_channel(piano_ch.id)
 	var pat: PatternData = pm.current_pattern()
 	var step: int = pm.project.ticks_per_step()
 	piano.set_scroll(0, piano.key_to_y(72) + piano.scroll_y - 20) # C5 が上のほうに見えるように
@@ -276,9 +294,6 @@ func _test_piano() -> void:
 
 	main.snap_button.pressed.emit()
 	_check(piano.snap_ticks == step * 2 and main.snap_button.text == "1/8", "長さの単位を 1/8 にする")
-	var ch_before = pm.selected_channel()
-	_button("◀", 1).pressed.emit()
-	_check(pm.selected_channel() != ch_before, "◀ で前のチャンネル")
 	main.screen_buttons[0].pressed.emit()
 	_check(main.screen == 0 and main.rows.is_visible_in_tree(), "ステップに戻る")
 

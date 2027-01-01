@@ -26,7 +26,8 @@ const SNAPS := [[1, "1/16"], [2, "1/8"], [4, "1/4"], [8, "1/2"], [16, "1 小節"
 
 var play_button: Button
 var bpm_label: Label
-var pattern_label: Button ## パターン名（タップでパターンのメニュー: 長さ・名前・複製・削除）
+var pattern_label: Button ## パターン名（タップでパターンの一覧から選ぶ）
+var pattern_menu_button: Button ## ⋯（パターンのメニュー: 長さ・名前・複製・削除）
 var page_button: Button
 var rows: VBoxContainer
 var piano: MobilePianoRoll
@@ -38,7 +39,7 @@ var song_delete_button: Button
 var song_dup_button: Button
 var piano_delete_button: Button
 var piano_dup_button: Button
-var channel_label: Label
+var channel_label: Button ## 選んでいるチャンネル（タップで一覧から選ぶ）
 var snap_button: Button
 var draw_button: Button
 var pan_button: Button
@@ -192,15 +193,16 @@ func _build_top_bar() -> Control:
 	bar.add_child(bpm_label)
 	bar.add_child(_button("+", 40, func() -> void: _nudge_bpm(1)))
 	bar.add_child(VSeparator.new())
-	bar.add_child(_button("◀", 40, func() -> void: _step_pattern(-1)))
-	pattern_label = _button("", 64, open_pattern_menu)
+	pattern_label = _button("", 64, open_pattern_picker)
 	pattern_label.flat = true
 	pattern_label.clip_text = true
 	pattern_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pattern_label.add_theme_color_override("font_color", AppTheme.ACCENT)
-	pattern_label.tooltip_text = "パターンの長さ・名前・複製・削除"
+	pattern_label.tooltip_text = "タップでパターンの一覧から選ぶ"
 	bar.add_child(pattern_label)
-	bar.add_child(_button("▶", 40, func() -> void: _step_pattern(1)))
+	pattern_menu_button = _button("⋯", 44, open_pattern_menu)
+	pattern_menu_button.tooltip_text = "パターンの長さ・名前・複製・削除"
+	bar.add_child(pattern_menu_button)
 	bar.add_child(_button("+", 40, _add_pattern))
 	bar.add_child(VSeparator.new())
 	bar.add_child(_button("↶", 44, func() -> void: _toast_text("元に戻す: " + UndoMgr.undo())))
@@ -239,11 +241,11 @@ func _build_piano_screen() -> Control:
 	sub.custom_minimum_size.y = SUB_H
 	sub.add_theme_constant_override("separation", 4)
 	v.add_child(sub)
-	sub.add_child(_sub_button("◀", 40, func() -> void: _step_channel(-1)))
-	channel_label = _value_label(90)
+	channel_label = _sub_button("", 170, open_channel_picker)
 	channel_label.clip_text = true
+	channel_label.add_theme_color_override("font_color", AppTheme.ACCENT)
+	channel_label.tooltip_text = "タップでチャンネルの一覧から選ぶ"
 	sub.add_child(channel_label)
-	sub.add_child(_sub_button("▶", 40, func() -> void: _step_channel(1)))
 	sub.add_child(VSeparator.new())
 	var pair := _mode_buttons(sub, "✏ 書く", func() -> Control: return piano)
 	draw_button = pair[0]
@@ -498,12 +500,20 @@ func _refresh_pattern() -> void:
 	_refresh_page()
 
 
-func _step_pattern(p_dir: int) -> void:
-	var list := ProjectMgr.project.patterns
-	if list.is_empty():
-		return
-	var i := list.find(ProjectMgr.current_pattern())
-	ProjectMgr.select_pattern(list[clampi(i + p_dir, 0, list.size() - 1)].id)
+## パターンの一覧から選ぶ（ステップ・ピアノロールで編集し、ソングで置くパターン）
+func open_pattern_picker() -> MobileSheet:
+	var s := _sheet("パターンを選ぶ")
+	var cur := ProjectMgr.current_pattern()
+	for pat in ProjectMgr.project.patterns:
+		var pt: PatternData = pat
+		var b := s.add_button("%s%s（%d 小節）" % ["● " if pt == cur else "　 ", pt.name, pt.length_bars], func() -> void: ProjectMgr.select_pattern(pt.id))
+		b.add_theme_color_override("font_color", AppTheme.ACCENT if pt == cur else AppTheme.TEXT)
+		var box := AppTheme.flat(AppTheme.PANEL_DARK, 4, Vector4(12, 4, 8, 4))
+		box.border_width_left = 5
+		box.border_color = pt.color
+		b.add_theme_stylebox_override("normal", box)
+	s.add_button("+ 新しいパターン", _add_pattern)
+	return s
 
 
 func _add_pattern() -> void:
@@ -579,7 +589,7 @@ func open_rename_pattern() -> MobileSheet:
 func _refresh_channel() -> void:
 	var ch := ProjectMgr.selected_channel()
 	if channel_label:
-		channel_label.text = ch.name if ch else "-"
+		channel_label.text = (ch.name + " ▼") if ch else "-"
 	var buttons := _name_buttons()
 	for i in buttons.size():
 		var c: ChannelData = ProjectMgr.project.channels[i] if i < ProjectMgr.project.channels.size() else null
@@ -595,15 +605,21 @@ func _refresh_channel() -> void:
 		piano.center_on_notes()
 
 
-func _step_channel(p_dir: int) -> void:
-	var list := ProjectMgr.project.channels
-	if list.is_empty():
-		return
-	var i := list.find(ProjectMgr.selected_channel())
-	ProjectMgr.select_channel(list[clampi(i + p_dir, 0, list.size() - 1)].id)
-	var ch := ProjectMgr.selected_channel()
-	if ch:
-		AudioEngine.preview_channel(ch)
+## チャンネルの一覧から選ぶ（ピアノロールで編集するチャンネル）。選ぶと音を鳴らす
+func open_channel_picker() -> MobileSheet:
+	var s := _sheet("チャンネルを選ぶ")
+	var sel := ProjectMgr.selected_channel()
+	for ch in ProjectMgr.project.channels:
+		var c: ChannelData = ch
+		var b := s.add_button(("● " if c == sel else "　 ") + c.name, func() -> void:
+			ProjectMgr.select_channel(c.id)
+			AudioEngine.preview_channel(c))
+		b.add_theme_color_override("font_color", AppTheme.ACCENT if c == sel else AppTheme.TEXT)
+		var box := AppTheme.flat(AppTheme.PANEL_DARK, 4, Vector4(12, 4, 8, 4))
+		box.border_width_left = 5
+		box.border_color = c.color
+		b.add_theme_stylebox_override("normal", box)
+	return s
 
 
 func _next_snap() -> void:
