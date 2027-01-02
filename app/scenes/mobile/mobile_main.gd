@@ -111,9 +111,12 @@ func _notification(p_what: int) -> void:
 		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_WM_CLOSE_REQUEST:
 			autosave()
 		NOTIFICATION_WM_GO_BACK_REQUEST:
-			var sheets := find_children("*", "MobileSheet", false, false)
+			var sheets := find_children("*", "MobileSheet", true, false).filter(func(n: Node) -> bool: return not n.is_queued_for_deletion())
+			var editors := find_children("*", "MobileSynthEditor", false, false).filter(func(n: Node) -> bool: return not n.is_queued_for_deletion())
 			if not sheets.is_empty():
 				sheets[-1].close()
+			elif not editors.is_empty():
+				editors[-1].close()
 			else:
 				autosave()
 				get_tree().quit()
@@ -384,7 +387,8 @@ func show_screen(p_screen: Screen) -> void:
 	screen = p_screen
 	for i in _screens.size():
 		_screens[i].visible = i == p_screen
-	screen_buttons[p_screen].set_pressed_no_signal(true)
+	for i in screen_buttons.size():
+		screen_buttons[i].set_pressed_no_signal(i == p_screen) # set_pressed_no_signal はグループのほかのボタンを戻さない
 	AudioEngine.set_play_mode(AudioEngine.PlayMode.SONG if p_screen == Screen.SONG else AudioEngine.PlayMode.PATTERN)
 	if p_screen == Screen.PIANO:
 		piano.center_on_notes.call_deferred()
@@ -807,6 +811,8 @@ func open_channel_menu() -> MobileSheet:
 			(toggles.get_node("Toggle_" + key) as Button).set_pressed_no_signal(ch.get(key))
 	ProjectMgr.project_changed.connect(sync)
 	s.tree_exiting.connect(func() -> void: ProjectMgr.project_changed.disconnect(sync))
+	if ch.is_synth():
+		s.add_button("音を作る（シンセ）...", open_synth_editor)
 	s.add_button("名前の変更...", open_rename_channel)
 	s.add_button("上へ移動", func() -> void: ProjectMgr.move_channel(ch, -1), ProjectMgr.project.channels.find(ch) == 0)
 	s.add_button("下へ移動", func() -> void: ProjectMgr.move_channel(ch, 1), ProjectMgr.project.channels.find(ch) == ProjectMgr.project.channels.size() - 1)
@@ -815,6 +821,16 @@ func open_channel_menu() -> MobileSheet:
 		ProjectMgr.remove_channel(ch)
 		_toast_text("削除しました: " + ch.name))
 	return s
+
+
+## 選んでいるシンセのチャンネルの音作り（全画面）
+func open_synth_editor() -> MobileSynthEditor:
+	var ch := ProjectMgr.selected_channel()
+	if ch == null or not ch.is_synth():
+		return null
+	var e := MobileSynthEditor.new(ch) # 再生は止めない（ループを聴きながら音を作れる）
+	add_child(e)
+	return e
 
 
 func open_rename_channel() -> MobileSheet:

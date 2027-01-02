@@ -22,6 +22,7 @@ var max_value := 1.0
 var default_value := 0.0
 var step := 0.01 ## −/+ で動かす量（0 なら範囲の 1/100）。整数の値なら 1
 var format: Callable ## 値の表示（無ければ小数 2 桁）
+var info: Dictionary = {} ## エンジンのカタログの 1 項目（シンセ・エフェクト）。あれば対数・段階・単位の表示をそれに合わせる
 var value := 0.0:
 	set(v):
 		value = clampf(v, min_value, max_value)
@@ -83,7 +84,20 @@ func _refresh() -> void:
 		bar.queue_redraw()
 
 
+## カタログの項目（シンセ・エフェクトのパラメータ）から作る。段階のあるもの（声の数・オクターブ）は段階ずつ、ほかは 1% ずつ動かす
+static func from_info(p_info: Dictionary, p_value: float) -> MobileSlider:
+	var steps := int(p_info.get("steps", 0))
+	var st := (float(p_info.max) - float(p_info.min)) / (steps - 1) if steps > 1 else 0.0
+	var s := MobileSlider.new(p_info.label, float(p_info.min), float(p_info.max), float(p_info.default), st)
+	s.info = p_info
+	s.format = func(v: float) -> String: return EffectCatalog.format_value(p_info, v)
+	s.value = p_value
+	return s
+
+
 func ratio() -> float:
+	if not info.is_empty():
+		return EffectCatalog.value_to_norm(info, value)
 	return (value - min_value) / maxf(0.000001, max_value - min_value)
 
 
@@ -101,6 +115,8 @@ func _draw_bar() -> void:
 
 func _value_at(p_x: float) -> float:
 	var t := clampf((p_x - 8.0) / maxf(1.0, bar.size.x - 16.0), 0.0, 1.0)
+	if not info.is_empty():
+		return EffectCatalog.norm_to_value(info, t)
 	return _snap(min_value + (max_value - min_value) * t)
 
 
@@ -148,6 +164,9 @@ static func pan_text(p_v: float) -> String:
 
 ## −/+ で step ずつ動かす
 func nudge(p_dir: int) -> void:
+	if not info.is_empty() and int(info.get("steps", 0)) <= 1:
+		set_and_commit(EffectCatalog.norm_to_value(info, ratio() + 0.01 * p_dir)) # 対数のものも見た目で 1% ずつ
+		return
 	set_and_commit(_snap(value + step * p_dir))
 
 

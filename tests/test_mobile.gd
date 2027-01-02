@@ -40,6 +40,7 @@ func _run() -> void:
 	await _test_packs()
 	await _test_export()
 	await _test_channel_mix()
+	await _test_synth_editor()
 
 
 func _test_layout() -> void:
@@ -631,6 +632,72 @@ func _test_channel_mix() -> void:
 	_check(ch.muted, "行の左のランプをタップでミュート")
 	main.rows.get_child(0).get_node("Led").pressed.emit()
 	_check(not ch.muted, "もう一度タップで戻す")
+
+
+func _test_synth_editor() -> void:
+	print("[synth] シンセの音作り（全画面）")
+	pm.new_project()
+	await process_frame
+	var ch: ChannelData = pm.add_synth_channel("Lead", "Supersaw Lead")
+	await process_frame
+	var menu = main.open_channel_menu()
+	_check(menu.find_button("音を作る（シンセ）...") != null, "シンセのチャンネルのメニューに「音を作る」")
+	menu.close()
+	var kick: ChannelData = pm.project.channels[0]
+	pm.select_channel(kick.id)
+	_check(main.open_channel_menu().find_button("音を作る（シンセ）...") == null, "サンプルのチャンネルには出さない")
+	_top_sheet().close()
+	pm.select_channel(ch.id)
+	var e = main.open_synth_editor()
+	await process_frame
+	_check(e != null and e.tab == 0 and e.title_label.text.contains("Lead") and e.preset_button.text.contains("Supersaw Lead"), "全画面で開き、かんたんのタブとプリセットの名前を出す")
+	_check(e._sliders.size() == e.EASY.size(), "かんたん: まとめつまみ %d 個" % e._sliders.size())
+	var cut = e._sliders["cutoff"]
+	var old_cut: float = ch.synth.cutoff
+	cut.set_and_commit(1000.0)
+	_check(is_equal_approx(ch.synth.cutoff, 1000.0) and cut.value_label.text == "1.00 kHz", "明るさ（周波数）を変える（表示は kHz）")
+	_check(e.preset_button.text.contains("カスタム"), "つまみを動かすとプリセットは「カスタム」")
+	um.undo()
+	_check(is_equal_approx(ch.synth.cutoff, old_cut) and is_equal_approx(cut.value, old_cut) and e.preset_button.text.contains("Supersaw Lead"), "Undo で戻り、スライダーも合わせる")
+	var thick = e._sliders["_thickness"]
+	thick.set_and_commit(0.0)
+	_check(ch.synth.osc1_unison == 1.0 and ch.synth.osc2_unison == 1.0 and thick.value_label.text == "1 声", "厚み: 0 で 1 声（オシレーター 1・2）")
+	um.undo()
+	_check(ch.synth.osc1_unison > 1.0, "厚みも 1 回の Undo で戻る")
+
+	e.tab_buttons[4].pressed.emit()
+	_check(e.tab == 4 and e._choices.has("filter_mode") and e._sliders.has("cutoff") and not e.tab_buttons[0].button_pressed, "タブ「フィルター」: 種類のボタンとつまみ")
+	var flow: HFlowContainer = e._choices["filter_mode"]
+	(flow.get_child(1) as Button).pressed.emit()
+	_check(ch.synth.filter_mode == 1.0 and (flow.get_child(1) as Button).button_pressed, "種類をボタンで選ぶ（ハイパス）")
+	um.undo()
+	_check(ch.synth.filter_mode == 0.0 and (flow.get_child(0) as Button).button_pressed, "Undo でボタンも戻る")
+
+	e.apply_preset("Wobble Bass")
+	_check(ch.synth == SynthCatalog.preset_params("Wobble Bass") and e.preset_button.text.contains("Wobble Bass"), "プリセットを選ぶ")
+	um.undo()
+
+	var live = root.get_node("LiveInput")
+	var kb = e.keyboard
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = true
+	ev.position = Vector2(kb._white_w() * 0.5, kb.size.y - 5)
+	kb._gui_input(ev)
+	_check(live.held_count() == 1 and kb._held.values() == [60], "鍵盤を押すと C4 が鳴る（押している間）")
+	ev = ev.duplicate()
+	ev.pressed = false
+	kb._gui_input(ev)
+	_check(live.held_count() == 0, "離すと止まる")
+
+	e.close()
+	await process_frame
+	_check(main.find_children("*", "MobileSynthEditor", false, false).is_empty(), "◀ 戻る で閉じる")
+	var e2 = main.open_synth_editor()
+	pm.remove_channel(ch)
+	await process_frame
+	_check(not is_instance_valid(e2) or e2.is_queued_for_deletion(), "チャンネルを消すと閉じる")
+	um.undo()
 
 
 # ------------------------------------------------------------
