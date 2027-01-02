@@ -39,6 +39,7 @@ func _run() -> void:
 	await _test_song()
 	await _test_packs()
 	await _test_export()
+	await _test_channel_mix()
 
 
 func _test_layout() -> void:
@@ -578,6 +579,58 @@ func _test_export() -> void:
 	pm.edit_clips("全部消す", [] as Array[ClipData], pm.project.clips.duplicate())
 	var e: Dictionary = await main.export_song("ogg", "空")
 	_check(not e.ok and e.error.contains("パターンを並べて"), "ソングが空なら書き出さずに知らせる")
+
+
+func _test_channel_mix() -> void:
+	print("[mix] チャンネルの音量・パン・ミュート・ソロ（スライダー）")
+	pm.new_project()
+	await process_frame
+	var ch: ChannelData = pm.project.channels[0]
+	pm.select_channel(ch.id)
+	var s = main.open_channel_menu()
+	await process_frame
+	var vol = s.find_child("Volume", true, false)
+	var bar: Control = vol.bar
+	var row0 = main.rows.get_child(0)
+	var press := func(x: float, down: bool, dbl := false) -> void:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.pressed = down
+		ev.double_click = dbl
+		ev.position = Vector2(x, bar.size.y * 0.5)
+		bar.gui_input.emit(ev)
+	var move := func(x: float) -> void:
+		var ev := InputEventMouseMotion.new()
+		ev.position = Vector2(x, bar.size.y * 0.5)
+		bar.gui_input.emit(ev)
+	var x_of := func(v: float) -> float: return 8.0 + (bar.size.x - 16.0) * v / 1.25
+	var before: float = ch.volume
+	press.call(x_of.call(0.5), true)
+	move.call(x_of.call(0.25))
+	_check(absf(ch.volume - 0.25) < 0.02 and vol.value_label.text == "%d%%" % roundi(vol.value * 100), "音量のスライダーをドラッグすると、その場で音量が変わる (%.2f)" % ch.volume)
+	_check(main.rows.get_child(0) == row0, "ドラッグ中はステップの行を作り直さない")
+	press.call(x_of.call(0.25), false)
+	um.undo()
+	_check(is_equal_approx(ch.volume, before), "離したところで 1 回の Undo")
+	vol.nudge(1)
+	_check(is_equal_approx(ch.volume, before + 0.05), "+ で少し上げる")
+	press.call(x_of.call(1.0), true, true)
+	_check(is_equal_approx(ch.volume, 0.8) and is_equal_approx(vol.value, 0.8), "ダブルタップで既定の値（80%）に戻す")
+	var pan = s.find_child("Pan", true, false)
+	pan.set_and_commit(-0.3)
+	_check(is_equal_approx(ch.pan, -0.3) and pan.value_label.text == "L 30", "パン（L 30）")
+	s.find_child("Toggle_muted", true, false).button_pressed = true
+	_check(ch.muted and main.rows.get_child(0).get_node("Name").modulate.a < 1.0, "ミュートすると名前が暗くなる")
+	s.find_child("Toggle_solo", true, false).button_pressed = true
+	_check(ch.solo, "ソロ")
+	s.close()
+	um.undo()
+	um.undo()
+	_check(not ch.muted and not ch.solo, "ミュート・ソロも Undo できる")
+	main.rows.get_child(0).get_node("Led").pressed.emit()
+	_check(ch.muted, "行の左のランプをタップでミュート")
+	main.rows.get_child(0).get_node("Led").pressed.emit()
+	_check(not ch.muted, "もう一度タップで戻す")
 
 
 # ------------------------------------------------------------

@@ -17,6 +17,7 @@ const BAR_H := 48.0
 const SUB_H := 40.0
 const ROW_H := 46.0
 const NAME_W := 100.0
+const LED_W := 24.0 ## ステップの行の左のミュートのランプ
 const RAIL_W := 64.0
 const LOGICAL_H := 420.0 ## PC で開いたときに、この高さになるよう拡大する（スマホの横向きに近い見た目で確かめるため）
 const SAMPLES_ROOT := "res://samples"
@@ -52,6 +53,7 @@ var _snap_index := 0
 var _toast: Label
 var _toast_tween: Tween
 var installer: SoundPackInstaller ## 音源のダウンロード（シートを閉じても続く）
+var _rows_key := "" ## 今の行を作ったときのチャンネルの並び（_rows_signature）
 var exporting := false ## 書き出し中（二重に始めない）
 var _pack_rows := {} ## 開いている「音源の追加」シートの行（pack_id -> {status, progress, label, download, cancel, remove}）
 
@@ -396,11 +398,20 @@ func _rebuild_rows() -> void:
 	for c in rows.get_children():
 		rows.remove_child(c)
 		c.queue_free()
+	_rows_key = _rows_signature()
 	for ch in ProjectMgr.project.channels:
 		var row := HBoxContainer.new()
 		row.custom_minimum_size.y = ROW_H
-		row.add_theme_constant_override("separation", 8)
+		row.add_theme_constant_override("separation", 6)
+		var led := Button.new()
+		led.name = "Led"
+		led.custom_minimum_size = Vector2(LED_W, ROW_H)
+		led.focus_mode = Control.FOCUS_NONE
+		led.tooltip_text = "タップでミュート"
+		led.pressed.connect(func() -> void: ProjectMgr.set_channel_muted(ch, not ch.muted))
+		row.add_child(led)
 		var name_button := Button.new()
+		name_button.name = "Name"
 		name_button.text = ch.name
 		name_button.custom_minimum_size = Vector2(NAME_W, ROW_H)
 		name_button.clip_text = true
@@ -411,11 +422,13 @@ func _rebuild_rows() -> void:
 			AudioEngine.preview_channel(ch)) # 触ると音を聞ける
 		row.add_child(name_button)
 		var steps := MobileStepRow.new(ch)
+		steps.name = "Steps"
 		steps.page = _page
 		row.add_child(steps)
 		rows.add_child(row)
 	_refresh_page()
 	_refresh_channel()
+	_refresh_leds()
 
 
 func _name_box(p_color: Color, p_selected: bool, p_pressed: bool) -> StyleBoxFlat:
@@ -431,12 +444,31 @@ func _name_box(p_color: Color, p_selected: bool, p_pressed: bool) -> StyleBoxFla
 func step_rows() -> Array:
 	var r := []
 	for row in rows.get_children():
-		r.append(row.get_child(1))
+		r.append(row.get_node("Steps"))
 	return r
 
 
 func _name_buttons() -> Array:
-	return rows.get_children().map(func(row: Node) -> Button: return row.get_child(0))
+	return rows.get_children().map(func(row: Node) -> Button: return row.get_node("Name"))
+
+
+## チャンネルの並び・名前・色（変わったときだけ行を作り直す。音量のドラッグ中などは作り直さない）
+func _rows_signature() -> String:
+	return "|".join(ProjectMgr.project.channels.map(func(c: ChannelData) -> String: return "%d:%s:%s" % [c.id, c.name, c.color.to_html()]))
+
+
+## ミュートのランプ（緑 = 鳴る・暗い = ミュート・黄色 = ソロ）と名前の明るさ
+func _refresh_leds() -> void:
+	for row in rows.get_children():
+		var i := row.get_index()
+		if i >= ProjectMgr.project.channels.size():
+			continue
+		var c: ChannelData = ProjectMgr.project.channels[i]
+		var col := AppTheme.SOLO if c.solo else (AppTheme.LED_OFF if c.muted else AppTheme.LED_ON)
+		var led: Button = row.get_node("Led")
+		for st in ["normal", "hover", "pressed"]:
+			led.add_theme_stylebox_override(st, AppTheme.flat(col, 4, Vector4(0, 0, 0, 0)))
+		row.get_node("Name").modulate.a = 0.45 if c.muted else 1.0
 
 
 func _on_project_replaced() -> void:
@@ -448,7 +480,10 @@ func _on_project_replaced() -> void:
 func _on_project_changed(p_kind: StringName) -> void:
 	match p_kind:
 		ProjectMgr.KIND_CHANNELS:
-			_rebuild_rows()
+			if _rows_signature() != _rows_key:
+				_rebuild_rows()
+			else:
+				_refresh_leds()
 		ProjectMgr.KIND_TEMPO:
 			_refresh_tempo()
 		ProjectMgr.KIND_PATTERNS:
@@ -731,6 +766,47 @@ func open_channel_menu() -> MobileSheet:
 	if ch == null:
 		s.add_label("チャンネルがありません")
 		return s
+	var vol := MobileSlider.new("音量", 0.0, 1.25, 0.8, 0.05, func(v: float) -> String: return "%d%%" % roundi(v * 100))
+	vol.name = "Volume"
+	vol.value = ch.volume
+	vol.live.connect(func(v: float) -> void: ProjectMgr.preview_channel_values(ch, {"volume": v}))
+	vol.committed.connect(func(old: float, v: float) -> void: ProjectMgr.update_channel(ch, {"volume": v}, "音量 (%s)" % ch.name, {"volume": old}))
+	s.body.add_child(vol)
+	var pan := MobileSlider.new("パン", -1.0, 1.0, 0.0, 0.05, MobileSlider.pan_text)
+	pan.name = "Pan"
+	pan.value = ch.pan
+	pan.live.connect(func(v: float) -> void: ProjectMgr.preview_channel_values(ch, {"pan": v}))
+	pan.committed.connect(func(old: float, v: float) -> void: ProjectMgr.update_channel(ch, {"pan": v}, "パン (%s)" % ch.name, {"pan": old}))
+	s.body.add_child(pan)
+	var toggles := HBoxContainer.new()
+	toggles.add_theme_constant_override("separation", 6)
+	for t in [["ミュート", "muted"], ["ソロ", "solo"]]:
+		var b := Button.new()
+		b.name = "Toggle_" + t[1]
+		b.text = t[0]
+		b.toggle_mode = true
+		b.button_pressed = ch.get(t[1])
+		b.custom_minimum_size = Vector2(110, MobileSheet.ITEM_H)
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_color_override("font_pressed_color", AppTheme.ACCENT)
+		var key: String = t[1]
+		b.toggled.connect(func(on: bool) -> void:
+			if key == "muted":
+				ProjectMgr.set_channel_muted(ch, on)
+			else:
+				ProjectMgr.set_channel_solo(ch, on))
+		toggles.add_child(b)
+	s.body.add_child(toggles)
+	# Undo・やり直しなどで値が変わったら、スライダーとボタンも合わせる（シートを閉じたら外す）
+	var sync := func(p_kind: StringName) -> void:
+		if p_kind != ProjectMgr.KIND_CHANNELS:
+			return
+		vol.sync(ch.volume)
+		pan.sync(ch.pan)
+		for key in ["muted", "solo"]:
+			(toggles.get_node("Toggle_" + key) as Button).set_pressed_no_signal(ch.get(key))
+	ProjectMgr.project_changed.connect(sync)
+	s.tree_exiting.connect(func() -> void: ProjectMgr.project_changed.disconnect(sync))
 	s.add_button("名前の変更...", open_rename_channel)
 	s.add_button("上へ移動", func() -> void: ProjectMgr.move_channel(ch, -1), ProjectMgr.project.channels.find(ch) == 0)
 	s.add_button("下へ移動", func() -> void: ProjectMgr.move_channel(ch, 1), ProjectMgr.project.channels.find(ch) == ProjectMgr.project.channels.size() - 1)
